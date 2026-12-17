@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+from pathlib import Path
 from typing import Literal
 
 from coa_common.config import resolve_region
@@ -60,6 +61,8 @@ class MCPConfig(BaseSettings):
 
     # Auth
     auth_enabled: bool = True
+    # VS00-AUTH-01: optional, single-namespace fixture for local schema discovery only.
+    vs00_schema_file: Path | None = None
 
     @model_validator(mode="after")
     def _refuse_auth_disabled_in_container(self) -> MCPConfig:

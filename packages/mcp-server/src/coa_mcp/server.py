@@ -693,6 +693,14 @@ async def describe_schema(
         JSON with ``classes`` array and ``ontologyVersion``. Same envelope as
         ``GET /namespaces/{namespaceId}/schema`` on the data-layer surface.
     """
+    # VS00-AUTH-01: remove this fixture branch once local Schema discovery is available.
+    if not config.auth_enabled and config.vs00_schema_file is not None:
+        from .tools.vs00_schema import describe_fixture
+
+        return await asyncio.to_thread(
+            describe_fixture, config.vs00_schema_file, namespaceId, maxResults, includeProperties, classFilter
+        )
+
     start = time.perf_counter()
     caller = None
     try:

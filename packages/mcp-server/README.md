@@ -93,11 +93,36 @@ you run the server in Docker locally with authentication on, set `SCL_MCP_HOST=0
 publish the port on loopback only (`-p 127.0.0.1:8000:8000`). With `SCL_AUTH_ENABLED=false` the server refuses to
 start unless `SCL_MCP_HOST` is a loopback address (`127.0.0.1`, `::1` or `localhost`).
 
-With `SCL_AUTH_ENABLED=false`, there is no authenticated caller. All metric tools,
-including `list_metrics`, and `describe_schema` refuse with **403** before contacting a
-backend. To exercise them, enable authentication and send a valid bearer token
-for a caller with access to the namespace. The `mcp-proxy` bridge described below
-authenticates requests as your own identity.
+With `SCL_AUTH_ENABLED=false`, all metric tools, including `list_metrics`, still refuse
+before contacting a backend. By default `describe_schema` does too.
+
+### Temporary local schema fixture (VS00-AUTH-01)
+
+For a single-user test, save the following synthetic data as `schema.json` outside
+the repository. Only use test data you are willing to share with local clients.
+
+```json
+{
+  "namespaceId": "7d3c5b10-6b94-4a3d-8b6f-1b6be970d2b1",
+  "ontologyVersion": "fixture-v1",
+  "classes": [
+    {"uri": "https://example.org/sales#Order", "label": "Order"}
+  ]
+}
+```
+
+From the repository root, point the server at the file and restart it.
+
+```sh
+SCL_AUTH_ENABLED=false SCL_MCP_HOST=127.0.0.1 SCL_VS00_SCHEMA_FILE=/absolute/path/to/schema.json \
+  .venv/bin/python -m coa_mcp
+```
+
+Call `describe_schema` with the file's `namespaceId`. Only this tool reads the file.
+The local branch never calls Lambda. Other tools on this server retain their usual
+backend behavior. Authentication takes precedence when enabled. To disable the
+patch, unset `SCL_VS00_SCHEMA_FILE` and restart. See the
+[VS00 removal checklist](../../openspec/changes/vs00-local-schema-patch/tasks.md).
 
 ## IDE Integration (Kiro / Claude Desktop)
 
