@@ -19,6 +19,12 @@
 | [VS07](#vs07) | P1 | 解释查询与执行证据 | `query` · 授权调试 | 从业务概念追溯到实际执行 |
 | [VS08](#vs08) | P1 | 由 Tier 2 选择查询引擎 | `query` · 省略策略 | 依据授权、映射与路由配置选择后端 |
 
+<a id="vs00"></a>
+
+### VS00　临时补丁跟踪
+
+[VS00-AUTH-01](../../openspec/changes/vs00-local-schema-patch/design.md) 允许本机在关闭认证后用合成 JSON 测试 `describe_schema`。VS00 独立跟踪启用条件与[移除任务](../../openspec/changes/vs00-local-schema-patch/tasks.md)，不改变八个业务切片的顺序。VS01 验收仍须从真实部署的本体读回数据。正式本地发现入口通过验收后移除补丁。
+
 ### Tier 2 接入位置
 
 ```mermaid
