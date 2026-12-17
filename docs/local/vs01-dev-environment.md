@@ -2,7 +2,7 @@
 
 适用于 `openspec/changes/vs01-neo4j-model-discovery` 的本地切片。版本要求来自该变更的[版本基线](../../openspec/changes/vs01-neo4j-model-discovery/design.md)与仓库约束文件。
 
-本文覆盖任务 1.1 的环境预检与安装、1.2 的镜像核验、1.3 的槽位、1.4 的 Neo4j profile，以及 1.5 前半的依赖准备、凭据配置与干净目录验证。1.5 后半（本地命令行与 stdio MCP 启动命令）依赖第 2、3 组任务，待其落地后补入。
+本文覆盖任务 1.1 的环境预检与安装、1.2 的镜像核验、1.3 的槽位、1.4 的 Neo4j profile、1.5 前半的依赖准备、凭据配置与干净目录验证，以及第 2 组落地的本地管理命令。1.5 后半里尚未补入的只剩单业务域 stdio MCP 的启动与停机命令，它依赖第 3 组的 MCP 入口。
 
 ## 一条命令完成预检
 
@@ -266,7 +266,121 @@ chmod 600 deploy/vs01/.env
 | 隔离 | 真实槽位 3 个容器未受影响，clean 项目自有 2 个卷 |
 | 停机 | `down` 成功，无残留容器 |
 
-**1.5 后半未完成**：独立本地命令行与单业务域 stdio MCP 的启动/停机命令依赖第 2、3 组任务实现的 CLI 与 MCP 入口，待其落地后补入本文。
+**1.5 后半未完成**：单业务域 stdio MCP 的启动/停机命令依赖第 3 组任务实现的 MCP 入口，待其落地后补入本文。本地管理命令已由第 2 组提供，见下节。
+
+## 本地管理命令（第 2 组）
+
+命令入口是 `python -m coa_ontology.local`，用仓库虚拟环境解释器运行（`.venv/bin/python -m coa_ontology.local <命令> --help`）。这些命令**只在本机运行，不是 MCP 工具**：发现调用方可以读部署，不能改部署。
+
+槽位凭据只从环境变量读取，不接受命令行参数，避免进入 shell 历史和进程列表。状态目录与操作员名另有全局参数 `--state`、`--operator`，未传时回落到下表的环境变量。
+
+| 变量 | 用途 |
+| --- | --- |
+| `COA_VS01_STATE` | 状态目录（`control.sqlite3` 与 `ontologies/`） |
+| `COA_VS01_OPERATOR` | 操作员名，写入控制库的变更记录 |
+| `COA_VS01_DEPLOY_USER` / `COA_VS01_DEPLOY_PASSWORD` | 候选槽位的部署身份，装载与读回核验都用它 |
+| `COA_VS01_READER_USER` / `COA_VS01_READER_PASSWORD` | 只读身份。当前命令均未使用，预留给后续只读入口 |
+
+**操作员名不是身份认证。** 命令把本次调用的操作员名当作该进程的唯一授权管理员（`LocalControl(..., admin_operators={operator})`），`init` 同理。它只保证变更可追溯、拒绝未带操作员的写入，不构成访问控制——谁能执行本机命令，谁就能改部署。
+
+```bash
+export COA_VS01_STATE="$HOME/.coa-vs01"
+export COA_VS01_OPERATOR=vs01-local
+set -a && . deploy/vs01/.env && set +a
+export COA_VS01_DEPLOY_USER=coa-deploy COA_VS01_DEPLOY_PASSWORD="$COA_DEPLOY_PASSWORD"
+```
+
+### 从导入到部署
+
+```bash
+# 1. 登记业务域 UUID 与域键（幂等）
+python -m coa_ontology.local init \
+  --uuid 7d3c5b10-6b94-4a3d-8b6f-1b6be970d2b1 --domain retail
+
+# 2. 登记本体；图 IRI 由服务端按「受控基址 + 域键 + 本体 ID」解析，命令不接受图名
+for o in customer sales product supplier; do
+  python -m coa_ontology.local register-ontology --domain retail --ontology "$o"
+done
+
+# 3. 导入单图 Turtle 为不可变修订（离线解析，不解引用 owl:imports）
+python -m coa_ontology.local import \
+  --domain retail --ontology sales --revision v1 --file ./sales-v1.ttl
+
+# 4. 发布：先做跨图术语校验，再原子写清单并登记控制库
+python -m coa_ontology.local publish --domain retail --release A \
+  --graph customer:v1 --graph sales:v1 --graph product:v1 --graph supplier:v1
+
+# 5. 导出单图（不会混入其他图）；--output 写文件，否则输出到 stdout
+python -m coa_ontology.local export --domain retail --release A --ontology sales
+
+# 6. 候选槽位切到写配置（命令本身不切换槽位配置，也不封存）
+./scripts/vs01-slots.sh deploy b
+
+# 7. 部署到空闲候选槽位
+python -m coa_ontology.local deploy --domain retail --release A \
+  --slot-url http://127.0.0.1:3032 --dataset tdb-b --expected-seq 0
+
+# 8. 切换完成后封存回只读配置
+./scripts/vs01-slots.sh seal b
+```
+
+`--expected-seq` 必填，是调用方认为当前的更新序号。条件更新只在该序号仍成立时移动指向，否则拒绝并保留现行部署。首次部署前没有现行部署时用 `0`。
+
+`deploy` / `rollback` / `rebuild` 只通过 Graph Store Protocol 写候选槽位并读回核验，**不负责槽位的写配置切换与封存**——那两步由 `scripts/vs01-slots.sh` 完成，需要在命令前后各做一次。
+
+### 回滚、停用与隔离重建
+
+```bash
+# 整版回滚：目标发布必须已登记、未停用，候选槽位不得是正在服务的数据集
+python -m coa_ontology.local rollback --domain retail --release A \
+  --slot-url http://127.0.0.1:3032 --dataset tdb-b --expected-seq 2
+
+# 停用：保留登记、摘要与图条目，但该发布不能再成为 ACTIVE
+python -m coa_ontology.local retire --domain retail --release B
+
+# 隔离重建：在线数据损坏或旧槽位已回收时，从完整快照重建到空槽位
+python -m coa_ontology.local rebuild --domain retail --release A \
+  --slot-url http://127.0.0.1:3031 --dataset tdb-a --expected-seq 3
+
+# 状态：登记、发布、指向、数据集与部署历史
+python -m coa_ontology.local status --domain retail
+```
+
+回滚与重建都要求候选槽位与正在服务的数据集不同，因为原槽位在请求结束前不得复用。重建还要求候选槽位为空，避免继承槽位里原有的内容。两者同样需要先 `vs01-slots.sh deploy <槽位>`、完成后 `seal`。
+
+除 `export` 直接输出 Turtle 外，每个命令都向 stdout 打印一个 JSON 对象（`command`、`domain`、`release`、`updateSeq`、`dataset`、`readEndpoint`、`graphsLoaded`、`activeRelease` 等字段），便于脚本化核对。
+
+### 恢复步骤
+
+1. **部署中断**：指向不变，无需恢复。重新对同一空闲槽位执行 `deploy`，或换另一个空槽位。
+2. **验证失败**：候选槽位内容与清单不一致，指向不变。查看失败项，修正后重新发布并部署；不要手工改槽位内容。
+3. **条件更新冲突**：`--expected-seq` 过期。用 `status` 读取当前 `updateSeq`，确认后重试。
+4. **在线图丢失或损坏**：不要猜测最新目录。用 `rebuild` 从该版本的完整快照重建到空隔离槽位，核验通过后再切换。
+5. **容器重建**：保留同一 Compose 项目名与全部命名卷，用 `docker compose -p coa-vs01 down` 再 `up -d --wait`。**禁止 `down -v`**。重建后不重新导入，直接用 `status` 确认指向未变。
+6. **槽位写入口**：只有候选槽位切到写配置，装载并切换后立即封存。若忘记封存，该槽位会一直开着 Graph Store 写面。
+
+```bash
+./scripts/vs01-slots.sh deploy b    # 候选槽位切到写配置
+./scripts/vs01-slots.sh seal b      # 切换后封存回只读配置
+./scripts/vs01-slots.sh status
+```
+
+### 本机实测记录
+
+在真实槽位上完成的一次完整演练（不含凭据）：
+
+| 步骤 | 结果 |
+| --- | --- |
+| 发布 A、发布 B | 两次发布后 `activeRelease` 仍为 `null`，仅发布不切换 |
+| 部署 A → 槽位 B | 4 图装载、逐图同构核验通过，`updateSeq` 1 |
+| 部署 B → 槽位 A | `updateSeq` 2；槽位 A 含 B 新增类，槽位 B 仍保留 A |
+| 回滚 B → A（槽位 B） | `updateSeq` 3；B 专属类消失，图名集合恢复为 A |
+| 回滚到已停用的 B | 拒绝，指向保持 A |
+| 复用服务中数据集回滚 | 拒绝，候选槽位未被写入 |
+| 重建到非空槽位 | 拒绝，指向不变 |
+| 清空槽位后重建 A | `updateSeq` 4；4 图恢复，默认图仍为空 |
+| 绑定版本守卫 | 仅匹配 B（seq 2）的绑定在回滚后拒绝交付 |
+| 缓存 | 切换后旧部署的条目不再命中 |
 
 ## 脱敏版本清单
 
