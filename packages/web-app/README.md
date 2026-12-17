@@ -409,3 +409,11 @@ TypeScript path aliases are configured in both `tsconfig.json` and `vite.config.
 | WebSocket disconnects in Playground                     | `wsEndpoint` not configured or backend not running    | Set `wsEndpoint` in `runtime-config.json`; verify the AgentCore runtime is running     |
 | Tests fail with "Cannot find module @cloudscape-design" | happy-dom ESM resolution issue                        | Ensure `vitest.config.ts` has `server.deps.inline` for Cloudscape packages             |
 | CORS errors in browser console                          | API Gateway missing CORS headers for the app's origin | Check `ALLOWED_ORIGIN` on the backend Lambda; ensure it matches the dev server URL     |
+
+### Local read-only preview without AWS
+
+From the repository root, run `cd packages/web-app && pnpm exec vite --config vite.preview-local.ts`.
+Open [Namespaces](http://localhost:5174/namespaces) and select Retail or Logistics to explore sample sources.
+The preview supplies its own runtime configuration and uses the development-only LOCAL sign-in path.
+It has no upstream proxy. Writes and unimplemented APIs such as live chat are unavailable.
+With the preview running, run `node --test preview-local.test.mjs` from this directory.
