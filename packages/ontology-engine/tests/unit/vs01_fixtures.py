@@ -70,6 +70,11 @@ ex:customerId a owl:DatatypeProperty ;
 """
 )
 
+_ORDER_FACT_PROPERTIES = """
+ex:amount a owl:DatatypeProperty ; rdfs:domain ex:Order ; rdfs:range xsd:integer .
+ex:orderDate a owl:DatatypeProperty ; rdfs:domain ex:Order ; rdfs:range xsd:date .
+"""
+
 SALES_V1 = (
     _PREFIXES
     + """\
@@ -105,6 +110,7 @@ ex:status a owl:DatatypeProperty ;
 # Annotation present in A only. Release B removes it.
 ex:Order rdfs:comment "VS01 fixture annotation, removed in v2"@en .
 """
+    + _ORDER_FACT_PROPERTIES
 )
 
 # v2 drops the test annotation and adds a class carrying a property.
@@ -148,6 +154,7 @@ ex:returnReason a owl:DatatypeProperty ;
     rdfs:domain ex:Return ;
     rdfs:range xsd:string .
 """
+    + _ORDER_FACT_PROPERTIES
 )
 
 PRODUCT_V1 = (

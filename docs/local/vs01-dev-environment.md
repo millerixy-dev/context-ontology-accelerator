@@ -2,7 +2,7 @@
 
 适用于 `openspec/changes/vs01-neo4j-model-discovery` 的本地切片。版本要求来自该变更的[版本基线](../../openspec/changes/vs01-neo4j-model-discovery/design.md)与仓库约束文件。
 
-本文覆盖任务 1.1 的环境预检与安装、1.2 的镜像核验、1.3 的槽位、1.4 的 Neo4j profile、1.5 前半的依赖准备、凭据配置与干净目录验证，以及第 2 组落地的本地管理命令。1.5 后半里尚未补入的只剩单业务域 stdio MCP 的启动与停机命令，它依赖第 3 组的 MCP 入口。
+本文覆盖本地环境、部署命令和第 3 组的单业务域 stdio MCP 入口。
 
 ## 一条命令完成预检
 
@@ -279,7 +279,7 @@ chmod 600 deploy/vs01/.env
 | `COA_VS01_STATE` | 状态目录（`control.sqlite3` 与 `ontologies/`） |
 | `COA_VS01_OPERATOR` | 操作员名，写入控制库的变更记录 |
 | `COA_VS01_DEPLOY_USER` / `COA_VS01_DEPLOY_PASSWORD` | 候选槽位的部署身份，装载与读回核验都用它 |
-| `COA_VS01_READER_USER` / `COA_VS01_READER_PASSWORD` | 只读身份。当前命令均未使用，预留给后续只读入口 |
+| `COA_VS01_READER_USER` / `COA_VS01_READER_PASSWORD` | 本地 stdio MCP 使用的 Fuseki 只读身份 |
 
 **操作员名不是身份认证。** 命令把本次调用的操作员名当作该进程的唯一授权管理员（`LocalControl(..., admin_operators={operator})`），`init` 同理。它只保证变更可追溯、拒绝未带操作员的写入，不构成访问控制——谁能执行本机命令，谁就能改部署。
 
@@ -381,6 +381,38 @@ python -m coa_ontology.local status --domain retail
 | 清空槽位后重建 A | `updateSeq` 4；4 图恢复，默认图仍为空 |
 | 绑定版本守卫 | 仅匹配 B（seq 2）的绑定在回滚后拒绝交付 |
 | 缓存 | 切换后旧部署的条目不再命中 |
+
+## 通过 stdio 发现已部署本体
+
+完成登记、发布、部署及封存后，在 MCP 客户端将下列命令配置为 stdio 子进程。工作目录使用仓库根目录，或者使用解释器和状态目录的绝对路径。环境变量 `COA_VS01_READER_USER` 和 `COA_VS01_READER_PASSWORD` 由客户端启动环境传入，用户通常为 `coa-reader`。
+
+```bash
+.venv/bin/python -m coa_mcp.vs01_stdio \
+  --state "$COA_VS01_STATE" \
+  --namespace-id 7d3c5b10-6b94-4a3d-8b6f-1b6be970d2b1
+```
+
+该进程只注册 `describe_schema`。停机时关闭客户端的 stdio 会话，或者在终端中按 Ctrl+C 结束进程。
+
+本体导出走本地管理命令 `python -m coa_ontology.local export`。任务 2.4 的 stdio 回归会实际调用 MCP `export`，并确认请求被拒绝。
+
+```bash
+.venv/bin/python -m pytest packages/ontology-engine/tests/unit/test_vs01_discovery.py::test_stdio_refuses_turtle_export -q
+```
+
+```json
+{
+  "namespaceId": "7d3c5b10-6b94-4a3d-8b6f-1b6be970d2b1",
+  "includeProperties": true,
+  "maxResults": 100
+}
+```
+
+已部署的 S2 发布 A 应返回五个类。检查 Customer 的 `placed` 值域指向 Order，以及 Order 上的金额和下单日期属性。只发布 B 时仍返回 A，切换部署后返回 B。每次请求读取当前部署并执行一次限定命名图的查询，避免复用旧结果。这里验证的是本地测试域隔离，用户授权和图级授权不在本次测试范围内。
+
+S2 来源表保存在 [vs01_s2_source.json](../../packages/ontology-engine/tests/unit/vs01_s2_source.json)，可用第三组测试核对样本键集、图关系和发现行为。
+
+本机联调使用独立 Compose 项目和临时 SQLite。只发布 B 时，stdio 返回 A 的 5 个类和订单金额定义。切换到 B 后，同一 MCP 会话返回 6 个类，其他 UUID 被拒绝。两次读取均由 Fuseki 返回 HTTP 200，Neo4j 未启动。
 
 ## 脱敏版本清单
 

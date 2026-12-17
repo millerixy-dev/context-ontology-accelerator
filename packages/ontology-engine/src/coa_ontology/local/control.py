@@ -223,18 +223,23 @@ class LocalControl:
     same file keeps all records: restarts, publishes and rollbacks reuse them.
     """
 
-    def __init__(self, path: Path | str, *, admin_operators: frozenset[str] = frozenset()) -> None:
+    def __init__(
+        self, path: Path | str, *, admin_operators: frozenset[str] = frozenset(), read_only: bool = False
+    ) -> None:
         """Open (or create) the control database at *path*.
 
         Args:
             path: filesystem path of ``control.sqlite3`` (parent directory must exist).
             admin_operators: operator names allowed to mutate registrations and pointers.
+            read_only: open an existing database without creating or migrating the schema.
         """
-        self._db = sqlite3.connect(str(path), isolation_level=None)
+        target = Path(path).resolve().as_uri() + "?mode=ro" if read_only else str(path)
+        self._db = sqlite3.connect(target, uri=read_only, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.executescript(_SCHEMA)
-        self._migrate()
+        if not read_only:
+            self._db.executescript(_SCHEMA)
+            self._migrate()
         self._admins = admin_operators
 
     def _migrate(self) -> None:
