@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1210" viewBox="0 0 1500 1210" role="img" aria-labelledby="title desc" xml:lang="zh-CN"><title id="title">系统总览   /   两路输入，按版本发布，三路查询</title><desc id="desc">左侧资产由 OpenMetadata 提供，右侧指标经 Ossie 预检。COA 审核后发布。查询分为原生指标、虚拟图和 RDF 三路，前两路 SQL 经授权后交 Spice，第三路查独立 Fuseki 数据集。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10Z" fill="#496783"/></marker></defs>
+<style>text{font-family:"Arial","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}</style>
+<rect x="0" y="0" width="1500" height="1210" rx="0" fill="#F6F9FC" stroke="none" stroke-width="1.6"/>
+<rect x="0" y="0" width="1500" height="125" rx="0" fill="#102A42" stroke="none" stroke-width="1.6"/>
+<rect x="0" y="0" width="11" height="125" rx="0" fill="#36C0A7" stroke="none" stroke-width="1.6"/>
+<text x="47" y="56" fill="#fff" text-anchor="start" font-size="38" font-weight="700">系统总览   /   两路输入，按版本发布，三路查询</text>
+<text x="49" y="96" fill="#D3E5F5" text-anchor="start" font-size="22" font-weight="400">目标架构    ·    同一命名空间内核对资产与指标，查询只读取已批准版本。</text>
+<text x="1452" y="50" fill="#81E2D0" text-anchor="end" font-size="22" font-weight="700">COA    /    01</text>
+<text x="1452" y="93" fill="#D3E5F5" text-anchor="end" font-size="19" font-weight="500">基于评审稿 v0.3</text>
+<rect x="48" y="149" width="6" height="25" rx="3" fill="#168B7F" stroke="none" stroke-width="1.6"/>
+<text x="68" y="170" fill="#142D45" text-anchor="start" font-size="25" font-weight="700">01    发现与建模    Scan → Model</text>
+<text x="1452" y="170" fill="#40566C" text-anchor="end" font-size="20" font-weight="400">输入由各自的责任方维护</text>
+<rect x="48" y="193" width="322" height="95" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="209" y="234.5" fill="#076557" text-anchor="middle" font-size="25" font-weight="700" data-max="301">OpenMetadata 2.1.x</text>
+<text x="209" y="266.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="304">资产 · 字段 · 键 · 版本</text>
+<path d="M370 240 H407" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="410" y="193" width="315" height="95" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="567.5" y="234.5" fill="#90500B" text-anchor="middle" font-size="25" font-weight="700" data-max="294">资产适配与审核</text>
+<text x="567.5" y="266.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="297">生成 COA 目录快照</text>
+<rect x="1130" y="193" width="322" height="95" rx="13" fill="#EEF1F6" stroke="#ACBBCA" stroke-width="1.6"/>
+<text x="1291" y="234.5" fill="#455E77" text-anchor="middle" font-size="25" font-weight="700" data-max="301">外部指标平台</text>
+<text x="1291" y="266.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="304">批准口径 · 稳定 ID · 版本</text>
+<path d="M1130 240 H1093" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="775" y="193" width="315" height="95" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="932.5" y="234.5" fill="#90500B" text-anchor="middle" font-size="25" font-weight="700" data-max="294">Ossie YAML 预检</text>
+<text x="932.5" y="266.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="297">绑定来源 · 报告转换差异</text>
+<path d="M568 288 V322" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M932 288 V322" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="48" y="325" width="1404" height="96" rx="13" fill="#EAF2FF" stroke="#8AB0DF" stroke-width="1.6"/>
+<text x="750" y="367" fill="#1D518A" text-anchor="middle" font-size="25" font-weight="700" data-max="1383">COA Model    /    提案、原生指标与本体关联、能力问题验证</text>
+<text x="750" y="399" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="1386">Governed Model     ·     OWL 定义概念     ·     R2RML 绑定数据     ·     SHACL 检查约束</text>
+<path d="M750 421 V453" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="48" y="456" width="1404" height="90" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="750" y="495" fill="#90500B" text-anchor="middle" font-size="25" font-weight="700" data-max="1383">审核发布    /    校验整套制品，按命名空间切换有效版本</text>
+<text x="750" y="527" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="1386">版本清单引用指标目录、资产快照、图与映射    ·    SQLite 保存状态，后续迁移 PostgreSQL</text>
+<path d="M750 546 V584" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="48" y="587" width="1404" height="92" rx="13" fill="#EAF2FF" stroke="#8AB0DF" stroke-width="1.6"/>
+<text x="750" y="627" fill="#1D518A" text-anchor="middle" font-size="25" font-weight="700" data-max="1383">COA Serve    /    身份与权限检查 → 固定已发布版本 → 按请求选路</text>
+<text x="750" y="659" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="1386">首期使用固定问句与结构化请求    ·    计划越权、字段漂移或口径不完整时拒绝</text>
+<path d="M750 679 V708 H272 V736" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M750 708 H1228 V736" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M750 708 V736" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="48" y="739" width="448" height="95" rx="13" fill="#EAF2FF" stroke="#8AB0DF" stroke-width="1.6"/>
+<text x="272" y="780.5" fill="#1D518A" text-anchor="middle" font-size="25" font-weight="700" data-max="427">A    原生指标 / 受控 SQL</text>
+<text x="272" y="812.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="430">聚合编译或审核过的查询</text>
+<rect x="526" y="739" width="448" height="95" rx="13" fill="#EAF2FF" stroke="#8AB0DF" stroke-width="1.6"/>
+<text x="750" y="780.5" fill="#1D518A" text-anchor="middle" font-size="25" font-weight="700" data-max="427">B    虚拟知识图谱</text>
+<text x="750" y="812.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="430">SPARQL → Ontop → SQLGlot</text>
+<rect x="1004" y="739" width="448" height="95" rx="13" fill="#EAF2FF" stroke="#8AB0DF" stroke-width="1.6"/>
+<text x="1228" y="780.5" fill="#1D518A" text-anchor="middle" font-size="25" font-weight="700" data-max="427">C    业务本体与语义关联</text>
+<text x="1228" y="812.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="430">SPARQL → 图查询策略检查</text>
+<path d="M272 834 V872" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M750 834 V872" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M1228 834 V872" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="48" y="875" width="926" height="89" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="511" y="913.5" fill="#90500B" text-anchor="middle" font-size="25" font-weight="700" data-max="905">SQL 方言适配与二次授权</text>
+<text x="511" y="945.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="908">核对表、列、过滤条件与结果上限</text>
+<rect x="1004" y="875" width="448" height="89" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="1228" y="913.5" fill="#90500B" text-anchor="middle" font-size="25" font-weight="700" data-max="427">图客户端适配</text>
+<text x="1228" y="945.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="430">按已授权的命名空间选择端点</text>
+<path d="M511 964 V1002" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M1228 964 V1002" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="48" y="1005" width="926" height="95" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="511" y="1046.5" fill="#076557" text-anchor="middle" font-size="25" font-weight="700" data-max="905">Spice.ai OSS    /    联邦 SQL</text>
+<text x="511" y="1078.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="908">只读访问业务 SQLite 与 Parquet    ·    不挂载 COA 状态库</text>
+<rect x="1004" y="1005" width="448" height="95" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="1228" y="1046.5" fill="#076557" text-anchor="middle" font-size="25" font-weight="700" data-max="427">Apache Jena Fuseki</text>
+<text x="1228" y="1078.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="430">COA 独立数据集，隔离 OM 图</text>
+<rect x="48" y="1152" width="23" height="18" rx="4" fill="#EAF2FF" stroke="#8AB0DF" stroke-width="1.6"/>
+<text x="82" y="1168" fill="#40566C" text-anchor="start" font-size="20" font-weight="500">保留 COA 语义与工作流</text>
+<rect x="350" y="1152" width="23" height="18" rx="4" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="384" y="1168" fill="#40566C" text-anchor="start" font-size="20" font-weight="500">新增适配与发布控制</text>
+<rect x="631" y="1152" width="23" height="18" rx="4" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="665" y="1168" fill="#40566C" text-anchor="start" font-size="20" font-weight="500">开源服务</text>
+<rect x="793" y="1152" width="23" height="18" rx="4" fill="#EEF1F6" stroke="#ACBBCA" stroke-width="1.6"/>
+<text x="827" y="1168" fill="#40566C" text-anchor="start" font-size="20" font-weight="500">外部系统</text>
+<text x="1452" y="1168" fill="#40566C" text-anchor="end" font-size="20" font-weight="400">箭头表示依赖或调用，省略结果回传</text>
+</svg>

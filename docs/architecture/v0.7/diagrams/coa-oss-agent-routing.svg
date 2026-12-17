@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="2420" viewBox="0 0 1500 2420" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+<title id="title">外部 Agent 与 COA 的两层决策</title>
+<desc id="desc">外部 Agent 根据分析 Skill 规划任务，经 MCP 直接调用指标与检索工具，或将单个问题委托 query。Context Manager 为委托查询选层和策略。结果返回 Agent 核验。Neo4j 为 v0.7 拟新增能力。</desc>
+<style>text{font-family:Arial,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif} .code{font-family:Menlo,Consolas,monospace}</style>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#456682"/></marker>
+<marker id="back" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#087e71"/></marker></defs>
+<rect x="0" y="0" width="1500" height="2420" rx="0" fill="#f4f8fc" stroke="none" stroke-width="2"/>
+<rect x="0" y="0" width="1500" height="134" rx="0" fill="#102a42" stroke="none" stroke-width="2"/>
+<rect x="0" y="0" width="12" height="134" rx="0" fill="#36c0a7" stroke="none" stroke-width="2"/>
+<text x="51" y="61" font-size="40" font-weight="700" fill="#fff" text-anchor="start">外部 Agent 规划业务任务，COA 规划单次查询</text>
+<text x="53" y="103" font-size="24" font-weight="500" fill="#d5e3f3" text-anchor="start">先选 MCP 工具。调用 query 时，再由 Context Manager 确定执行路径。</text>
+<text x="1442" y="54" font-size="22" font-weight="700" fill="#78e3cb" text-anchor="end">SERVE    /    06 B</text>
+<text x="1442" y="100" font-size="22" font-weight="500" fill="#d5e3f3" text-anchor="end">系统设计 v0.7</text>
+<rect x="50" y="174" width="325" height="136" rx="14" fill="#fff" stroke="#bacbd9" stroke-width="2"/>
+<text x="212" y="216" font-size="26" font-weight="700" fill="#102a42" text-anchor="middle">分析师</text>
+<text x="212" y="256" font-size="22" font-weight="500" fill="#405a70" text-anchor="middle">提出目标、确认口径</text>
+<text x="212" y="286" font-size="22" font-weight="500" fill="#405a70" text-anchor="middle">核对答案与依据</text>
+<rect x="454" y="158" width="592" height="168" rx="14" fill="#e6f0ff" stroke="#86abe0" stroke-width="2"/>
+<text x="750" y="204" font-size="30" font-weight="700" fill="#18579a" text-anchor="middle">01    外部 Agent  ·  任务规划</text>
+<text x="750" y="248" font-size="24" font-weight="500" fill="#102a42" text-anchor="middle">拆分问题，选择工具，控制调用预算</text>
+<text x="750" y="290" font-size="23" font-weight="500" fill="#405a70" text-anchor="middle">核验结果与证据，决定追问或交付</text>
+<rect x="1125" y="174" width="310" height="136" rx="14" fill="#fff3db" stroke="#dbb878" stroke-width="2"/>
+<text x="1280" y="215" font-size="24" font-weight="700" fill="#8f5007" text-anchor="middle">分析 Skill  ·  拟新增</text>
+<text x="1280" y="255" font-size="22" font-weight="500" fill="#405a70" text-anchor="middle">提供选工具的规则</text>
+<text x="1280" y="286" font-size="22" font-weight="500" fill="#405a70" text-anchor="middle">由外部宿主加载</text>
+<path d="M375 221 H450" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M454 266 H379" fill="none" stroke="#087e71" stroke-width="3" stroke-linejoin="round" marker-end="url(#back)" stroke-dasharray="9 6"/>
+<path d="M1125 241 H1050" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M750 326 V384" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="770" y="364" font-size="20" font-weight="500" fill="#405a70" text-anchor="start">调用选定的工具</text>
+<rect x="50" y="389" width="1385" height="81" rx="14" fill="#102a42" stroke="none" stroke-width="2"/>
+<text x="81" y="440" font-size="29" font-weight="700" fill="#fff" text-anchor="start">COA MCP Server</text>
+<text x="424" y="439" font-size="23" font-weight="500" fill="#d5e3f3" text-anchor="start">tools/list  发现能力</text>
+<text x="740" y="439" font-size="23" font-weight="500" fill="#d5e3f3" text-anchor="start">tools/call  调用工具</text>
+<text x="1401" y="439" font-size="22" font-weight="600" fill="#91ebd6" text-anchor="end">每次核验身份、业务域和权限</text>
+<path d="M371 470 V513" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M1089 470 V513" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="50" y="518" width="642" height="605" rx="14" fill="#fff" stroke="#b4cbe4" stroke-width="2"/>
+<rect x="735" y="518" width="700" height="605" rx="14" fill="#fff" stroke="#8dcabd" stroke-width="2"/>
+<rect x="51" y="519" width="640" height="113" rx="14" fill="#e8f1ff" stroke="none" stroke-width="2"/>
+<rect x="736" y="519" width="698" height="113" rx="14" fill="#e1f5ef" stroke="none" stroke-width="2"/>
+<text x="78" y="564" font-size="29" font-weight="700" fill="#18579a" text-anchor="start">直接调用专项工具</text>
+<text x="78" y="605" font-size="21" font-weight="500" fill="#405a70" text-anchor="start">Agent 已确定所需对象和参数，可组合多次调用。</text>
+<text x="761" y="564" font-size="29" font-weight="700" fill="#066d63" text-anchor="start">委托 query 处理一个子问题</text>
+<text x="761" y="605" font-size="21" font-weight="500" fill="#405a70" text-anchor="start">Agent 提交完整问题，可指定 tierOverride 和 strategy。</text>
+<text x="79" y="672" font-size="24" font-weight="700" fill="#18579a" text-anchor="start">查目录与定义</text>
+<text x="79" y="706" font-size="22" font-weight="500" fill="#102a42" text-anchor="start" class="code">get_metric_catalog · get_metric</text>
+<text x="79" y="739" font-size="22" font-weight="500" fill="#102a42" text-anchor="start" class="code">describe_schema · get_segment</text>
+<rect x="79" y="759" width="581" height="1.5" rx="0" fill="#dae4ed" stroke="none" stroke-width="2"/>
+<text x="79" y="791" font-size="24" font-weight="700" fill="#18579a" text-anchor="start">执行已发布指标</text>
+<text x="79" y="825" font-size="22" font-weight="500" fill="#102a42" text-anchor="start" class="code">compile_metrics · evaluate_metrics</text>
+<text x="79" y="858" font-size="21" font-weight="500" fill="#405a70" text-anchor="start">指标服务校验并计算，预览只编译</text>
+<rect x="79" y="878" width="581" height="1.5" rx="0" fill="#dae4ed" stroke="none" stroke-width="2"/>
+<text x="79" y="910" font-size="24" font-weight="700" fill="#18579a" text-anchor="start">检索制度依据</text>
+<text x="79" y="944" font-size="22" font-weight="500" fill="#102a42" text-anchor="start" class="code">rag_retrieval</text>
+<text x="79" y="977" font-size="21" font-weight="500" fill="#405a70" text-anchor="start">返回获准的文档片段、来源与相关度</text>
+<rect x="79" y="997" width="581" height="1.5" rx="0" fill="#dae4ed" stroke="none" stroke-width="2"/>
+<text x="79" y="1029" font-size="24" font-weight="700" fill="#18579a" text-anchor="start">遍历语义图</text>
+<text x="79" y="1063" font-size="22" font-weight="500" fill="#102a42" text-anchor="start" class="code">graph_traversal</text>
+<text x="79" y="1096" font-size="21" font-weight="500" fill="#405a70" text-anchor="start">从指定 IRI 出发，返回实体与关系</text>
+<text x="762" y="676" font-size="26" font-weight="700" fill="#066d63" text-anchor="start">02    Context Manager  ·  单次查询规划</text>
+<text x="762" y="713" font-size="21" font-weight="500" fill="#405a70" text-anchor="start">按配置自动选路，或在调用方指定的范围内执行。</text>
+<rect x="761" y="739" width="92" height="37" rx="8" fill="#dbf2ec" stroke="none" stroke-width="2"/>
+<text x="807" y="765" font-size="20" font-weight="700" fill="#066d63" text-anchor="middle">Tier 1</text>
+<text x="872" y="765" font-size="23" font-weight="700" fill="#102a42" text-anchor="start">匹配已治理指标</text>
+<text x="1405" y="765" font-size="20" font-weight="500" fill="#405a70" text-anchor="end">命中后按批准口径计算</text>
+<rect x="761" y="796" width="92" height="37" rx="8" fill="#dbf2ec" stroke="none" stroke-width="2"/>
+<text x="807" y="822" font-size="20" font-weight="700" fill="#066d63" text-anchor="middle">Tier 2</text>
+<text x="872" y="822" font-size="23" font-weight="700" fill="#102a42" text-anchor="start">结构化查询</text>
+<text x="1405" y="822" font-size="20" font-weight="500" fill="#405a70" text-anchor="end">按策略选择执行引擎</text>
+<rect x="761" y="848" width="649" height="188" rx="10" fill="#f3f7fb" stroke="none" stroke-width="2"/>
+<text x="784" y="883" font-size="21" font-weight="600" fill="#102a42" text-anchor="start" class="code">nl_to_sql</text>
+<text x="1023" y="883" font-size="21" font-weight="500" fill="#405a70" text-anchor="start">SQL → Spice</text>
+<text x="784" y="928" font-size="21" font-weight="600" fill="#102a42" text-anchor="start" class="code">ontop</text>
+<text x="1023" y="928" font-size="21" font-weight="500" fill="#405a70" text-anchor="start">SPARQL → Ontop → Spice</text>
+<text x="784" y="973" font-size="21" font-weight="600" fill="#102a42" text-anchor="start" class="code">nl_to_sparql</text>
+<text x="1023" y="973" font-size="21" font-weight="500" fill="#405a70" text-anchor="start">RDF 图源 → Fuseki</text>
+<rect x="762" y="987" width="647" height="46" rx="8" fill="#fff1d4" stroke="none" stroke-width="2"/>
+<text x="784" y="1018" font-size="21" font-weight="600" fill="#8f5007" text-anchor="start" class="code">nl_to_cypher</text>
+<text x="1023" y="1018" font-size="21" font-weight="500" fill="#8f5007" text-anchor="start">Neo4j ABox · 拟新增</text>
+<rect x="761" y="1056" width="92" height="37" rx="8" fill="#dbf2ec" stroke="none" stroke-width="2"/>
+<text x="807" y="1082" font-size="20" font-weight="700" fill="#066d63" text-anchor="middle">Tier 3</text>
+<text x="872" y="1082" font-size="23" font-weight="700" fill="#102a42" text-anchor="start">检索与多步推理</text>
+<text x="1405" y="1082" font-size="20" font-weight="500" fill="#405a70" text-anchor="end">按部署启用</text>
+<path d="M371 1123 V1170" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M1089 1123 V1170" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="50" y="1175" width="1385" height="80" rx="14" fill="#ddf3ec" stroke="#8dcabd" stroke-width="2"/>
+<text x="80" y="1225" font-size="26" font-weight="700" fill="#066d63" text-anchor="start">结果回传</text>
+<text x="260" y="1225" font-size="23" font-weight="500" fill="#102a42" text-anchor="start">返回获准结果、证据、澄清或拒绝。外部 Agent 汇总交付，权限拒绝后停止相关步骤。</text>
+<path d="M1435 1215 H1470 V350 H989 V330" fill="none" stroke="#087e71" stroke-width="3" stroke-linejoin="round" marker-end="url(#back)" stroke-dasharray="9 6"/>
+<g id="s2-nlu" transform="translate(0 1290)">
+<rect x="0" y="0" width="1500" height="1130" rx="0" fill="#f4f8fc" stroke="none" stroke-width="2"/>
+<rect x="0" y="0" width="1500" height="112" rx="0" fill="#102a42" stroke="none" stroke-width="2"/>
+<rect x="0" y="0" width="11" height="112" rx="0" fill="#36c0a7" stroke="none" stroke-width="2"/>
+<text x="49" y="48" font-size="34" font-weight="700" fill="#fff" text-anchor="start" data-max="1400">S2    /    COA 如何用本体理解业务问题</text>
+<text x="50" y="88" font-size="22" font-weight="500" fill="#d5e3f3" text-anchor="start" data-max="1400">外部 Agent 提交完整问题，Context Manager 结合本体、实例和指标定义完成自然语言理解（NLU）。</text>
+<text x="1445" y="47" font-size="22" font-weight="700" fill="#84e9cf" text-anchor="end" data-max="1400">NLU    /    CQ-38</text>
+<text x="1445" y="86" font-size="21" font-weight="500" fill="#d5e3f3" text-anchor="end" data-max="1400">v0.7 目标设计</text>
+<rect x="50" y="139" width="1400" height="92" rx="14" fill="#fff" stroke="#c9d9e5" stroke-width="2"/>
+<rect x="69" y="158" width="235" height="54" rx="10" fill="#e4efff" stroke="none" stroke-width="2"/>
+<text x="186" y="194" font-size="24" font-weight="700" fill="#195995" text-anchor="middle" data-max="1400">MCP  ·  query</text>
+<text x="338" y="195" font-size="29" font-weight="700" fill="#102a42" text-anchor="start" data-max="1400">“2026 年 1 月，涉及供应商 X 的已支付订单，按整单计算一共多少钱？”</text>
+<text x="52" y="285" font-size="27" font-weight="700" fill="#102a42" text-anchor="start" data-max="1400">01    识别业务概念，绑定实例与口径</text>
+<text x="1448" y="284" font-size="21" font-weight="700" fill="#086b61" text-anchor="end" data-max="1400">Tier 2   /   nl_to_cypher</text>
+<rect x="50" y="307" width="426" height="182" rx="14" fill="#e8f1ff" stroke="#aac7ed" stroke-width="2"/>
+<text x="263" y="349" font-size="27" font-weight="700" fill="#195995" text-anchor="middle" data-max="406">“供应商 X”</text>
+<text x="263" y="390" font-size="22" font-weight="500" fill="#334f66" text-anchor="middle" data-max="406">本体类  ·  ex:Supplier</text>
+<text x="263" y="424" font-size="22" font-weight="500" fill="#334f66" text-anchor="middle" data-max="406">标识属性  ·  ex:supplierId</text>
+<text x="263" y="458" font-size="22" font-weight="500" fill="#334f66" text-anchor="middle" data-max="406">实例筛选  ·  supplierId = "X"</text>
+<rect x="493" y="307" width="514" height="182" rx="14" fill="#e1f5ef" stroke="#93cbbc" stroke-width="2"/>
+<text x="750" y="349" font-size="27" font-weight="700" fill="#086b61" text-anchor="middle" data-max="494">“涉及”</text>
+<text x="750" y="390" font-size="22" font-weight="500" fill="#334f66" text-anchor="middle" data-max="494">按本体标签与别名匹配候选概念</text>
+<text x="750" y="424" font-size="22" font-weight="500" fill="#334f66" text-anchor="middle" data-max="494">从订单到供应商查找获准路径</text>
+<text x="750" y="458" font-size="22" font-weight="500" fill="#334f66" text-anchor="middle" data-max="494">至少一行明细命中，整笔订单入选</text>
+<rect x="1024" y="307" width="426" height="182" rx="14" fill="#fff2d9" stroke="#e5c485" stroke-width="2"/>
+<text x="1237" y="349" font-size="27" font-weight="700" fill="#8c520a" text-anchor="middle" data-max="406">“1 月 · 已支付 · 整单”</text>
+<text x="1237" y="390" font-size="22" font-weight="500" fill="#334f66" text-anchor="middle" data-max="406">日期  ·  上海时间的下单日</text>
+<text x="1237" y="424" font-size="22" font-weight="500" fill="#334f66" text-anchor="middle" data-max="406">指标目录  ·  已支付 → PAID</text>
+<text x="1237" y="458" font-size="22" font-weight="500" fill="#334f66" text-anchor="middle" data-max="406">粒度  ·  每个订单键只计一次</text>
+<path d="M750 490 V518" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="50" y="523" width="1400" height="179" rx="14" fill="#fff" stroke="#c9d9e5" stroke-width="2"/>
+<text x="75" y="565" font-size="26" font-weight="700" fill="#102a42" text-anchor="start" data-max="1400">02    按 TBox 校验订单与供应商的关联路径</text>
+<text x="1421" y="564" font-size="21" font-weight="500" fill="#334f66" text-anchor="end" data-max="1400">逐跳检查方向、定义域和值域</text>
+<rect x="78" y="604" width="240" height="63" rx="11" fill="#e4f3f1" stroke="none" stroke-width="2"/>
+<text x="198" y="645" font-size="22" font-weight="700" fill="#086b61" text-anchor="middle" data-max="231">订单  ex:Order</text>
+<rect x="440" y="604" width="240" height="63" rx="11" fill="#e4f3f1" stroke="none" stroke-width="2"/>
+<text x="560" y="645" font-size="22" font-weight="700" fill="#086b61" text-anchor="middle" data-max="231">明细  ex:Line</text>
+<rect x="798" y="604" width="240" height="63" rx="11" fill="#e4f3f1" stroke="none" stroke-width="2"/>
+<text x="918" y="645" font-size="22" font-weight="700" fill="#086b61" text-anchor="middle" data-max="231">产品  ex:Product</text>
+<rect x="1180" y="604" width="240" height="63" rx="11" fill="#e4f3f1" stroke="none" stroke-width="2"/>
+<text x="1300" y="645" font-size="22" font-weight="700" fill="#086b61" text-anchor="middle" data-max="231">供应商  ex:Supplier</text>
+<text x="376.5" y="622" font-size="17" font-weight="600" fill="#086b61" text-anchor="middle" data-max="140">ex:hasLine</text>
+<path d="M318 643 H435" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="736.5" y="622" font-size="17" font-weight="600" fill="#086b61" text-anchor="middle" data-max="140">ex:forProduct</text>
+<path d="M680 643 H793" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="1106.5" y="622" font-size="17" font-weight="600" fill="#086b61" text-anchor="middle" data-max="140">ex:suppliedBy</text>
+<path d="M1038 643 H1175" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M750 703 V731" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="50" y="736" width="1400" height="107" rx="14" fill="#e5effb" stroke="#aec8e4" stroke-width="2"/>
+<text x="75" y="780" font-size="26" font-weight="700" fill="#195995" text-anchor="start" data-max="1400">03    语义计划</text>
+<text x="303" y="779" font-size="24" font-weight="600" fill="#102a42" text-anchor="start" data-max="1400">以供应商编号 X 限定路径，取去重订单键，再按下单月和支付状态汇总整单金额。</text>
+<text x="303" y="818" font-size="21" font-weight="500" fill="#334f66" text-anchor="start" data-max="1400">名称有歧义时请分析师确认。缺少获准路径或指标口径时停止，不能省略供应商条件。</text>
+<path d="M750 844 V873" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="50" y="878" width="503" height="145" rx="14" fill="#fff" stroke="#c9d9e5" stroke-width="2"/>
+<rect x="612" y="878" width="495" height="145" rx="14" fill="#fff" stroke="#c9d9e5" stroke-width="2"/>
+<rect x="1165" y="878" width="285" height="145" rx="14" fill="#0b615b" stroke="none" stroke-width="2"/>
+<text x="301" y="918" font-size="24" font-weight="700" fill="#086b61" text-anchor="middle" data-max="1400">04    本体映射 → Cypher → Neo4j</text>
+<text x="301" y="961" font-size="22" font-weight="500" fill="#334f66" text-anchor="middle" data-max="1400">4 条命中路径 → 3 个去重订单键</text>
+<text x="301" y="997" font-size="22" font-weight="600" fill="#102a42" text-anchor="middle" data-max="1400">O001、O003、O004</text>
+<text x="860" y="918" font-size="24" font-weight="700" fill="#086b61" text-anchor="middle" data-max="1400">05    指标服务 → Spice</text>
+<text x="860" y="961" font-size="22" font-weight="500" fill="#334f66" text-anchor="middle" data-max="1400">回源核对日期与 PAID，排除 O003</text>
+<text x="860" y="997" font-size="22" font-weight="600" fill="#102a42" text-anchor="middle" data-max="1400">O001 计 100 元，O004 计 500 元</text>
+<path d="M554 950 H607" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M1108 950 H1160" fill="none" stroke="#456682" stroke-width="3" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="1307" y="922" font-size="22" font-weight="600" fill="#cdf4ea" text-anchor="middle" data-max="1400">预期结果  ·  2 笔</text>
+<text x="1307" y="985" font-size="44" font-weight="700" fill="#fff" text-anchor="middle" data-max="1400">600 元</text>
+<text x="53" y="1081" font-size="22" font-weight="700" fill="#086b61" text-anchor="start" data-max="1400">验收要点</text>
+<text x="177" y="1081" font-size="22" font-weight="500" fill="#334f66" text-anchor="start" data-max="1400">O001 的两行明细都命中 X。按订单键去重后只计 100 元，直接对路径求和会误算为 700 元。</text>
+</g>
+</svg>

@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1080" viewBox="0 0 1500 1080" role="img" aria-labelledby="title desc" xml:lang="zh-CN"><title id="title">知识图谱   /   从受控投影到订单金额</title><desc id="desc">发布清单和业务快照形成独立候选。Neo4j 命中供应商 X 的订单，经去重、权限与状态过滤，Spice 按整单合计得六百元。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10Z" fill="#496783"/></marker></defs>
+<style>text{font-family:"Arial","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}</style>
+<rect x="0" y="0" width="1500" height="1080" rx="0" fill="#F6F9FC" stroke="none" stroke-width="1.6"/>
+<rect x="0" y="0" width="1500" height="125" rx="0" fill="#102A42" stroke="none" stroke-width="1.6"/>
+<rect x="0" y="0" width="11" height="125" rx="0" fill="#36C0A7" stroke="none" stroke-width="1.6"/>
+<text x="47" y="56" fill="#fff" text-anchor="start" font-size="38" font-weight="700">知识图谱   /   从受控投影到订单金额</text>
+<text x="49" y="96" fill="#D3E5F5" text-anchor="start" font-size="22" font-weight="400">S2 合成样本    ·    同一订单可通过多条明细命中供应商 X。计入金额前须按订单去重。</text>
+<text x="1452" y="50" fill="#81E2D0" text-anchor="end" font-size="22" font-weight="700">COA    /    04</text>
+<text x="1452" y="93" fill="#D3E5F5" text-anchor="end" font-size="19" font-weight="500">基于评审稿 v0.4</text>
+<rect x="48" y="149" width="6" height="25" rx="3" fill="#168B7F" stroke="none" stroke-width="1.6"/>
+<text x="68" y="170" fill="#142D45" text-anchor="start" font-size="25" font-weight="700">01    先发布基础版本，再按需构建图谱</text>
+<text x="1452" y="170" fill="#40566C" text-anchor="end" font-size="20" font-weight="400">构建失败不阻塞基础发布</text>
+<rect x="48" y="198" width="321" height="94" rx="13" fill="#EAF2FF" stroke="#8AB0DF" stroke-width="1.6"/>
+<text x="208.5" y="239" fill="#1D518A" text-anchor="middle" font-size="24" font-weight="700" data-max="300">已批准的输入</text>
+<text x="208.5" y="271" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="303">本体、指标、资产与快照</text>
+<path d="M369 245 H406" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="409" y="198" width="321" height="94" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="569.5" y="239" fill="#90500B" text-anchor="middle" font-size="24" font-weight="700" data-max="300">构建候选图</text>
+<text x="569.5" y="271" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="303">稳定键、关系与来源</text>
+<path d="M730 245 H767" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="770" y="198" width="321" height="94" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="930.5" y="239" fill="#90500B" text-anchor="middle" font-size="24" font-weight="700" data-max="300">核验与条件切换</text>
+<text x="930.5" y="271" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="303">对照版本、键集与摘要</text>
+<path d="M1091 245 H1128" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="1131" y="198" width="321" height="94" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="1291.5" y="239" fill="#076557" text-anchor="middle" font-size="24" font-weight="700" data-max="300">Neo4j 生效投影</text>
+<text x="1291.5" y="271" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="303">仅开放匹配的图代次</text>
+<rect x="48" y="333" width="6" height="25" rx="3" fill="#168B7F" stroke="none" stroke-width="1.6"/>
+<text x="68" y="354" fill="#142D45" text-anchor="start" font-size="25" font-weight="700">02    关系筛选    /    供应商 X 涉及哪些订单？</text>
+<text x="1452" y="354" fill="#40566C" text-anchor="end" font-size="20" font-weight="400">示例只画出与 X 有关的路径</text>
+<rect x="48" y="500" width="202" height="86" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="149" y="551" fill="#076557" text-anchor="middle" font-size="25" font-weight="700" data-max="181">供应商 X</text>
+<rect x="320" y="402" width="196" height="82" rx="13" fill="#EAF2FF" stroke="#8AB0DF" stroke-width="1.6"/>
+<text x="418" y="451" fill="#1D518A" text-anchor="middle" font-size="25" font-weight="700" data-max="175">产品 C</text>
+<rect x="320" y="599" width="196" height="82" rx="13" fill="#EAF2FF" stroke="#8AB0DF" stroke-width="1.6"/>
+<text x="418" y="648" fill="#1D518A" text-anchor="middle" font-size="25" font-weight="700" data-max="175">产品 A</text>
+<path d="M250 543 H286 V443 H317" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M286 543 V640 H317" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M516 443 H560 V478 H613" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M560 640 V587 H613" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M560 640 V693 H613" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M516 640 H560 V504 H613" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="616" y="448" width="372" height="84" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="802" y="484" fill="#90500B" text-anchor="middle" font-size="23" font-weight="700" data-max="351">O001    ·    两条明细</text>
+<text x="802" y="516" fill="#40566C" text-anchor="middle" font-size="19" font-weight="400" data-max="354">A 与 C 均命中，整单只计一次</text>
+<rect x="616" y="545" width="372" height="84" rx="13" fill="#EEF1F6" stroke="#ACBBCA" stroke-width="1.6"/>
+<text x="802" y="581" fill="#455E77" text-anchor="middle" font-size="23" font-weight="700" data-max="351">O003    ·    一条明细</text>
+<text x="802" y="613" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="354">已取消，排除</text>
+<rect x="616" y="651" width="372" height="84" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="802" y="687" fill="#90500B" text-anchor="middle" font-size="23" font-weight="700" data-max="351">O004    ·    一条明细</text>
+<text x="802" y="719" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="354">A 命中，整单计一次</text>
+<path d="M988 490 H1069" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M988 587 H1069" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M988 693 H1069" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="1072" y="448" width="380" height="84" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="1262" y="484" fill="#076557" text-anchor="middle" font-size="23" font-weight="700" data-max="359">PAID    ·    100 元</text>
+<text x="1262" y="516" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="362">订单键 O001</text>
+<rect x="1072" y="545" width="380" height="84" rx="13" fill="#EEF1F6" stroke="#ACBBCA" stroke-width="1.6"/>
+<text x="1262" y="581" fill="#455E77" text-anchor="middle" font-size="23" font-weight="700" data-max="359">CANCELLED</text>
+<text x="1262" y="613" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="362">不计入金额</text>
+<rect x="1072" y="651" width="380" height="84" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="1262" y="687" fill="#076557" text-anchor="middle" font-size="23" font-weight="700" data-max="359">PAID    ·    500 元</text>
+<text x="1262" y="719" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="362">订单键 O004</text>
+<rect x="48" y="784" width="6" height="25" rx="3" fill="#168B7F" stroke="none" stroke-width="1.6"/>
+<text x="68" y="805" fill="#142D45" text-anchor="start" font-size="25" font-weight="700">03    Serve 复核权限与快照，Spice 按已支付订单计算</text>
+<text x="1452" y="805" fill="#40566C" text-anchor="end" font-size="20" font-weight="400">CQ-38    /    独立 SQL 复算</text>
+<rect x="48" y="842" width="400" height="100" rx="13" fill="#EAF2FF" stroke="#8AB0DF" stroke-width="1.6"/>
+<text x="248" y="886" fill="#1D518A" text-anchor="middle" font-size="25" font-weight="700" data-max="379">4 条命中路径</text>
+<text x="248" y="918" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="382">2 + 1 + 1 条明细</text>
+<path d="M448 892 H517" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="520" y="842" width="435" height="100" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="737.5" y="886" fill="#90500B" text-anchor="middle" font-size="25" font-weight="700" data-max="414">3 笔订单 → 2 笔已支付</text>
+<text x="737.5" y="918" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="417">去重后排除 O003</text>
+<path d="M955 892 H1024" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="1027" y="842" width="425" height="100" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="1239.5" y="886" fill="#076557" text-anchor="middle" font-size="30" font-weight="700" data-max="404">600 元</text>
+<text x="1239.5" y="918" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="407">100 + 500，按整单汇总</text>
+<text x="48" y="1012" fill="#40566C" text-anchor="start" font-size="21" font-weight="500">反例    /    直接按明细累加会得到 700 元。该问题计算涉及 X 的订单金额，不估算供应商收入或停产损失。</text>
+</svg>

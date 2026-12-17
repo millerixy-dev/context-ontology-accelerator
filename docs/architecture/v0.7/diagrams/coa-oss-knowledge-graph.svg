@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1300" viewBox="0 0 1500 1300" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+<title id="title">Neo4j ABox 的导入、发布与查询</title>
+<desc id="desc">导入器和查询编译器共享已批准的属性图模型。Tier 2 查询订单并去重，Spice 回源核算整单金额。</desc>
+<style>text{font-family:Arial,"PingFang SC","Microsoft YaHei",sans-serif}</style>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#48657d"/></marker></defs>
+<rect x="0" y="0" width="1500" height="1300" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.8"/>
+<rect x="0" y="0" width="1500" height="130" rx="0" fill="#102a42" stroke="none" stroke-width="1.8"/>
+<rect x="0" y="0" width="11" height="130" rx="0" fill="#36c0a7" stroke="none" stroke-width="1.8"/>
+<text x="48" y="57" fill="#ffffff" font-size="38" font-weight="700" text-anchor="start" data-max="1390">Neo4j ABox    /    从预设计的图模型到订单查询</text>
+<text x="49" y="101" fill="#d3e5f5" font-size="23" font-weight="500" text-anchor="start" data-max="1390">关系库导入器负责写入。COA 负责绑定本体、发布与只读查询。</text>
+<text x="1450" y="54" fill="#81e2d0" font-size="19" font-weight="700" text-anchor="end" data-max="1390">SYSTEM DESIGN    /    04</text>
+<text x="1450" y="96" fill="#d3e5f5" font-size="19" font-weight="500" text-anchor="end" data-max="1390">设计 v0.7 · Review v0.4</text>
+<text x="48" y="187" fill="#087c70" font-size="25" font-weight="700" text-anchor="start" data-max="1390">01</text>
+<text x="109" y="187" fill="#102a42" font-size="27" font-weight="700" text-anchor="start" data-max="1390">发布前，共享一份 LPG Schema</text>
+<text x="1452" y="187" fill="#456274" font-size="20" font-weight="500" text-anchor="end" data-max="1390">关系源映射与本体映射分别维护</text>
+<rect x="48" y="216" width="416" height="142" rx="14" fill="#eaf2ff" stroke="#8ab0df" stroke-width="1.8"/>
+<text x="256" y="259" fill="#1D518A" font-size="25" font-weight="700" text-anchor="middle" data-max="396">关系库快照  ·  S2</text>
+<text x="256" y="300" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">客户、订单、明细、产品、供应商</text>
+<text x="256" y="332" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">稳定主键与来源批次</text>
+<rect x="542" y="216" width="416" height="142" rx="14" fill="#fff2da" stroke="#dab16d" stroke-width="1.8"/>
+<text x="750" y="259" fill="#895103" font-size="25" font-weight="700" text-anchor="middle" data-max="396">E10.1    LPG Schema 管理</text>
+<text x="750" y="300" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">节点、关系、属性与约束</text>
+<text x="750" y="332" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">版本 s2-lpg-1</text>
+<rect x="1036" y="216" width="416" height="142" rx="14" fill="#eaf2ff" stroke="#8ab0df" stroke-width="1.8"/>
+<text x="1244" y="259" fill="#1D518A" font-size="25" font-weight="700" text-anchor="middle" data-max="396">Jena  ·  OWL TBox</text>
+<text x="1244" y="300" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">类、属性、定义域与值域</text>
+<text x="1244" y="332" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">批准的本体版本</text>
+<rect x="48" y="422" width="416" height="142" rx="14" fill="#e2f6f1" stroke="#6cbbaa" stroke-width="1.8"/>
+<text x="256" y="465" fill="#076557" font-size="25" font-weight="700" text-anchor="middle" data-max="396">已有导入器</text>
+<text x="256" y="506" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">RDB → LPG，按键和事实写入</text>
+<text x="256" y="538" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">提交候选图与导入摘要</text>
+<rect x="542" y="422" width="416" height="142" rx="14" fill="#eaf2ff" stroke="#8ab0df" stroke-width="1.8"/>
+<text x="750" y="465" fill="#1D518A" font-size="25" font-weight="700" text-anchor="middle" data-max="396">COA  ·  图版本控制</text>
+<text x="750" y="506" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">核对结构、批次、映射和授权</text>
+<text x="750" y="538" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">校验通过后切换生效代次</text>
+<rect x="1036" y="422" width="416" height="142" rx="14" fill="#fff2da" stroke="#dab16d" stroke-width="1.8"/>
+<text x="1244" y="465" fill="#895103" font-size="25" font-weight="700" text-anchor="middle" data-max="396">E10.2    Ontology-LPG Mapping</text>
+<text x="1244" y="506" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">OWL → LPG，校验 IRI 与路径</text>
+<text x="1244" y="538" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">版本 s2-map-1</text>
+<path d="M256 358 V416" fill="none" stroke="#48657d" stroke-width="3" marker-end="url(#arr)"/>
+<path d="M1244 358 V416" fill="none" stroke="#48657d" stroke-width="3" marker-end="url(#arr)"/>
+<path d="M650 358 V389 H405 V416" fill="none" stroke="#48657d" stroke-width="3" marker-end="url(#arr)"/>
+<path d="M850 358 V389 H1095 V416" fill="none" stroke="#48657d" stroke-width="3" marker-end="url(#arr)"/>
+<path d="M464 492 H536" fill="none" stroke="#48657d" stroke-width="3" marker-end="url(#arr)"/>
+<path d="M1036 492 H964" fill="none" stroke="#48657d" stroke-width="3" marker-end="url(#arr)"/>
+<text x="48" y="627" fill="#087c70" font-size="25" font-weight="700" text-anchor="start" data-max="1390">02</text>
+<text x="109" y="627" fill="#102a42" font-size="27" font-weight="700" text-anchor="start" data-max="1390">执行时，先限定可见路径，再编译和查图</text>
+<text x="1452" y="627" fill="#456274" font-size="20" font-weight="500" text-anchor="end" data-max="1390">图源、命名空间和代次由服务端确定</text>
+<rect x="48" y="656" width="416" height="142" rx="14" fill="#fff2da" stroke="#dab16d" stroke-width="1.8"/>
+<text x="256" y="699" fill="#895103" font-size="25" font-weight="700" text-anchor="middle" data-max="396">E10.4    Cypher Strategy</text>
+<text x="256" y="740" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">Tier 2 接收问题与身份</text>
+<text x="256" y="772" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">选择已生效的授权图与映射</text>
+<rect x="542" y="656" width="416" height="142" rx="14" fill="#fff2da" stroke="#dab16d" stroke-width="1.8"/>
+<text x="750" y="699" fill="#895103" font-size="25" font-weight="700" text-anchor="middle" data-max="396">E10.3    本体引导的 Cypher 生成</text>
+<text x="750" y="740" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">语义计划 → 只读语句与参数</text>
+<text x="750" y="772" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">核验关系方向、属性、跳数与预算</text>
+<rect x="1036" y="656" width="416" height="142" rx="14" fill="#e2f6f1" stroke="#6cbbaa" stroke-width="1.8"/>
+<text x="1244" y="699" fill="#076557" font-size="25" font-weight="700" text-anchor="middle" data-max="396">Neo4j  ·  已发布 ABox</text>
+<text x="1244" y="740" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">订单 → 明细 → 产品 → 供应商</text>
+<text x="1244" y="772" fill="#29475c" font-size="21" font-weight="500" text-anchor="middle" data-max="396">按订单键去重并检查完整性</text>
+<path d="M464 729 H536" fill="none" stroke="#48657d" stroke-width="3" marker-end="url(#arr)"/>
+<path d="M958 729 H1030" fill="none" stroke="#48657d" stroke-width="3" marker-end="url(#arr)"/>
+<text x="48" y="861" fill="#087c70" font-size="25" font-weight="700" text-anchor="start" data-max="1390">03</text>
+<text x="109" y="861" fill="#102a42" font-size="27" font-weight="700" text-anchor="start" data-max="1390">用同一批订单回答两个问题</text>
+<text x="1452" y="861" fill="#456274" font-size="20" font-weight="500" text-anchor="end" data-max="1390">S2 合成样本预期值，尚未联调</text>
+<rect x="48" y="894" width="1404" height="258" rx="16" fill="#ffffff" stroke="#cfdeea" stroke-width="1.8"/>
+<text x="80" y="940" fill="#1d518a" font-size="25" font-weight="700" text-anchor="start" data-max="1390">CQ-37    供应商 X 关联哪些订单？</text>
+<text x="80" y="986" fill="#17354c" font-size="22" font-weight="500" text-anchor="start" data-max="1390">4 条明细路径</text>
+<text x="80" y="1025" fill="#17354c" font-size="22" font-weight="500" text-anchor="start" data-max="1390">O001 × 2、O003、O004</text>
+<path d="M373 1004 H457" fill="none" stroke="#48657d" stroke-width="3" marker-end="url(#arr)"/>
+<text x="482" y="986" fill="#076557" font-size="22" font-weight="700" text-anchor="start" data-max="1390">3 笔去重订单</text>
+<text x="482" y="1025" fill="#17354c" font-size="22" font-weight="500" text-anchor="start" data-max="1390">O001、O003、O004</text>
+<text x="810" y="940" fill="#1d518a" font-size="25" font-weight="700" text-anchor="start" data-max="1390">CQ-38    其中已支付的整单金额是多少？</text>
+<text x="810" y="986" fill="#17354c" font-size="22" font-weight="500" text-anchor="start" data-max="1390">Spice 回源复核状态</text>
+<text x="810" y="1025" fill="#17354c" font-size="22" font-weight="500" text-anchor="start" data-max="1390">O001、O004</text>
+<path d="M1052 1004 H1122" fill="none" stroke="#48657d" stroke-width="3" marker-end="url(#arr)"/>
+<text x="1153" y="1018" fill="#076557" font-size="40" font-weight="700" text-anchor="start" data-max="1390">600 元</text>
+<rect x="80" y="1068" width="1339" height="59" rx="10" fill="#eaf2ff" stroke="none" stroke-width="1.8"/>
+<text x="100" y="1106" fill="#1d518a" font-size="21" font-weight="500" text-anchor="start" data-max="1390">只有完整且获准的键集才能回源。取消单 O003 在支付过滤时排除。重复计算 O001 得到 700 元，应判错。</text>
+<rect x="48" y="1184" width="1404" height="80" rx="15" fill="#102a42" stroke="none" stroke-width="1.8"/>
+<text x="76" y="1234" fill="#ffffff" font-size="23" font-weight="500" text-anchor="start" data-max="1390">关闭 D 路径时，基础服务继续可用。撤权、超限、代次不匹配或执行失败时，停止本次查询并记录原因。</text>
+</svg>

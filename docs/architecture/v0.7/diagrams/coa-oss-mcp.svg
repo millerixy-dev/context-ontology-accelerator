@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1470" viewBox="0 0 1500 1470" role="img" aria-labelledby="title desc" xml:lang="zh-CN"><title id="title">Agent 访问 COA    /    指标、Ontop 与 Neo4j</title><desc id="desc">上方为 S1 的指标与 Ontop 对照，下方为 S2 经 MCP 指定 nl_to_cypher 查询 Neo4j 或回源汇总的拟议路径。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10Z" fill="#496783"/></marker></defs>
+<style>text{font-family:"Arial","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}</style>
+<rect x="0" y="0" width="1500" height="1470" rx="0" fill="#F6F9FC" stroke="none" stroke-width="1.6"/>
+<rect x="0" y="0" width="1500" height="125" rx="0" fill="#102A42" stroke="none" stroke-width="1.6"/>
+<rect x="0" y="0" width="11" height="125" rx="0" fill="#36C0A7" stroke="none" stroke-width="1.6"/>
+<text x="47" y="56" fill="#fff" text-anchor="start" font-size="38" font-weight="700">Agent 访问 COA    /    指标、Ontop 与 Neo4j</text>
+<text x="49" y="96" fill="#D3E5F5" text-anchor="start" font-size="22" font-weight="400">S1 区域销售分析对照 A、B 两路。S2 供应商分析通过 MCP query 指定 D 路。</text>
+<text x="1452" y="50" fill="#81E2D0" text-anchor="end" font-size="22" font-weight="700">COA    /    05</text>
+<text x="1452" y="93" fill="#D3E5F5" text-anchor="end" font-size="19" font-weight="500">设计 v0.7 · Review v0.4</text>
+<rect x="48" y="165" width="1404" height="90" rx="13" fill="#EEF1F6" stroke="#ACBBCA" stroke-width="1.6"/>
+<text x="750" y="204" fill="#455E77" text-anchor="middle" font-size="25" font-weight="700" data-max="1383">分析师 → Agent    /    确认实绩口径、统计周期、区域与统计粒度</text>
+<text x="750" y="236" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="1386">调用方携带身份与获准的 namespaceId，禁止直接访问底层数据服务</text>
+<path d="M750 255 V288" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="48" y="291" width="1404" height="92" rx="13" fill="#EAF2FF" stroke="#8AB0DF" stroke-width="1.6"/>
+<text x="750" y="331" fill="#1D518A" text-anchor="middle" font-size="25" font-weight="700" data-max="1383">COA MCP Server    /    工具参数、身份、授权、审计</text>
+<text x="750" y="363" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="1386">E11    ·    开源入口适配身份与可见范围，保留工具名称和请求语义</text>
+<path d="M750 383 V408 H385 V436" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M750 408 H1115 V436" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="48" y="439" width="674" height="100" rx="13" fill="#EAF2FF" stroke="#8AB0DF" stroke-width="1.6"/>
+<text x="385" y="483" fill="#1D518A" text-anchor="middle" font-size="25" font-weight="700" data-max="653">A    get_metric_catalog → evaluate_metrics</text>
+<text x="385" y="515" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="656">compile_metrics 可选预览，不执行计算</text>
+<rect x="778" y="439" width="674" height="100" rx="13" fill="#EAF2FF" stroke="#8AB0DF" stroke-width="1.6"/>
+<text x="1115" y="483" fill="#1D518A" text-anchor="middle" font-size="25" font-weight="700" data-max="653">B    query    /    Tier 2 · strategy = ontop</text>
+<text x="1115" y="515" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="656">仅在对照测试中固定策略，禁止引擎回退</text>
+<path d="M385 539 V570" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M1115 539 V570" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="48" y="573" width="674" height="93" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="385" y="613.5" fill="#90500B" text-anchor="middle" font-size="25" font-weight="700" data-max="653">E12    指标服务适配</text>
+<text x="385" y="645.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="656">替代 Lambda 调用，复用原生校验与编译</text>
+<rect x="778" y="573" width="674" height="93" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="1115" y="613.5" fill="#90500B" text-anchor="middle" font-size="25" font-weight="700" data-max="653">E13    Context Manager 适配</text>
+<text x="1115" y="645.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="656">替代 AgentCore 调用，保留策略、时限与错误</text>
+<path d="M385 666 V697" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M1115 666 V697" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="48" y="700" width="674" height="92" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="385" y="740" fill="#076557" text-anchor="middle" font-size="25" font-weight="700" data-max="653">原生指标计划 → SQL 授权 → Spice.ai</text>
+<text x="385" y="772" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="656">按订单汇总金额，按客户去重计数</text>
+<rect x="778" y="700" width="674" height="92" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="1115" y="740" fill="#076557" text-anchor="middle" font-size="25" font-weight="700" data-max="653">SPARQL → Ontop → SQLGlot → Spice.ai</text>
+<text x="1115" y="772" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="656">核验映射与最终 SQL 授权，记录真实执行路径</text>
+<path d="M385 792 V826" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<path d="M1115 792 V826" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<rect x="48" y="829" width="1404" height="93" rx="13" fill="#EEF1F6" stroke="#ACBBCA" stroke-width="1.6"/>
+<text x="750" y="869.5" fill="#455E77" text-anchor="middle" font-size="25" font-weight="700" data-max="1383">POC 对照    /    A、B 各自与同快照的独立参考 SQL 比较</text>
+<text x="750" y="901.5" fill="#40566C" text-anchor="middle" font-size="20" font-weight="400" data-max="1386">业务请求无需重复执行两条路径。解析失败、权限拒绝和结果为空分别记录。</text>
+<rect x="48" y="962" width="6" height="25" rx="3" fill="#168B7F" stroke="none" stroke-width="1.6"/>
+<text x="68" y="983" fill="#142D45" text-anchor="start" font-size="25" font-weight="700">S1    /    2026 年 1 月参考答案</text>
+<text x="1452" y="983" fill="#40566C" text-anchor="end" font-size="20" font-weight="400">金额以分计算，展示时换算为元</text>
+<text x="48" y="1031" fill="#142D45" text-anchor="start" font-size="23" font-weight="600">华东 300 元 · 2 单 · 1 人　　　　华南 500 元 · 1 单 · 1 人　　　　合计 800 元 · 3 单 · 2 人 · 平均每单 266.67 元</text>
+<text x="48" y="1082" fill="#40566C" text-anchor="start" font-size="21" font-weight="400">橙色为拟新增的云依赖适配。绿色为目标执行路径，尚未完成开源端到端联调。</text>
+<rect x="48" y="1132" width="6" height="25" rx="3" fill="#168B7F"/>
+<g fill="#142D45" font-size="25" font-weight="700">
+<text x="68" y="1154">S2    /    D 路 · Neo4j 业务关系查询</text>
+<text x="1452" y="1154" text-anchor="end" font-size="20" font-weight="400" fill="#40566C">拟扩展 MCP 策略枚举 · COA v0.4.0 尚未开放</text>
+</g>
+<rect x="48" y="1184" width="414" height="123" rx="13" fill="#EAF2FF" stroke="#8AB0DF"/>
+<rect x="543" y="1184" width="414" height="123" rx="13" fill="#FFF2DA" stroke="#DAB16D"/>
+<rect x="1038" y="1184" width="414" height="123" rx="13" fill="#E2F6F1" stroke="#6CBBAA"/>
+<path d="M464 1245 H536" fill="none" stroke="#496783" stroke-width="2.8" marker-end="url(#arrow)"/>
+<path d="M959 1245 H1031" fill="none" stroke="#496783" stroke-width="2.8" marker-end="url(#arrow)"/>
+<g text-anchor="middle" font-size="21" fill="#40566C">
+<text x="255" y="1221" font-size="24" font-weight="700" fill="#1D518A">Agent → MCP query</text>
+<text x="255" y="1255">standard · tierOverride = 2</text>
+<text x="255" y="1285">strategy = nl_to_cypher</text>
+<text x="750" y="1221" font-size="24" font-weight="700" fill="#90500B">E13 → Tier 2 · CypherStrategy</text>
+<text x="750" y="1255">核验授权、映射与图代次</text>
+<text x="750" y="1285">编译只读 Cypher，绑定参数</text>
+<text x="1245" y="1221" font-size="24" font-weight="700" fill="#076557">Neo4j ABox</text>
+<text x="1245" y="1255">按供应商筛选，按订单去重</text>
+<text x="1245" y="1285">Serve 复核完整性与访问范围</text>
+</g>
+<text x="48" y="1359" fill="#142D45" font-size="23" font-weight="600">D1　获准明细返回 3 笔订单　　　　D2　服务端将完整键集交给 A，Spice 按支付口径汇总 2 笔，共 600 元</text>
+<text x="48" y="1411" fill="#40566C" font-size="21">两例各发一次 query。策略未开放、授权失败或键集不完整时停止，禁止回退到默认 SQL。</text>
+</svg>

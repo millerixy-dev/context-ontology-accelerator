@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1280" viewBox="0 0 1500 1280" role="img" aria-labelledby="title desc" xml:lang="zh-CN"><title id="title">替换清单   /   按职责拆分 AWS 依赖</title><desc id="desc">Neptune 拆为本体图、图查询和指标目录三处。Spice 承接联邦执行，OpenMetadata 提供目录，SQLite 保存控制状态，模型、认证和作业结合阶段逐步接入。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10Z" fill="#496783"/></marker></defs>
+<style>text{font-family:"Arial","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}</style>
+<rect x="0" y="0" width="1500" height="1280" rx="0" fill="#F6F9FC" stroke="none" stroke-width="1.6"/>
+<rect x="0" y="0" width="1500" height="125" rx="0" fill="#102A42" stroke="none" stroke-width="1.6"/>
+<rect x="0" y="0" width="11" height="125" rx="0" fill="#36C0A7" stroke="none" stroke-width="1.6"/>
+<text x="47" y="56" fill="#fff" text-anchor="start" font-size="38" font-weight="700">替换清单   /   按职责拆分 AWS 依赖</text>
+<text x="49" y="96" fill="#D3E5F5" text-anchor="start" font-size="22" font-weight="400">开源部署的目标边界    ·    右侧标记首期验证深度，所有接入均为拟议设计。</text>
+<text x="1452" y="50" fill="#81E2D0" text-anchor="end" font-size="22" font-weight="700">COA    /    03</text>
+<text x="1452" y="93" fill="#D3E5F5" text-anchor="end" font-size="19" font-weight="500">基于评审稿 v0.3</text>
+<rect x="48" y="161" width="1404" height="64" rx="10" fill="#102A42" stroke="none" stroke-width="1.6"/>
+<text x="72" y="202" fill="#fff" text-anchor="start" font-size="23" font-weight="700">职责</text>
+<text x="359" y="202" fill="#fff" text-anchor="start" font-size="23" font-weight="700">上游依赖或路径</text>
+<text x="816" y="202" fill="#fff" text-anchor="start" font-size="23" font-weight="700">开源部署拟采用</text>
+<text x="1312" y="202" fill="#fff" text-anchor="start" font-size="23" font-weight="700">首期</text>
+<rect x="48" y="231" width="1404" height="76" rx="4" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
+<text x="72" y="278" fill="#142D45" text-anchor="start" font-size="23" font-weight="700" data-max="260">01   技术目录</text>
+<text x="359" y="278" fill="#40566C" text-anchor="start" font-size="22" font-weight="500" data-max="368">源端扫描 / Glue 相关目录</text>
+<path d="M742 269 H786" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="816" y="278" fill="#142D45" text-anchor="start" font-size="22" font-weight="500" data-max="446">OpenMetadata → COA 目录适配</text>
+<rect x="1294" y="245" width="123" height="48" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="1355.5" y="277" fill="#076557" text-anchor="middle" font-size="21" font-weight="700" data-max="102">接入</text>
+<rect x="48" y="309" width="1404" height="76" rx="4" fill="#ECF2F8" stroke="none" stroke-width="1.6"/>
+<text x="72" y="356" fill="#142D45" text-anchor="start" font-size="23" font-weight="700" data-max="260">02   本体存取</text>
+<text x="359" y="356" fill="#40566C" text-anchor="start" font-size="22" font-weight="500" data-max="368">Neptune 图存储</text>
+<path d="M742 347 H786" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="816" y="356" fill="#142D45" text-anchor="start" font-size="22" font-weight="500" data-max="446">Jena Fuseki 独立数据集</text>
+<rect x="1294" y="323" width="123" height="48" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="1355.5" y="355" fill="#076557" text-anchor="middle" font-size="21" font-weight="700" data-max="102">接入</text>
+<rect x="48" y="387" width="1404" height="76" rx="4" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
+<text x="72" y="434" fill="#142D45" text-anchor="start" font-size="23" font-weight="700" data-max="260">03   图查询</text>
+<text x="359" y="434" fill="#40566C" text-anchor="start" font-size="22" font-weight="500" data-max="368">Neptune 端点与客户端</text>
+<path d="M742 425 H786" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="816" y="434" fill="#142D45" text-anchor="start" font-size="22" font-weight="500" data-max="446">Fuseki 客户端 + 端点许可名单</text>
+<rect x="1294" y="401" width="123" height="48" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="1355.5" y="433" fill="#076557" text-anchor="middle" font-size="21" font-weight="700" data-max="102">接入</text>
+<rect x="48" y="465" width="1404" height="76" rx="4" fill="#ECF2F8" stroke="none" stroke-width="1.6"/>
+<text x="72" y="512" fill="#142D45" text-anchor="start" font-size="23" font-weight="700" data-max="260">04   指标目录</text>
+<text x="359" y="512" fill="#40566C" text-anchor="start" font-size="22" font-weight="500" data-max="368">NeptuneEnvelopeStore</text>
+<path d="M742 503 H786" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="816" y="512" fill="#142D45" text-anchor="start" font-size="22" font-weight="500" data-max="446">隔离的原生 Catalog，后续持久化</text>
+<rect x="1294" y="479" width="123" height="48" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="1355.5" y="511" fill="#90500B" text-anchor="middle" font-size="21" font-weight="700" data-max="102">简化</text>
+<rect x="48" y="543" width="1404" height="76" rx="4" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
+<text x="72" y="590" fill="#142D45" text-anchor="start" font-size="23" font-weight="700" data-max="260">05   联邦查询</text>
+<text x="359" y="590" fill="#40566C" text-anchor="start" font-size="22" font-weight="500" data-max="368">Athena 与联邦连接器</text>
+<path d="M742 581 H786" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="816" y="590" fill="#142D45" text-anchor="start" font-size="22" font-weight="500" data-max="446">Spice.ai OSS + 方言适配</text>
+<rect x="1294" y="557" width="123" height="48" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="1355.5" y="589" fill="#076557" text-anchor="middle" font-size="21" font-weight="700" data-max="102">接入</text>
+<rect x="48" y="621" width="1404" height="76" rx="4" fill="#ECF2F8" stroke="none" stroke-width="1.6"/>
+<text x="72" y="668" fill="#142D45" text-anchor="start" font-size="23" font-weight="700" data-max="260">06   模型制品</text>
+<text x="359" y="668" fill="#40566C" text-anchor="start" font-size="22" font-weight="500" data-max="368">S3 文件与 VKG 启动下载</text>
+<path d="M742 659 H786" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="816" y="668" fill="#142D45" text-anchor="start" font-size="22" font-weight="500" data-max="446">本地版本目录 + 只读挂载</text>
+<rect x="1294" y="635" width="123" height="48" rx="13" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="1355.5" y="667" fill="#076557" text-anchor="middle" font-size="21" font-weight="700" data-max="102">接入</text>
+<rect x="48" y="699" width="1404" height="76" rx="4" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
+<text x="72" y="746" fill="#142D45" text-anchor="start" font-size="23" font-weight="700" data-max="260">07   控制状态</text>
+<text x="359" y="746" fill="#40566C" text-anchor="start" font-size="22" font-weight="500" data-max="368">DynamoDB 等状态存储</text>
+<path d="M742 737 H786" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="816" y="746" fill="#142D45" text-anchor="start" font-size="22" font-weight="500" data-max="446">SQLite 单写，后续 PostgreSQL</text>
+<rect x="1294" y="713" width="123" height="48" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="1355.5" y="745" fill="#90500B" text-anchor="middle" font-size="21" font-weight="700" data-max="102">简化</text>
+<rect x="48" y="777" width="1404" height="76" rx="4" fill="#ECF2F8" stroke="none" stroke-width="1.6"/>
+<text x="72" y="824" fill="#142D45" text-anchor="start" font-size="23" font-weight="700" data-max="260">08   入口与身份</text>
+<text x="359" y="824" fill="#40566C" text-anchor="start" font-size="22" font-weight="500" data-max="368">API Gateway / Cognito</text>
+<path d="M742 815 H786" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="816" y="824" fill="#142D45" text-anchor="start" font-size="22" font-weight="500" data-max="446">本地入口 + 测试身份与授权矩阵</text>
+<rect x="1294" y="791" width="123" height="48" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="1355.5" y="823" fill="#90500B" text-anchor="middle" font-size="21" font-weight="700" data-max="102">简化</text>
+<rect x="48" y="855" width="1404" height="76" rx="4" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
+<text x="72" y="902" fill="#142D45" text-anchor="start" font-size="23" font-weight="700" data-max="260">09   任务编排</text>
+<text x="359" y="902" fill="#40566C" text-anchor="start" font-size="22" font-weight="500" data-max="368">Lambda / SQS / 工作流</text>
+<path d="M742 893 H786" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="816" y="902" fill="#142D45" text-anchor="start" font-size="22" font-weight="500" data-max="446">单进程顺序执行，保留失败记录</text>
+<rect x="1294" y="869" width="123" height="48" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="1355.5" y="901" fill="#90500B" text-anchor="middle" font-size="21" font-weight="700" data-max="102">简化</text>
+<rect x="48" y="933" width="1404" height="76" rx="4" fill="#ECF2F8" stroke="none" stroke-width="1.6"/>
+<text x="72" y="980" fill="#142D45" text-anchor="start" font-size="23" font-weight="700" data-max="260">10   语义生成</text>
+<text x="359" y="980" fill="#40566C" text-anchor="start" font-size="22" font-weight="500" data-max="368">Bedrock / 托管向量检索</text>
+<path d="M742 971 H786" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="816" y="980" fill="#142D45" text-anchor="start" font-size="22" font-weight="500" data-max="446">固定提案与问句，后续评估本地模型</text>
+<rect x="1294" y="947" width="123" height="48" rx="13" fill="#EEF1F6" stroke="#ACBBCA" stroke-width="1.6"/>
+<text x="1355.5" y="979" fill="#455E77" text-anchor="middle" font-size="21" font-weight="700" data-max="102">后续</text>
+<rect x="48" y="1011" width="1404" height="76" rx="4" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
+<text x="72" y="1058" fill="#142D45" text-anchor="start" font-size="23" font-weight="700" data-max="260">11   运行治理</text>
+<text x="359" y="1058" fill="#40566C" text-anchor="start" font-size="22" font-weight="500" data-max="368">云端凭据、日志和监控</text>
+<path d="M742 1049 H786" fill="none" stroke="#496783" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arrow)"/>
+<text x="816" y="1058" fill="#142D45" text-anchor="start" font-size="22" font-weight="500" data-max="446">本地配置与审计，后续接组织平台</text>
+<rect x="1294" y="1025" width="123" height="48" rx="13" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="1355.5" y="1057" fill="#90500B" text-anchor="middle" font-size="21" font-weight="700" data-max="102">简化</text>
+<rect x="48" y="1119" width="6" height="25" rx="3" fill="#168B7F" stroke="none" stroke-width="1.6"/>
+<text x="68" y="1140" fill="#142D45" text-anchor="start" font-size="25" font-weight="700">读图说明</text>
+<rect x="48" y="1174" width="23" height="18" rx="4" fill="#E2F6F1" stroke="#6CBBAA" stroke-width="1.6"/>
+<text x="82" y="1190" fill="#40566C" text-anchor="start" font-size="20" font-weight="500">接入　验证真实开源组件或制品路径</text>
+<rect x="531" y="1174" width="23" height="18" rx="4" fill="#FFF2DA" stroke="#DAB16D" stroke-width="1.6"/>
+<text x="565" y="1190" fill="#40566C" text-anchor="start" font-size="20" font-weight="500">简化　仅验证指定行为</text>
+<rect x="894" y="1174" width="23" height="18" rx="4" fill="#EEF1F6" stroke="#ACBBCA" stroke-width="1.6"/>
+<text x="928" y="1190" fill="#40566C" text-anchor="start" font-size="20" font-weight="500">后续　首期不评价该能力</text>
+<text x="48" y="1241" fill="#40566C" text-anchor="start" font-size="21" font-weight="500">保留 Ontop、H2、SQLGlot 与现有业务契约。原 AWS 默认部署保持独立，禁止从开源路径回退到云服务。</text>
+</svg>
