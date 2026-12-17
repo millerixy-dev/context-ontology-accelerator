@@ -34,6 +34,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+vs01-neo4j = ["neo4j==6.4.1"]
 demo = [
     "rich>=13.7",
     "python-dotenv>=1.0",

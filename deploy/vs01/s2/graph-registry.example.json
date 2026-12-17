@@ -1,0 +1,15 @@
+{
+  "targets": [
+    {
+      "domain": "retail",
+      "graph_source": "s2-neo4j",
+      "database": "neo4j",
+      "generation": "s2-batch-001",
+      "uri": "bolt://127.0.0.1:7687",
+      "username": "vs01_reader",
+      "password_env": "COA_VS01_GRAPH_PASSWORD",
+      "timeout": 10,
+      "enabled": false
+    }
+  ]
+}

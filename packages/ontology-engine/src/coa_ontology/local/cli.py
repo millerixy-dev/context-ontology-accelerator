@@ -25,7 +25,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from .artifacts import GraphEntry, LocalArtifacts
+from .artifacts import GraphEntry, LocalArtifacts, ManifestIncompleteError, ManifestTamperedError
 from .control import LocalControl, ReleaseGraphRecord, validate_revision_name
 from .deploy import ONTOLOGY_FILE, ReleaseDeployer, resolve_read_endpoint
 from .graphs import graph_iri_for, parse_single_graph
@@ -345,6 +345,26 @@ def cmd_status(args: argparse.Namespace) -> int:
 # ── argument parsing ─────────────────────────────────────────────────────────
 
 
+def cmd_validate_lpg(args: argparse.Namespace) -> int:
+    """Validate local LPG artifacts against the active ontology without contacting Neo4j."""
+    from sqlite3 import Error as SQLiteError
+
+    from .lpg import GraphSchema, ImportMapping, OntologyMapping, validate_import_mapping, validate_mapping
+
+    state = _state_dir(args)
+    try:
+        schema = GraphSchema.model_validate_json(args.schema.read_bytes())
+        mapping = OntologyMapping.model_validate_json(args.mapping.read_bytes())
+        import_mapping = ImportMapping.model_validate_json(args.import_mapping.read_bytes())
+        validate_import_mapping(schema, import_mapping)
+        with LocalControl(state / CONTROL_DB_NAME, read_only=True) as control:
+            evidence = validate_mapping(control, LocalArtifacts(state), args.domain, args.graph_source, schema, mapping)
+    except (ValueError, OSError, SQLiteError, ManifestIncompleteError, ManifestTamperedError) as exc:
+        raise CommandError(str(exc)) from exc
+    _emit({"command": "validate-lpg", "import_mapping_version": import_mapping.version, **evidence.model_dump()})
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser for the local management commands."""
     parser = argparse.ArgumentParser(
@@ -415,6 +435,16 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--domain", required=True)
     status.set_defaults(func=cmd_status)
 
+    lpg = sub.add_parser("validate-lpg", help="check a local LPG schema and its mappings against the active release")
+    lpg.add_argument("--domain", required=True)
+    lpg.add_argument("--graph-source", required=True)
+    for option in ("--schema", "--mapping", "--import-mapping"):
+        lpg.add_argument(option, required=True, type=Path)
+    lpg.set_defaults(func=cmd_validate_lpg)
+
+    from .graph_commands import add_graph_commands
+
+    add_graph_commands(sub)
     return parser
 
 

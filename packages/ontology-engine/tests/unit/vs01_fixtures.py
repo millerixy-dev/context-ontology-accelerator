@@ -73,6 +73,8 @@ ex:customerId a owl:DatatypeProperty ;
 _ORDER_FACT_PROPERTIES = """
 ex:amount a owl:DatatypeProperty ; rdfs:domain ex:Order ; rdfs:range xsd:integer .
 ex:orderDate a owl:DatatypeProperty ; rdfs:domain ex:Order ; rdfs:range xsd:date .
+ex:lineOrderId a owl:DatatypeProperty ; rdfs:domain ex:Line ; rdfs:range xsd:string .
+ex:lineNo a owl:DatatypeProperty ; rdfs:domain ex:Line ; rdfs:range xsd:integer .
 """
 
 SALES_V1 = (

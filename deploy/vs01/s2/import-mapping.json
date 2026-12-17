@@ -1,0 +1,25 @@
+{
+  "version": "s2-import-v1",
+  "schema_version": "s2-v1",
+  "columns": {
+    "Customer": {
+      "customer_id": "customer_id"
+    },
+    "SalesOrder": {
+      "order_id": "order_id",
+      "order_status": "order_status",
+      "amount_cents": "amount_cents",
+      "order_date": "order_date"
+    },
+    "OrderLine": {
+      "order_id": "order_id",
+      "line_no": "line_no"
+    },
+    "Product": {
+      "product_id": "product_id"
+    },
+    "Supplier": {
+      "supplier_id": "supplier_id"
+    }
+  }
+}

@@ -1,0 +1,139 @@
+{
+  "version": "s2-b-v1",
+  "domain": "retail",
+  "graph_source": "s2-neo4j",
+  "release": "B",
+  "schema_version": "s2-v1",
+  "nodes": {
+    "Customer": {
+      "term": {
+        "ontology": "customer",
+        "graph": "https://coa.local/retail/customer",
+        "revision": "v1",
+        "iri": "https://example.org/sales#Customer"
+      },
+      "fields": {
+        "customer_id": {
+          "ontology": "customer",
+          "graph": "https://coa.local/retail/customer",
+          "revision": "v1",
+          "iri": "https://example.org/sales#customerId"
+        }
+      }
+    },
+    "SalesOrder": {
+      "term": {
+        "ontology": "sales",
+        "graph": "https://coa.local/retail/sales",
+        "revision": "v2",
+        "iri": "https://example.org/sales#Order"
+      },
+      "fields": {
+        "order_id": {
+          "ontology": "sales",
+          "graph": "https://coa.local/retail/sales",
+          "revision": "v2",
+          "iri": "https://example.org/sales#orderId"
+        },
+        "order_status": {
+          "ontology": "sales",
+          "graph": "https://coa.local/retail/sales",
+          "revision": "v2",
+          "iri": "https://example.org/sales#status"
+        },
+        "amount_cents": {
+          "ontology": "sales",
+          "graph": "https://coa.local/retail/sales",
+          "revision": "v2",
+          "iri": "https://example.org/sales#amount"
+        },
+        "order_date": {
+          "ontology": "sales",
+          "graph": "https://coa.local/retail/sales",
+          "revision": "v2",
+          "iri": "https://example.org/sales#orderDate"
+        }
+      }
+    },
+    "OrderLine": {
+      "term": {
+        "ontology": "sales",
+        "graph": "https://coa.local/retail/sales",
+        "revision": "v2",
+        "iri": "https://example.org/sales#Line"
+      },
+      "fields": {
+        "order_id": {
+          "ontology": "sales",
+          "graph": "https://coa.local/retail/sales",
+          "revision": "v2",
+          "iri": "https://example.org/sales#lineOrderId"
+        },
+        "line_no": {
+          "ontology": "sales",
+          "graph": "https://coa.local/retail/sales",
+          "revision": "v2",
+          "iri": "https://example.org/sales#lineNo"
+        }
+      }
+    },
+    "Product": {
+      "term": {
+        "ontology": "product",
+        "graph": "https://coa.local/retail/product",
+        "revision": "v1",
+        "iri": "https://example.org/sales#Product"
+      },
+      "fields": {
+        "product_id": {
+          "ontology": "product",
+          "graph": "https://coa.local/retail/product",
+          "revision": "v1",
+          "iri": "https://example.org/sales#productId"
+        }
+      }
+    },
+    "Supplier": {
+      "term": {
+        "ontology": "supplier",
+        "graph": "https://coa.local/retail/supplier",
+        "revision": "v1",
+        "iri": "https://example.org/sales#Supplier"
+      },
+      "fields": {
+        "supplier_id": {
+          "ontology": "supplier",
+          "graph": "https://coa.local/retail/supplier",
+          "revision": "v1",
+          "iri": "https://example.org/sales#supplierId"
+        }
+      }
+    }
+  },
+  "relationships": {
+    "PLACED": {
+      "ontology": "customer",
+      "graph": "https://coa.local/retail/customer",
+      "revision": "v1",
+      "iri": "https://example.org/sales#placed"
+    },
+    "HAS_LINE": {
+      "ontology": "sales",
+      "graph": "https://coa.local/retail/sales",
+      "revision": "v2",
+      "iri": "https://example.org/sales#hasLine"
+    },
+    "FOR_PRODUCT": {
+      "ontology": "sales",
+      "graph": "https://coa.local/retail/sales",
+      "revision": "v2",
+      "iri": "https://example.org/sales#forProduct"
+    },
+    "SUPPLIED_BY": {
+      "ontology": "product",
+      "graph": "https://coa.local/retail/product",
+      "revision": "v1",
+      "iri": "https://example.org/sales#suppliedBy"
+    }
+  }
+}

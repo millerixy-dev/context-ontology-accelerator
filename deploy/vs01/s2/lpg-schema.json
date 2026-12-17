@@ -1,0 +1,93 @@
+{
+  "version": "s2-v1",
+  "nodes": {
+    "Customer": {
+      "key": [
+        "customer_id"
+      ],
+      "fields": {
+        "customer_id": {
+          "type": "string"
+        }
+      }
+    },
+    "SalesOrder": {
+      "key": [
+        "order_id"
+      ],
+      "fields": {
+        "order_id": {
+          "type": "string"
+        },
+        "order_status": {
+          "type": "string"
+        },
+        "amount_cents": {
+          "type": "integer",
+          "unit": "cent"
+        },
+        "order_date": {
+          "type": "date",
+          "timezone": "Asia/Shanghai"
+        }
+      }
+    },
+    "OrderLine": {
+      "key": [
+        "order_id",
+        "line_no"
+      ],
+      "fields": {
+        "order_id": {
+          "type": "string"
+        },
+        "line_no": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "Product": {
+      "key": [
+        "product_id"
+      ],
+      "fields": {
+        "product_id": {
+          "type": "string"
+        }
+      }
+    },
+    "Supplier": {
+      "key": [
+        "supplier_id"
+      ],
+      "fields": {
+        "supplier_id": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "relationships": {
+    "PLACED": {
+      "source": "Customer",
+      "target": "SalesOrder",
+      "exactly_one": "incoming"
+    },
+    "HAS_LINE": {
+      "source": "SalesOrder",
+      "target": "OrderLine",
+      "exactly_one": "incoming"
+    },
+    "FOR_PRODUCT": {
+      "source": "OrderLine",
+      "target": "Product",
+      "exactly_one": "outgoing"
+    },
+    "SUPPLIED_BY": {
+      "source": "Product",
+      "target": "Supplier",
+      "exactly_one": "outgoing"
+    }
+  }
+}
