@@ -1,0 +1,135 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# VS01 local slots. Two rotatable Fuseki deployment slots plus an optional Neo4j
+# service for LPG verification.
+#
+# Usage (from the repo root):
+#   ./scripts/vs01-slots.sh up          # both slots, online (read-only) config
+#   ./scripts/vs01-slots.sh deploy b    # slot B switched to the write config
+#   ./scripts/vs01-slots.sh down        # stop containers, KEEP the volumes
+#
+# Do NOT run `docker compose down -v` here: removing the volumes destroys the
+# deployed datasets, and design.md forbids it in persistence acceptance.
+#
+# Ports: 3030 is deliberately unused. Another project's om211_fuseki container
+# publishes 127.0.0.1:3030 on this host, and VS01 must not touch it.
+#
+# One Compose project per test business domain: pass -p to vs01-slots.sh, which
+# defaults to coa-vs01-<domain>.
+
+name: coa-vs01
+
+services:
+  fuseki-a:
+    image: openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
+    # Slot A is the online slot by default: read-only config, no write surface.
+    # The image entrypoint ends with `exec "$@"`, so the launcher name must stay
+    # first; replacing it with only --config makes exec fail with "invalid option".
+    command: ["/jena-fuseki/fuseki-server", "--config=/etc/coa-fuseki/coa-online.ttl"]
+    ports:
+      - "127.0.0.1:${VS01_SLOT_A_PORT:-3031}:3030"
+    volumes:
+      - tdb-a:/fuseki
+      # Config is mounted read-only so a running container cannot rewrite it.
+      # shiro.ini is NOT bind-mounted here: it must live at $FUSEKI_BASE/shiro.ini,
+      # which is the named volume, and a bind mount onto a volume path loses the
+      # race with the entrypoint's prepare_base (it left a 0-byte root-owned file).
+      # vs01-slots.sh seeds it into the volume before start instead.
+      - ./fuseki:/etc/coa-fuseki:ro
+    environment:
+      # Keep the OpenMetadata extension and reasoner off: VS01 requires stock
+      # Fuseki behaviour. Both default to false; set explicitly so a future image
+      # default change cannot silently enable them.
+      OPENMETADATA_EXTENSION_ENABLED: "false"
+      OPENMETADATA_REASONING_ENABLED: "false"
+      # Default graph must stay empty; union would let a query see all named graphs
+      # at once and break the per-graph verification in task 2.7.
+      FUSEKI_UNION_DEFAULT_GRAPH: "false"
+      # Never use FUSEKI_DATASETS: its template opens update and read-write GSP.
+      # The --config above replaces it.
+      FUSEKI_DATASETS: ""
+      # Render our own roles instead of the image's single-admin shiro.ini.
+      FUSEKI_MANAGE_SHIRO: "false"
+      FUSEKI_HEAP: ${VS01_FUSEKI_HEAP:-2g}
+      COA_READER_PASSWORD: ${COA_READER_PASSWORD:?set COA_READER_PASSWORD in .env}
+      COA_DEPLOY_PASSWORD: ${COA_DEPLOY_PASSWORD:?set COA_DEPLOY_PASSWORD in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --max-time 2 --output /dev/null http://localhost:3030/\\$/ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  fuseki-b:
+    image: openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
+    # Slot B is the candidate slot. vs01-slots.sh flips this to coa-deploy.ttl while
+    # a release is being loaded, then back to coa-online.ttl to seal it.
+    command: ["/jena-fuseki/fuseki-server", "--config=/etc/coa-fuseki/coa-online.ttl"]
+    ports:
+      - "127.0.0.1:${VS01_SLOT_B_PORT:-3032}:3030"
+    volumes:
+      - tdb-b:/fuseki
+      - ./fuseki:/etc/coa-fuseki:ro
+    environment:
+      OPENMETADATA_EXTENSION_ENABLED: "false"
+      OPENMETADATA_REASONING_ENABLED: "false"
+      FUSEKI_UNION_DEFAULT_GRAPH: "false"
+      FUSEKI_DATASETS: ""
+      FUSEKI_MANAGE_SHIRO: "false"
+      FUSEKI_HEAP: ${VS01_FUSEKI_HEAP:-2g}
+      COA_READER_PASSWORD: ${COA_READER_PASSWORD:?set COA_READER_PASSWORD in .env}
+      COA_DEPLOY_PASSWORD: ${COA_DEPLOY_PASSWORD:?set COA_DEPLOY_PASSWORD in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --max-time 2 --output /dev/null http://localhost:3030/\\$/ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # Optional: only started with `--profile lpg`, for task 4-6 LPG verification.
+  # The base `up` must not pull or start it.
+  neo4j:
+    # The digest is what pins the content, not the registry host. When the image is
+    # fetched through a mirror, Docker records the mirror domain in RepoDigests, so a
+    # reference to the official host would fail to resolve even though the content is
+    # identical. VS01_NEO4J_IMAGE lets you point at the mirror-qualified reference;
+    # the digest must stay the one below (scripts/vs01-verify-neo4j-image.sh checks it).
+    image: ${VS01_NEO4J_IMAGE:-neo4j:5.26.35-community@sha256:11840c0d05d796e092205eea604aec64d447e3f259fb7bde105d0adc14c8dd4f}
+    profiles: ["lpg"]
+    ports:
+      - "127.0.0.1:${VS01_NEO4J_PORT:-7687}:7687"
+    volumes:
+      - neo4j-data:/data
+    environment:
+      NEO4J_AUTH: ${NEO4J_AUTH:?set NEO4J_AUTH in .env, e.g. neo4j/<password>}
+      # Keep the browser UI off: this instance only serves Bolt for verification.
+      # An empty enabled-modules list is not read as "disabled" by the image, so turn
+      # the connector off explicitly.
+      NEO4J_server_http_enabled: "false"
+      NEO4J_server_https_enabled: "false"
+      # Design forbids telemetry: acceptance may only reach local controlled endpoints.
+      # The image maps `_` to `.` and `__` to a literal underscore, so the setting
+      # dbms.usage_report.enabled needs the doubled form below. Both the dotted and the
+      # single-underscore spellings fail strict config validation and the container
+      # never starts.
+      NEO4J_dbms_usage__report_enabled: "false"
+    healthcheck:
+      # NEO4J_AUTH is the only credential the image receives, so derive the password
+      # from it. Reading NEO4J_PASSWORD (unset here) made every probe fail with
+      # "unauthorized due to authentication failure".
+      test: ["CMD-SHELL", "cypher-shell -u \"$${NEO4J_AUTH%%/*}\" -p \"$${NEO4J_AUTH#*/}\" 'RETURN 1' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    restart: unless-stopped
+
+volumes:
+  # Each slot owns a separate named volume. Two Java processes must never open the
+  # same TDB2 directory (design "Compose 拓扑").
+  tdb-a:
+  tdb-b:
+  neo4j-data:

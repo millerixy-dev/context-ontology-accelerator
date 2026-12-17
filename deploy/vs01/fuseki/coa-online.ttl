@@ -1,0 +1,34 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# VS01 online slot: read-only query endpoint only.
+#
+# Design rules this file enforces (openspec/changes/vs01-neo4j-model-discovery/design.md):
+#   - service name is /coa, read-only query endpoint is /coa/query
+#   - the online end exposes no update and no management interface
+#   - default graph stays empty (unionDefaultGraph is off, see compose.yaml)
+#
+# This file deliberately declares NO fuseki:serviceUpdate, NO
+# fuseki:serviceReadWriteGraphStore and NO fuseki:serviceUpload. The image's own
+# dataset.ttl.template opens all three, which is why VS01 never uses FUSEKI_DATASETS
+# and always passes --config with one of these two files instead.
+#
+# Writing is the deploy identity's job, and it uses coa-deploy.ttl on the candidate
+# slot. Keeping the two configs separate is what lets a slot be sealed to read-only
+# without restarting anything: only the file passed to --config changes, and the
+# dataset directory on the volume is untouched.
+
+@prefix fuseki: <http://jena.apache.org/fuseki#> .
+@prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tdb2:   <http://jena.apache.org/2016/tdb#> .
+
+<#service> rdf:type fuseki:Service ;
+    rdfs:label "COA online (read-only)" ;
+    fuseki:name "coa" ;
+    fuseki:serviceQuery "sparql", "query" ;
+    fuseki:serviceReadGraphStore "get" ;
+    fuseki:dataset <#dataset> .
+
+<#dataset> rdf:type tdb2:DatasetTDB2 ;
+    tdb2:location "/fuseki/databases/coa" .

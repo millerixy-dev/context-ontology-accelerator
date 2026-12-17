@@ -1,0 +1,36 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# VS01 deploy slot: the write surface used only by the deploy identity.
+#
+# This config is passed to --config on a CANDIDATE slot while a release is being
+# loaded and verified. It adds exactly what the loader needs and nothing more:
+#   - Graph Store Protocol write, because load_turtle does a full PUT replace per
+#     named graph (design step 3, "装载"); append is forbidden, PUT replaces
+#   - Graph Store Protocol read, because get_graph_turtle reads back for the
+#     isomorphism check (design step 4, "核验与切换")
+#   - query, so the verification step can check the default graph is empty and the
+#     named graph set matches the manifest
+#
+# It is NOT the online config. Once a candidate is verified, the slot is switched to
+# coa-online.ttl, which drops every write surface. Design step 4 calls this
+# "封闭候选写入口" — sealing the candidate before the SQLite pointer moves.
+#
+# No admin/management surface is declared here either. The deploy identity is a
+# restricted role, not an administrator (see shiro.ini).
+
+@prefix fuseki: <http://jena.apache.org/fuseki#> .
+@prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tdb2:   <http://jena.apache.org/2016/tdb#> .
+
+<#service> rdf:type fuseki:Service ;
+    rdfs:label "COA deploy candidate (write, verification only)" ;
+    fuseki:name "coa" ;
+    fuseki:serviceQuery "sparql", "query" ;
+    fuseki:serviceReadWriteGraphStore "data" ;
+    fuseki:serviceReadGraphStore "get" ;
+    fuseki:dataset <#dataset> .
+
+<#dataset> rdf:type tdb2:DatasetTDB2 ;
+    tdb2:location "/fuseki/databases/coa" .
