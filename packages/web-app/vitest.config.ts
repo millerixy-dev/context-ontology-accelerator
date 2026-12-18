@@ -70,6 +70,10 @@ export default defineConfig({
       "**/.{idea,git,cache,output,temp}/**",
       "**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*",
       "tests/e2e/**",
+      // A node:test smoke script that runs against the live local preview
+      // (see README: `node --test preview-local.test.mjs`); Node built-ins
+      // cannot be bundled for the happy-dom client environment.
+      "preview-local.test.mjs",
     ],
     server: {
       deps: {
