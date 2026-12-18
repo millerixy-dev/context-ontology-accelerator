@@ -4,7 +4,6 @@
 """Offline management commands for the optional VS01 Neo4j verification path."""
 
 import argparse
-import json
 import os
 import sqlite3
 from pathlib import Path
@@ -19,18 +18,13 @@ from .graph_source import (
     GraphTarget,
     ReadOnlyProof,
     load_registry,
+    proof_digest,
     read_graph,
     verify_read_only_proof,
 )
 from .graph_verification import ImportHandoff, S2Snapshot, check_handoff, read_s2, sha256
 from .initialize import CONTROL_DB_NAME
 from .lpg import GraphSchema, ImportMapping, OntologyMapping, validate_import_mapping, validate_mapping
-
-
-def _proof_digest(proof: ReadOnlyProof) -> str:
-    data = proof.model_dump(mode="json")
-    data["roles"] = sorted(proof.roles)
-    return sha256(json.dumps(data, sort_keys=True).encode())
 
 
 def _target(args: argparse.Namespace) -> tuple[GraphTarget, ReadOnlyProof]:
@@ -71,7 +65,7 @@ def _verify(args: argparse.Namespace, state: Path, target: GraphTarget, proof: R
         snapshot_sha256=sha256(snapshot_data),
         generation=handoff.generation,
         batch=handoff.batch,
-        proof_sha256=_proof_digest(proof),
+        proof_sha256=proof_digest(proof),
         seal_sha256=sha256(handoff.seal_ref.encode()),
     )
 
@@ -88,7 +82,7 @@ def run_graph_command(args: argparse.Namespace) -> int:
         database = state / CONTROL_DB_NAME
         if args.command == "resolve-graph":
             record = resolve(database, args.domain, args.graph_source)
-            if (record.generation, record.proof_sha256) != (target.generation, _proof_digest(proof)):
+            if (record.generation, record.proof_sha256) != (target.generation, proof_digest(proof)):
                 raise GraphSourceError("binding.proof_or_generation_changed")
             artifacts = LocalArtifacts(state)
             if artifacts.manifest_sha256(args.domain, record.mapping.release) != record.mapping.manifest_sha256:

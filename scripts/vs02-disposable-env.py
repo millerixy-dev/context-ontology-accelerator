@@ -31,6 +31,7 @@ import sys
 import tempfile
 import time
 from argparse import ArgumentParser
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -374,6 +375,37 @@ def cmd_up(args: argparse.Namespace) -> int:  # noqa: F821
         resolved = resolve(state_dir / CONTROL_DB_NAME, _DOMAIN, _SOURCE)
         if resolved != record:
             raise RuntimeError("the activated binding does not resolve to the saved record")
+
+        # 5. Bind the run itself to the report: test evidence, marked as such.
+        from datetime import datetime, timedelta
+
+        from coa_ontology.local.test_binding import (
+            TEST_SCOPE,
+            TestBindingRecord,
+            TestRunContext,
+            resolve_test_binding,
+            save_test_binding,
+        )
+
+        run_context = TestRunContext(
+            run_id=token,
+            container=neo4j_reader,
+            volume=neo4j_volume,
+            database="neo4j",
+            generation=token,
+        )
+        binding = TestBindingRecord(
+            report_digest=report_id,
+            scope=TEST_SCOPE,
+            run_id=run_context.run_id,
+            container=run_context.container,
+            volume=run_context.volume,
+            database=run_context.database,
+            generation=run_context.generation,
+            expires_at=datetime.now(UTC) + timedelta(hours=24),
+        )
+        save_test_binding(state_dir / CONTROL_DB_NAME, binding)
+        assert resolve_test_binding(state_dir / CONTROL_DB_NAME, report_id, run_context) == binding
         graphs = [e.ontology_id for e in entries]
 
         _write_report(
@@ -391,6 +423,7 @@ def cmd_up(args: argparse.Namespace) -> int:  # noqa: F821
                 "containers": {"fuseki": fuseki_online, "neo4j": neo4j_reader},
                 "volumes": {"fuseki": tdb_volume, "neo4j": neo4j_volume},
                 "verification_report": report_id,
+                "test_binding_expires_at": binding.expires_at.isoformat(),
                 "reader_user": "coa-reader",
                 "neo4j_user": "neo4j",
                 "passwords": {"reader": reader_pw, "deploy": deploy_pw, "neo4j": neo4j_pw},
@@ -431,8 +464,18 @@ def cmd_check(args: argparse.Namespace) -> int:  # noqa: F821
     os.environ["COA_VS01_GRAPH_PASSWORD"] = payload["passwords"]["neo4j"]
     os.environ["COA_VS01_READER_USER"] = payload["reader_user"]
     os.environ["COA_VS01_READER_PASSWORD"] = payload["passwords"]["reader"]
-    from coa_model_runtime import GraphRegistry
+    # The run's test binding must still resolve for this very run.
+    from coa_model_runtime import GraphRegistry, TestRunContext, resolve_test_binding
     from coa_serve.tier2.cypher.model_reader import ModelReader
+
+    run_context = TestRunContext(
+        run_id=payload["token"],
+        container=payload["containers"]["neo4j"],
+        volume=payload["volumes"]["neo4j"],
+        database="neo4j",
+        generation=payload["generation"],
+    )
+    resolve_test_binding(Path(payload["state_dir"]) / "control.sqlite3", payload["verification_report"], run_context)
 
     reader = ModelReader(
         state_dir=Path(payload["state_dir"]),

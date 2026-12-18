@@ -13,15 +13,21 @@ from __future__ import annotations
 
 import json
 import runpy
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx
 from coa_model_runtime import (
+    TEST_PROOF_SHA256,
+    TEST_SCOPE,
     GraphRegistry,
     GraphTarget,
     LocalArtifacts,
     LocalControl,
+    ReadOnlyProof,
+    TestBindingRecord,
+    TestRunContext,
     VerificationFacts,
     VerificationRecord,
     activate,
@@ -51,6 +57,11 @@ GENERATION = "s2-batch-001"
 OPERATOR = "vs02-test"
 RELEASE = "B"
 READ_ENDPOINT = "http://127.0.0.1:3031/coa/query"
+
+# The disposable run the fixture owns: one container, one volume, one database.
+RUN_ID = "coa-vs02-run"
+CONTAINER = "coa-vs02-neo4j"
+VOLUME = "coa-vs02-data"
 
 
 def lexicon_bytes() -> bytes:
@@ -141,8 +152,12 @@ def build_state(
     }
 
 
-def bind(state: dict[str, Any], *, generation: str = GENERATION) -> str:
-    """Save and activate a passing verification report for the deployed release."""
+def bind(state: dict[str, Any], *, generation: str = GENERATION, proof_sha256: str | None = None) -> str:
+    """Save and activate a passing verification report for the deployed release.
+
+    ``proof_sha256`` defaults to the VS02 disposable-test sentinel; a deployment
+    pass instead supplies the digest of its validated ``ReadOnlyProof``.
+    """
     artifacts = LocalArtifacts(state["state"])
     schema = GraphSchema.model_validate_json(state["schema"])
     mapping = OntologyMapping.model_validate_json(state["mapping"])
@@ -159,7 +174,7 @@ def bind(state: dict[str, Any], *, generation: str = GENERATION) -> str:
         snapshot_sha256=sha256(b"snapshot"),
         generation=generation,
         batch="batch-001",
-        proof_sha256=sha256(b"test-only: database read-only"),
+        proof_sha256=proof_sha256 or TEST_PROOF_SHA256,
         seal_sha256=sha256(b"seal"),
     )
     report = save_verification(state["database"], record)
@@ -221,3 +236,150 @@ def manifest_of(state: dict[str, Any]) -> dict[str, Any]:
     manifest = artifacts.read_release_manifest(DOMAIN, RELEASE)
     assert manifest is not None
     return manifest
+
+
+def run_context(**overrides: Any) -> TestRunContext:
+    """The run context the fixture itself holds, with optional field overrides."""
+    base = {
+        "run_id": RUN_ID,
+        "container": CONTAINER,
+        "volume": VOLUME,
+        "database": "neo4j",
+        "generation": GENERATION,
+    }
+    return TestRunContext(**{**base, **overrides})
+
+
+def disposable_binding(
+    report_digest: str,
+    context: TestRunContext | None = None,
+    *,
+    expires_at: datetime | None = None,
+) -> TestBindingRecord:
+    """One run's test binding of a verification report to its disposable target."""
+    held = context or run_context()
+    return TestBindingRecord(
+        report_digest=report_digest,
+        scope=TEST_SCOPE,
+        run_id=held.run_id,
+        container=held.container,
+        volume=held.volume,
+        database=held.database,
+        generation=held.generation,
+        expires_at=expires_at or datetime.now(UTC) + timedelta(hours=1),
+    )
+
+
+def read_only_proof(
+    target: GraphTarget,
+    *,
+    username: str | None = None,
+    roles: tuple[str, ...] = ("PUBLIC", "vs01_reader"),
+    expires_at: datetime | None = None,
+    evidence_ref: str = "deployment-evidence",
+) -> ReadOnlyProof:
+    """A valid deployment proof for ``target``, optionally under another account."""
+    proof_target = target if username is None else target.model_copy(update={"username": username})
+    return ReadOnlyProof(
+        target=proof_target,
+        roles=frozenset(roles),
+        authorization="independent-read-only-account",
+        evidence_ref=evidence_ref,
+        expires_at=expires_at or datetime.now(UTC) + timedelta(hours=1),
+    )
+
+
+class FakeResult:
+    """A stand-in query result over plain dict rows."""
+
+    def __init__(self, rows: list[dict[str, Any]]):
+        self._rows = rows
+
+    def data(self) -> list[dict[str, Any]]:
+        return self._rows
+
+    def single(self, strict: bool = False) -> dict[str, Any] | None:
+        if len(self._rows) == 1:
+            return self._rows[0]
+        if strict:
+            raise LookupError("expected exactly one record")
+        return None
+
+    def __iter__(self):
+        return iter(self._rows)
+
+
+class FakeTransaction:
+    """A stand-in managed transaction that records every submitted statement."""
+
+    def __init__(self, driver: FakeDriver, database: str | None):
+        self._driver = driver
+        self._database = database
+
+    def run(self, query: str, parameters: dict[str, Any] | None = None) -> FakeResult:
+        self._driver.calls.append((self._database, query, parameters))
+        return FakeResult(self._driver.rows_for(query))
+
+
+class FakeSession:
+    """A stand-in database session; ``execute_read`` hands the work to the caller."""
+
+    def __init__(self, driver: FakeDriver, database: str | None):
+        self._driver = driver
+        self.database = database
+
+    def __enter__(self) -> FakeSession:
+        return self
+
+    def __exit__(self, *exc: object) -> bool:
+        return False
+
+    def run(self, query: str, parameters: dict[str, Any] | None = None) -> FakeResult:
+        self._driver.calls.append((self.database, query, parameters))
+        return FakeResult(self._driver.rows_for(query))
+
+    def execute_read(self, work: Any, *args: Any) -> Any:
+        return work(FakeTransaction(self._driver, self.database), *args)
+
+
+class FakeDriver:
+    """A controlled driver stand-in: answers the probes, records every statement.
+
+    The executor-facing probes (database access mode, current user, database
+    name) get canned answers so a test can flip any of them; every other
+    statement — the business read — is recorded and answered with
+    ``business_rows``.
+    """
+
+    def __init__(
+        self,
+        *,
+        access: str | None = "read-only",
+        user: str = "vs02_query",
+        roles: tuple[str, ...] = ("PUBLIC", "vs02_query"),
+        business_rows: list[dict[str, Any]] | None = None,
+    ):
+        self.calls: list[tuple[str | None, str, dict[str, Any] | None]] = []
+        self.sessions: list[FakeSession] = []
+        self.closed = False
+        self._access = access
+        self._user = user
+        self._roles = tuple(roles)
+        self._business_rows = list(business_rows or [])
+
+    def session(self, database: str | None = None, **_kwargs: Any) -> FakeSession:
+        session = FakeSession(self, database)
+        self.sessions.append(session)
+        return session
+
+    def close(self) -> None:
+        self.closed = True
+
+    def rows_for(self, query: str) -> list[dict[str, Any]]:
+        if query.startswith("SHOW DATABASES"):
+            return [] if self._access is None else [{"name": "neo4j", "access": self._access}]
+        if query == "SHOW CURRENT USER":
+            return [{"user": self._user, "roles": list(self._roles)}]
+        if query.startswith("CALL db.info"):
+            return [{"name": "neo4j"}]
+        return self._business_rows

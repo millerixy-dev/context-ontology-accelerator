@@ -3,6 +3,8 @@
 
 """Opt-in local graph-source registry and read-only Neo4j access."""
 
+import hashlib
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib import import_module
@@ -59,6 +61,20 @@ class ReadOnlyProof(_Contract):
     authorization: Literal["independent-read-only-account"]
     evidence_ref: Version
     expires_at: AwareDatetime
+
+
+def proof_digest(proof: ReadOnlyProof) -> str:
+    """Stable digest of a proof: what a report's ``proof_sha256`` must equal.
+
+    Roles are sorted so an equivalent proof with reordered roles hashes the
+    same. The formal activation and resolve entries, and the deployment query
+    executor, all compare this digest against the verification report's
+    ``proof_sha256`` — which is also why a disposable-test report (whose proof
+    digest is the VS02 test sentinel) can never satisfy a formal check.
+    """
+    data = proof.model_dump(mode="json")
+    data["roles"] = sorted(proof.roles)
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
 class GraphRegistry(_Contract):
