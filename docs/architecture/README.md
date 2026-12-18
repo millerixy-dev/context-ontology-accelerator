@@ -4,6 +4,10 @@
 
 **原生查询机制**　[COA v0.4.0 的本体驱动查询](./coa-native-ontology-query.md) · 六个典型场景、MCP 参数与调用路径、三种 Tier 2 策略及 NLU 源码入口。
 
+**原生指标查询**　[Tier 1 指标查询层设计](./coa-native-tier1-metrics.md) · 图指标、SQL 片段与单指标模板、维度绑定、口径转交及订单金额核对。
+
+**原生结构化查询**　[Tier 2 结构化查询层设计](./coa-native-tier2-query.md) · 四个执行引擎、策略选择与回退、权限边界及 S2 订单核对示例。
+
 **原生推理机制**　[Tier 3 推理引擎](./coa-native-tier3-reasoning.md) · 多步规划、内部工具、证据综合与 Neo4j 扩展建议。
 
 **第一阶段开发排期**　[Neo4j 接入 Tier 2 的八个垂直切片](./coa-oss-query-slices.md) · [VS02 首次执行图查询](./coa-oss-query-slices.md#vs02)，[VS05 完成纯图聚合](./coa-oss-query-slices.md#vs05)，[VS08 验证自动路由](./coa-oss-query-slices.md#vs08)。
