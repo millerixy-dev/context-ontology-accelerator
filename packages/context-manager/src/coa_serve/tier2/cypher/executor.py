@@ -54,6 +54,12 @@ _FORBIDDEN = re.compile(
 )
 # One plain read: a MATCH ... RETURN with a LIMIT on parameters, and nothing else.
 _SINGLE_READ = re.compile(r"^\s*MATCH\b.*\bRETURN\b[^;]*$", re.IGNORECASE | re.DOTALL)
+# A RETURN item must be one property access under an alias: `o.order_id AS order_id`.
+# A bare variable would return a whole node; anything else is not an audited shape.
+_RETURN_ITEM = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\s+AS\s+[A-Za-z_][A-Za-z0-9_]*\s*$")
+_BARE_VARIABLE = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*$")
+# The statement must close with a parameterized LIMIT — the uniqueness probe.
+_LIMIT = re.compile(r"\bLIMIT\s+\$([A-Za-z_][A-Za-z0-9_]*)\s*$", re.IGNORECASE)
 
 
 def _validate_plan_shape(statement: str, parameters: Mapping[str, Any]) -> None:
@@ -71,6 +77,33 @@ def _validate_plan_shape(statement: str, parameters: Mapping[str, Any]) -> None:
             raise ExecutionRefusedError("plan.parameter_name")
         if isinstance(value, bool) or not isinstance(value, (str, int)):
             raise ExecutionRefusedError("plan.parameter_type")
+    _validate_return_clause(statement, parameters)
+
+
+def _validate_return_clause(statement: str, parameters: Mapping[str, Any]) -> None:
+    """The RETURN must be property projections only, closed by a parameterized LIMIT.
+
+    A bare variable would hand back a whole node; a literal or missing LIMIT
+    would break the uniqueness probe (the probe limit is a typed parameter,
+    so two-row detection cannot be lowered by statement text).
+    """
+    limit = _LIMIT.search(statement)
+    if limit is None:
+        raise ExecutionRefusedError("plan.probe_limit_missing")
+    limit_value = parameters.get(limit.group(1))
+    if isinstance(limit_value, bool) or not isinstance(limit_value, int):
+        raise ExecutionRefusedError("plan.probe_limit_parameter")
+    return_match = re.search(r"\bRETURN\b(.*)$", statement[: limit.start()], re.IGNORECASE | re.DOTALL)
+    if return_match is None:  # pragma: no cover - _SINGLE_READ already required RETURN
+        raise ExecutionRefusedError("plan.not_a_single_read")
+    for item in return_match.group(1).split(","):
+        if not item.strip():
+            raise ExecutionRefusedError("plan.return_item")
+        if _RETURN_ITEM.match(item):
+            continue
+        if _BARE_VARIABLE.match(item):
+            raise ExecutionRefusedError("plan.full_node_return")
+        raise ExecutionRefusedError("plan.return_item")
 
 
 class ControlledPlan:
