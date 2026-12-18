@@ -260,3 +260,6 @@ infra/contexts/local/
 
 # Review files the workflow-agents server writes to its working directory, wherever it is started from
 coa-reviews/
+
+# WorkBuddy per-project state (local agent memory and task data; never shared through the repository)
+.workbuddy/
