@@ -1,0 +1,174 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The deployment adapter: two independent proofs, both checked, every time.
+
+Applicability (design.md §5): operator-configured deployments only — never
+the disposable local rehearsal, which uses :class:`LocalCommunityExecutor`.
+
+Two registrations guard one business read:
+
+* the **activation registration** — the read-only account that verified the
+  graph, whose proof digest the verification report recorded as
+  ``proof_sha256``. Its proof is re-validated here and its digest must still
+  equal the report's, so a report written with any other proof (including the
+  VS02 disposable-test sentinel) is refused: the query proof can never
+  substitute for the activation digest.
+* the **query registration** — an independent read-only account and its
+  current proof, taken from the trusted query configuration. The accounts may
+  differ; the two targets must agree on domain, graph source, generation,
+  endpoint and database.
+
+Inside the transaction the *actual* identity, roles and database are checked
+against the query registration, and both proofs are re-validated before any
+row is returned to the caller.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from coa_model_runtime import (
+    GraphSourceError,
+    ReadOnlyProof,
+    is_test_evidence,
+    proof_digest,
+    verify_read_only_proof,
+)
+from coa_model_runtime import (
+    resolve as resolve_binding,
+)
+
+from .executor import ControlledPlan, ExecutionRefusedError, _validate_plan_shape
+
+_IDENTITY_PROBE = "SHOW CURRENT USER"
+_DATABASE_PROBE = "CALL db.info() YIELD name RETURN name"
+
+
+class VerifiedNeo4jExecutor:
+    """Runs controlled plans for deployments, behind the two-proof gate."""
+
+    def __init__(
+        self,
+        *,
+        control_db: Path,
+        activation_proof: ReadOnlyProof,
+        query_proof: ReadOnlyProof,
+        credentials: Callable[[str], str | None],
+        driver_factory: Callable[..., Any] | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ):
+        """Hold the two registrations and the credential lookup.
+
+        Args:
+            control_db: The control library with the active graph binding.
+            activation_proof: The proof of the account that verified the graph;
+                its digest must equal the active report's ``proof_sha256``.
+            query_proof: The proof of the independent read-only query account.
+            credentials: Resolves a password environment variable name to the
+                password, without logging it.
+            driver_factory: Creates the driver from ``(uri, auth, ...)``;
+                defaults to the real Neo4j driver, lazily imported. Tests
+                inject a controlled stand-in.
+            clock: Injectable UTC now; tests expire proofs.
+        """
+        self._control_db = Path(control_db)
+        self._activation_proof = activation_proof
+        self._query_proof = query_proof
+        self._credentials = credentials
+        self._driver_factory = driver_factory or self._real_driver
+        self._clock = clock or (lambda: datetime.now(UTC))
+
+    @staticmethod
+    def _real_driver(uri: str, auth: tuple[str, str], **timeout: Any) -> Any:
+        """Lazily import the driver so a deployment without it never loads it."""
+        try:
+            from neo4j import GraphDatabase
+        except ImportError:  # pragma: no cover - exercised in packaging tests
+            raise ExecutionRefusedError("executor.driver_unavailable") from None
+        return GraphDatabase.driver(uri, auth=auth, **timeout)
+
+    def execute(
+        self,
+        plan: ControlledPlan,
+        *,
+        domain: str,
+        graph_source: str,
+        deadline: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """Run one controlled plan after both proofs and the binding hold."""
+        if not isinstance(plan, ControlledPlan):
+            raise ExecutionRefusedError("executor.not_a_controlled_plan")
+        _validate_plan_shape(plan.statement, plan.parameters)
+
+        record = self._resolve_record(domain, graph_source)
+        if is_test_evidence(record):
+            raise ExecutionRefusedError("executor.test_evidence_refused")
+        self._check_proofs(record)
+
+        password = self._credentials(self._query_proof.target.password_env)
+        if not password:
+            raise ExecutionRefusedError("executor.missing_credentials")
+        query_target = self._query_proof.target
+        driver = self._driver_factory(
+            query_target.uri,
+            (query_target.username, password),
+            connection_timeout=query_target.timeout,
+            connection_acquisition_timeout=query_target.timeout,
+            max_transaction_retry_time=0,
+        )
+        try:
+            with driver.session(database=query_target.database) as session:
+                rows = session.execute_read(self._read, plan)
+        finally:
+            driver.close()
+        # Delivery gate: both proofs must still be valid for the delivered rows.
+        self._check_proofs(record)
+        return rows
+
+    def _resolve_record(self, domain: str, graph_source: str) -> Any:
+        """Read the active verification report for this domain and source."""
+        try:
+            return resolve_binding(self._control_db, domain, graph_source)
+        except GraphSourceError as error:
+            raise ExecutionRefusedError(f"executor.binding:{error}") from error
+
+    def _check_proofs(self, record: Any) -> None:
+        """Validate both registrations and their consistency with the report.
+
+        The activation proof is bound to the report by digest; the query proof
+        is validated on its own; and the two registrations must describe the
+        same target apart from the account name.
+        """
+        try:
+            verify_read_only_proof(self._activation_proof.target, self._activation_proof)
+        except GraphSourceError as error:
+            raise ExecutionRefusedError("executor.activation_proof_invalid") from error
+        if proof_digest(self._activation_proof) != record.proof_sha256:
+            raise ExecutionRefusedError("executor.activation_digest_mismatch")
+        try:
+            verify_read_only_proof(self._query_proof.target, self._query_proof)
+        except GraphSourceError as error:
+            raise ExecutionRefusedError("executor.query_proof_invalid") from error
+        activation, query = self._activation_proof.target, self._query_proof.target
+        scope = ("domain", "graph_source", "database", "generation", "uri")
+        if (
+            tuple(getattr(activation, field) for field in scope) != tuple(getattr(query, field) for field in scope)
+            or activation.generation != record.generation
+        ):
+            raise ExecutionRefusedError("executor.registrations_inconsistent")
+
+    def _read(self, tx: Any, plan: ControlledPlan) -> list[dict[str, Any]]:
+        """Check the live identity, roles and database, then submit the plan."""
+        user = tx.run(_IDENTITY_PROBE).single(strict=True)
+        if user["user"] != self._query_proof.target.username:
+            raise ExecutionRefusedError("executor.identity_mismatch")
+        if frozenset(user.get("roles") or ()) != self._query_proof.roles:
+            raise ExecutionRefusedError("executor.roles_mismatch")
+        database = tx.run(_DATABASE_PROBE).single(strict=True)
+        if database["name"] != self._query_proof.target.database:
+            raise ExecutionRefusedError("executor.database_mismatch")
+        return tx.run(plan.statement, plan.parameters).data()
