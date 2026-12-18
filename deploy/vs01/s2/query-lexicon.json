@@ -1,0 +1,33 @@
+{
+  "domain": "retail",
+  "release": "B",
+  "language": "zh-CN",
+  "terms": {
+    "订单": {
+      "kind": "class",
+      "iri": "https://example.org/sales#Order",
+      "graph": "https://coa.local/retail/sales"
+    },
+    "订单号": {
+      "kind": "property",
+      "iri": "https://example.org/sales#orderId",
+      "graph": "https://coa.local/retail/sales",
+      "domain": "https://example.org/sales#Order",
+      "range": "http://www.w3.org/2001/XMLSchema#string"
+    },
+    "金额": {
+      "kind": "property",
+      "iri": "https://example.org/sales#amount",
+      "graph": "https://coa.local/retail/sales",
+      "domain": "https://example.org/sales#Order",
+      "range": "http://www.w3.org/2001/XMLSchema#integer"
+    },
+    "支付状态": {
+      "kind": "property",
+      "iri": "https://example.org/sales#status",
+      "graph": "https://coa.local/retail/sales",
+      "domain": "https://example.org/sales#Order",
+      "range": "http://www.w3.org/2001/XMLSchema#string"
+    }
+  }
+}

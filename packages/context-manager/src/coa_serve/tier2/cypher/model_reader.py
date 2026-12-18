@@ -20,10 +20,12 @@ revision or a previous successful answer.
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 from coa_model_runtime import (
     GraphRegistry,
     GraphSourceError,
@@ -39,6 +41,8 @@ from coa_model_runtime import (
     resolve as resolve_binding,
 )
 from coa_model_runtime.lpg import GraphSchema, OntologyMapping
+
+from .online_check import OnlineCheckError, guard_read_endpoint, probe_declarations
 
 # The release-local artifact names a Cypher compilation reads. They travel with
 # the release, so a mapping change is a new release, never an in-place edit.
@@ -87,6 +91,7 @@ class ModelReader:
         state_dir: Path,
         query_sources: dict[str, str],
         registry: GraphRegistry,
+        probe_transport: httpx.BaseTransport | None = None,
     ):
         """Configure the reader.
 
@@ -96,10 +101,17 @@ class ModelReader:
                 permitted query source. A domain absent here is refused rather
                 than guessed.
             registry: The operator-approved graph targets, without credentials.
+            probe_transport: HTTP transport for the online declaration probe.
+                Production leaves it unset and uses the real endpoint; tests
+                inject a fake so no probe ever leaves the process.
         """
         self._state_dir = Path(state_dir)
         self._query_sources = dict(query_sources)
         self._registry = registry
+        self._probe_transport = probe_transport
+        # One verified model per domain, keyed by everything the verification
+        # pinned: the pointer may move, so the entry invalidates itself.
+        self._cache: dict[tuple[Any, ...], EffectiveModel] = {}
 
     @property
     def _control_db(self) -> Path:
@@ -122,16 +134,40 @@ class ModelReader:
             raise ModelUnavailableError("namespace_unregistered")
         return record.domain_key
 
-    def read(self, namespace_uuid: str) -> EffectiveModel:
+    def read(
+        self,
+        namespace_uuid: str,
+        *,
+        deadline: float | None = None,
+        transport: httpx.BaseTransport | None = None,
+    ) -> EffectiveModel:
         """Resolve and verify the effective model for one request.
+
+        The verification result is cached under the binding's own pin (release,
+        deployment sequence, manifest digest, report digest); a deployment
+        switch misses the key, so a hot cache can never serve a moved pointer.
+        Every request still re-checks the release bytes, the online declarations
+        and the deadline — a cached model is verified data, not a cached answer.
+
+        Args:
+            namespace_uuid: The public business-domain UUID.
+            deadline: A ``time.monotonic()`` instant the read must finish by.
+            transport: HTTP transport for the online probe; tests inject a fake.
 
         Raises:
             ModelUnavailableError: Any step failed — an unregistered domain, a
                 missing or conflicting source, an inactive or superseded
                 binding, a release whose artifacts do not match their digests,
-                or a schema/mapping that disagrees with the verification report.
+                an online declaration the endpoint no longer answers, or a
+                deadline that ran out.
         """
+
+        def check_deadline() -> None:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise ModelUnavailableError("deadline_exceeded")
+
         domain = self.resolve_domain(namespace_uuid)
+        check_deadline()
 
         # The server names the one source it will query for this domain. An
         # absent entry is a refusal, not a search: two candidate sources would
@@ -146,11 +182,45 @@ class ModelReader:
             raise ModelUnavailableError(f"binding:{error}") from error
         except Exception as error:  # noqa: BLE001 - a control-library read failure is "unavailable"
             raise ModelUnavailableError(f"binding_read:{type(error).__name__}") from error
+        check_deadline()
 
         artifacts = LocalArtifacts(self._state_dir)
         release = report.mapping.release
         self._verify_release(artifacts, domain, release, report)
+        check_deadline()
 
+        cache_key = (
+            domain,
+            source,
+            release,
+            report.mapping.deployment_seq,
+            report.mapping.manifest_sha256,
+            report.digest(),
+        )
+        model = self._cache.get(cache_key)
+        if model is None:
+            model = self._assemble(artifacts, domain, source, release, report)
+            self._cache = {cache_key: model}
+        check_deadline()
+
+        # The online endpoint and its declarations are checked on every request:
+        # the cached model says what must still be true where the data lives.
+        try:
+            guarded = guard_read_endpoint(model.read_endpoint)
+            probe_declarations(guarded, model.lexicon, deadline=deadline, transport=transport or self._probe_transport)
+        except OnlineCheckError as error:
+            raise ModelUnavailableError(f"online:{error.reason}") from error
+        return model
+
+    def _assemble(
+        self,
+        artifacts: LocalArtifacts,
+        domain: str,
+        source: str,
+        release: str,
+        report: VerificationRecord,
+    ) -> EffectiveModel:
+        """Parse and fully verify the release's bytes into one model snapshot."""
         schema_bytes = self._read_release_artifact(artifacts, domain, release, SCHEMA_ARTIFACT)
         mapping_bytes = self._read_release_artifact(artifacts, domain, release, MAPPING_ARTIFACT)
         lexicon_bytes = self._read_release_artifact(artifacts, domain, release, LEXICON_ARTIFACT)
