@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import runpy
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -356,7 +357,10 @@ class FakeDriver:
     The executor-facing probes (database access mode, current user, database
     name) get canned answers so a test can flip any of them; every other
     statement — the business read — is recorded and answered with
-    ``business_rows``.
+    ``business_rows``. ``fail_on_business`` raises instead of answering (the
+    class name drives termination classification), ``slow`` delays the answer
+    (the request deadline expires mid-read), and ``session_kwargs`` records
+    every option the executor passed to ``session()``.
     """
 
     def __init__(
@@ -366,18 +370,24 @@ class FakeDriver:
         user: str = "vs02_query",
         roles: tuple[str, ...] = ("PUBLIC", "vs02_query"),
         business_rows: list[dict[str, Any]] | None = None,
+        fail_on_business: Exception | None = None,
+        slow: float = 0.0,
     ):
         self.calls: list[tuple[str | None, str, dict[str, Any] | None]] = []
         self.sessions: list[FakeSession] = []
+        self.session_kwargs: list[dict[str, Any]] = []
         self.closed = False
         self._access = access
         self._user = user
         self._roles = tuple(roles)
         self._business_rows = list(business_rows or [])
+        self._fail_on_business = fail_on_business
+        self._slow = slow
 
-    def session(self, database: str | None = None, **_kwargs: Any) -> FakeSession:
+    def session(self, database: str | None = None, **kwargs: Any) -> FakeSession:
         session = FakeSession(self, database)
         self.sessions.append(session)
+        self.session_kwargs.append({"database": database, **kwargs})
         return session
 
     def close(self) -> None:
@@ -390,4 +400,8 @@ class FakeDriver:
             return [{"user": self._user, "roles": list(self._roles)}]
         if query.startswith("CALL db.info"):
             return [{"name": "neo4j"}]
+        if self._fail_on_business is not None:
+            raise self._fail_on_business
+        if self._slow:
+            time.sleep(self._slow)
         return self._business_rows

@@ -37,9 +37,11 @@ from .executor import (
     ExecutionTicket,
     _validate_plan_shape,
     authorize_or_none,
+    cancelled,
     remaining_seconds,
 )
 from .result_check import validate_probe_rows
+from .termination import ExecutionTerminatedError, TerminationReason, classify_driver_error
 
 # The access-mode probe runs on the system database: it must never touch the
 # business database outside a read-only transaction. The statement is static;
@@ -104,12 +106,37 @@ class LocalCommunityExecutor:
         # 3. The latest business authorization is checked before the statement.
         authorize_or_none(ticket)
 
-        # 4. One read-only transaction on the business database.
-        with self._driver.session(database=self._context.database) as session:
-            rows = session.execute_read(self._run_plan, plan)
+        # A cancelled transport delivers nothing, not even a started read.
+        if cancelled(ticket):
+            raise ExecutionTerminatedError(TerminationReason.CANCELLED)
 
-        # 5. Delivery gate: the run must still be this run when rows leave —
-        # an expired or withdrawn binding discards the result whole.
+        # 4. One read-only transaction on the business database, bounded by
+        # the remaining request budget. Driver-side failures are classified
+        # here, before any generic exception merging.
+        session_options: dict[str, Any] = {"database": self._context.database}
+        if budget is not None:
+            session_options["default_transaction_timeout"] = budget
+        try:
+            with self._driver.session(**session_options) as session:
+                rows = session.execute_read(self._run_plan, plan)
+        except ExecutionTerminatedError:
+            raise
+        except Exception as error:
+            reason = classify_driver_error(error)
+            if reason is not None:
+                raise ExecutionTerminatedError(reason) from None
+            raise
+
+        # 5. Delivery gate: a cancellation or a budget exhausted while the
+        # rows were in flight discards them whole.
+        if cancelled(ticket):
+            raise ExecutionTerminatedError(TerminationReason.CANCELLED)
+        remaining = remaining_seconds(deadline)
+        if remaining is not None and remaining <= 0:
+            raise ExecutionTerminatedError(TerminationReason.TIMEOUT)
+
+        # 6. The run must still be this run when rows leave — an expired or
+        # withdrawn binding or authorization discards the result whole.
         self._require_binding()
         authorize_or_none(ticket)
         validate_probe_rows(plan, rows)

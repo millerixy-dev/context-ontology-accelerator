@@ -48,8 +48,11 @@ from .executor import (
     ExecutionTicket,
     _validate_plan_shape,
     authorize_or_none,
+    cancelled,
+    remaining_seconds,
 )
 from .result_check import validate_probe_rows
+from .termination import ExecutionTerminatedError, TerminationReason, classify_driver_error
 
 _IDENTITY_PROBE = "SHOW CURRENT USER"
 _DATABASE_PROBE = "CALL db.info() YIELD name RETURN name"
@@ -139,6 +142,15 @@ class VerifiedNeo4jExecutor:
         # The latest business authorization is checked before the statement...
         authorize_or_none(ticket)
 
+        # A cancelled transport delivers nothing, not even a started read.
+        if cancelled(ticket):
+            raise ExecutionTerminatedError(TerminationReason.CANCELLED)
+
+        # The remaining request budget bounds connection and transaction alike.
+        budget = remaining_seconds(deadline)
+        if budget is not None and budget <= 0:
+            raise ExecutionRefusedError("executor.deadline_exceeded")
+
         # The driver gate comes before the credential lookup: a deployment
         # without the lpg-cypher extra reads no password and builds no driver.
         if not self._driver_available():
@@ -156,15 +168,35 @@ class VerifiedNeo4jExecutor:
             max_transaction_retry_time=0,
         )
         try:
-            with driver.session(database=query_target.database) as session:
+            session_options: dict[str, Any] = {"database": query_target.database}
+            if budget is not None:
+                session_options["default_transaction_timeout"] = budget
+            with driver.session(**session_options) as session:
                 rows = session.execute_read(self._read, plan)
+        except ExecutionTerminatedError:
+            raise
+        except Exception as error:
+            # Classify before any generic merging: the driver's own text never
+            # leaves this boundary.
+            reason = classify_driver_error(error)
+            if reason is not None:
+                raise ExecutionTerminatedError(reason) from None
+            raise
         finally:
             driver.close()
 
-        # Delivery gate: the binding, both proofs and the *latest* business
-        # authorization must still hold for the rows about to be delivered. A
-        # release or generation switched mid-flight, or a revocation landed
-        # between the statement and delivery, discards the result whole.
+        # Delivery gate: a cancellation or a budget exhausted while the rows
+        # were being read discards them before anything else is checked.
+        if cancelled(ticket):
+            raise ExecutionTerminatedError(TerminationReason.CANCELLED)
+        remaining = remaining_seconds(deadline)
+        if remaining is not None and remaining <= 0:
+            raise ExecutionTerminatedError(TerminationReason.TIMEOUT)
+
+        # The binding, both proofs and the *latest* business authorization must
+        # still hold for the rows about to be delivered. A release or
+        # generation switched mid-flight, or a revocation landed between the
+        # statement and delivery, discards the result whole.
         record_after = self._resolve_record(domain, graph_source)
         if self._binding_key(record_after) != binding_before:
             raise ExecutionRefusedError("executor.binding_changed")
