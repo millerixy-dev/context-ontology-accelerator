@@ -65,6 +65,22 @@ COA 按 Scan → Model → Serve 组织业务。先读 [README.md](README.md) �
 - **TypeScript** 使用 pnpm、ESLint 和 Prettier。遵循模块配置，根目录 [.prettierrc](.prettierrc) 使用 80 字符行宽、双引号和尾逗号。
 - **版本与依赖**仅在需要发布版本变更时编辑根目录 `VERSION` 并运行 `make version`。依赖变更时检查对应锁文件和 `make notice` 生成的 `NOTICE`。避免提交本机镜像地址或工具自动写入的无关配置。
 
+## OpenSpec 垂直切片归档
+
+- 每个垂直切片完成实现、约定范围的验收和规格一致性检查后，及时归档对应 Change，并同步长期有效的能力到 `openspec/specs/`。在依赖它的下一个切片开始实施前完成归档，后续变更以主规格为基线。
+- 归档前逐项核对任务、实际行为、回归结果与验收记录，运行 `pnpm exec openspec validate <name> --strict`。任务勾选完毕不能替代验收。已同意延期的工作要注明未验证范围和后续跟踪位置，未实现的行为不得写成已交付能力。
+- 使用仓库锁定的 `pnpm exec openspec archive <name>` 归档。归档后复核主规格、历史记录和文档链接，运行 `pnpm exec openspec validate --all --strict`。引用现行行为时链接到主规格，追溯设计和验收证据时链接到归档目录。
+- VS00 等明确约定移除的临时补丁按各自的移除清单收尾，不将临时能力同步为长期主规格。
+
+## 垂直切片的提交与标记
+
+- **提交粒度**按可独立构建、可独立验证的逻辑单元划分，一个 commit 覆盖一个或多个相邻 task，不把 OpenSpec task 清单逐条映射为 commit。task 是验收清单项，commit 是可回滚的原子变更，两者粒度不同。
+- **commit message** 标注覆盖的 task 编号区间并说明变更内容，例如 `feat(vs02): 2.1-2.3 extract coa-model-runtime and add model reader`。逐项追溯通过 message 中的编号实现，不依赖一 task 一提交。
+- **任务勾选**随对应实现 commit 一起提交，或单独用 `docs(<change>): check off tasks ...` 提交。勾选必须对应已实际验证的行为，不能代替验收记录。
+- **tag** 在每组完成约定范围的验收后打 `vsXX-groupN-YYYY-MM-DD`（沿用 VS01 的 `vs01-group1-2026-12-17` 命名），切片整体完成并归档后再打里程碑 tag。tag 标记验收通过的组，不标记半成品。
+- **禁止拆分的情形**：五处契约/枚举同步（Smithy、Serve、common、MCP、Web）必须同批提交，否则平价测试立即失败；存在依赖链的 task（如共享库提取→依赖声明与镜像→模型读取）不得拆成无法独立构建的中间 commit。
+- 42 项级别的切片不强制 42 个 commit；以每个 commit 能独立通过相关单测和静态检查为准。
+
 ## 环境与验证
 
 先核对 [.mise.toml](.mise.toml) 和 [pyproject.toml](pyproject.toml)。当前工具版本为 Python 3.12、Node 22.23.4、pnpm 10.34.5、Java 17、Maven 3.9.16，uv 要求 ≥ 0.13.4。连接器支持 JDK 17–24，用 `mvn -v` 确认 Maven 实际使用的 JDK。
