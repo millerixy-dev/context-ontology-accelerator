@@ -1185,6 +1185,7 @@ class TestQueryToolStrategySchema:
             "nl_to_sql_first",
             "deep-reasoning",
             "nl_to_sparql",
+            "nl_to_cypher",
         }
 
     @pytest.mark.asyncio

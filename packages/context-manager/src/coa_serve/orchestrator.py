@@ -3285,6 +3285,7 @@ class Orchestrator:
             StrategyOption.NL_TO_SQL_FIRST,
             StrategyOption.DEEP_REASONING,
             StrategyOption.NL_TO_SPARQL,
+            StrategyOption.NL_TO_CYPHER,
         }
     )
 

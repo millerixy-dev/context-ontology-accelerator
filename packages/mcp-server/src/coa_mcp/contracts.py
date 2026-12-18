@@ -18,6 +18,13 @@ ErrorCode: TypeAlias = Literal[  # noqa: UP040 - Pydantic resolves this alias at
     "INVALID_REQUEST",
     "SERVICE_UNAVAILABLE",
     "INTERNAL_ERROR",
+    # Explicit Cypher (``strategy="nl_to_cypher"``) terminations. Each names a
+    # distinct outcome a caller can act on; none of them maps onto an existing
+    # code, and none is ever reported as a successful empty result.
+    "STRATEGY_UNAVAILABLE",
+    "QUERY_NOT_EXPRESSIBLE",
+    "QUERY_ACCESS_DENIED",
+    "QUERY_INCOMPLETE",
 ]
 
 _ERROR_MESSAGES: dict[ErrorCode, str] = {
@@ -26,7 +33,26 @@ _ERROR_MESSAGES: dict[ErrorCode, str] = {
     "INVALID_REQUEST": "The request is invalid.",
     "SERVICE_UNAVAILABLE": "The service is unavailable.",
     "INTERNAL_ERROR": "The request could not be completed.",
+    "STRATEGY_UNAVAILABLE": "The requested strategy is not available.",
+    "QUERY_NOT_EXPRESSIBLE": "The request cannot be expressed by the requested strategy.",
+    "QUERY_ACCESS_DENIED": "Access to the requested data was denied.",
+    "QUERY_INCOMPLETE": "The query result could not be delivered in full.",
 }
+
+# Controlled failure categories an error may carry. Never derived from a message
+# text, and deliberately not reusing the native ``rejectionCode`` vocabulary.
+FailureReason: TypeAlias = Literal[  # noqa: UP040 - Pydantic resolves this alias at runtime.
+    "MODEL_UNAVAILABLE",
+    "TARGET_UNAVAILABLE",
+    "TIMEOUT",
+    "CONNECTION_FAILED",
+    "DATABASE_AUTH_FAILED",
+    "CANCELLED",
+]
+
+# The only codes a ``reason`` may accompany: the reason qualifies a service
+# failure, never a caller-input or authorization outcome.
+_REASON_BEARING_CODES: frozenset[str] = frozenset({"SERVICE_UNAVAILABLE"})
 
 
 class ResultNormalizationError(ValueError):
@@ -41,6 +67,10 @@ class SemanticErrorModel(BaseModel):
     code: ErrorCode
     message: str
     correlationId: str | None = None
+    # Optional and enum-limited: the controlled failure category behind a
+    # service failure. Omitted entirely when unknown, so an unrecognised reason
+    # is never echoed and never guessed from the message.
+    reason: FailureReason | None = None
 
 
 class ListMetricsSuccessModel(BaseModel):
@@ -181,11 +211,22 @@ def successful_result(payload: dict[str, Any]) -> CallToolResult:
     )
 
 
-def semantic_error_result(code: ErrorCode, *, correlation_id: str | None = None) -> CallToolResult:
-    """Build a fixed, caller-safe semantic failure."""
+def semantic_error_result(
+    code: ErrorCode,
+    *,
+    correlation_id: str | None = None,
+    reason: FailureReason | None = None,
+) -> CallToolResult:
+    """Build a fixed, caller-safe semantic failure.
+
+    ``reason`` is only emitted for a code that may carry one, and only when it is
+    a known category — an unknown reason is dropped rather than passed through.
+    """
     payload: dict[str, Any] = {"code": code, "message": _ERROR_MESSAGES[code]}
     if correlation_id is not None:
         payload["correlationId"] = correlation_id
+    if reason is not None and code in _REASON_BEARING_CODES:
+        payload["reason"] = reason
     return CallToolResult(
         isError=True,
         content=[TextContent(type="text", text=json.dumps(payload, indent=2))],

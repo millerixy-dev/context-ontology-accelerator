@@ -136,6 +136,69 @@ class DataSourceUnavailableError(ServeError):
     status_code = 502
     error_type = "DataSourceUnavailableError"
 
+    def __init__(self, message: str, reason: str | None = None):
+        """Record an optional controlled failure category alongside the client-safe message.
+
+        Args:
+            message: Client-safe description; never the driver's own text.
+            reason: A controlled ``FailureReason`` value, or ``None`` to omit it.
+        """
+        self.reason = reason
+        super().__init__(message)
+
+    def to_dict(self, request_id: str) -> dict:
+        """Serialize with the controlled ``reason``, omitted when unset."""
+        payload = super().to_dict(request_id)
+        if self.reason is not None:
+            payload["reason"] = self.reason
+        return payload
+
+
+class QueryNotExpressibleError(ServeError):
+    """A pinned strategy cannot express the request — HTTP 400.
+
+    The question needs a condition, relationship or aggregation the strategy does
+    not support, or it is ambiguous and clarification was refused. Terminal: no
+    other engine is tried, and no business read was attempted.
+    """
+
+    status_code = 400
+    error_type = "QueryNotExpressibleError"
+
+
+class QueryAccessDeniedError(AccessDeniedError):
+    """A caller with query rights on the namespace lacks the read scope for the instances — HTTP 403.
+
+    Deliberately a subclass of :class:`AccessDeniedError` (same 403) with its own
+    ``error_type``, so a client can tell a data-scope denial inside a namespace the
+    caller can see from the namespace itself being invisible. The client message
+    stays "Access denied": it never states whether the instance exists, and the
+    internal reason is not serialized.
+    """
+
+    error_type = "QueryAccessDeniedError"
+
+
+class StrategyUnavailableError(ServeError):
+    """A pinned strategy is not enabled here, or the downstream service does not support it — HTTP 503.
+
+    Terminal: the request is refused rather than answered by another engine.
+    """
+
+    status_code = 503
+    error_type = "StrategyUnavailableError"
+
+
+class QueryIncompleteError(ServeError):
+    """A read completed but its result cannot be delivered whole — HTTP 502.
+
+    Duplicate keys, a missing required value, a type error, or a result cut short
+    by the row cap. Terminal: no partial row is delivered.
+    """
+
+    status_code = 502
+    error_type = "QueryIncompleteError"
+
 
 class GrantUnreadableError(ServeError):
     """The caller's grant on the namespace can't be read, so access can't be decided — HTTP 503, fails closed."""

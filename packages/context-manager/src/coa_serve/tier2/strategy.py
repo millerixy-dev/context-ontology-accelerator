@@ -48,6 +48,10 @@ class StrategyOption(StrEnum):
     NL_TO_SQL_FIRST = "nl_to_sql_first"  # Sequential: NL→SQL → Ontop fallback
     DEEP_REASONING = "deep-reasoning"  # Only the bounded tool-use agent (opt-in; never a fallback)
     NL_TO_SPARQL = "nl_to_sparql"  # Only NL→SPARQL against an RDF_SPARQL source / identifies the graph strategy
+    # Only ontology-driven Cypher against an LPG source. Opt-in: runs solely when a caller
+    # pins it with an explicit tierOverride=2, never as a candidate, fallback or "best"
+    # contestant (see _PINNABLE_STRATEGIES and StructuredQueryTier.resolve).
+    NL_TO_CYPHER = "nl_to_cypher"
 
 
 DEFAULT_STRATEGY = StrategyOption.NL_TO_SQL_FIRST

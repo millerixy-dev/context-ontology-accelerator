@@ -110,7 +110,8 @@ export type QueryStrategy =
   | "ontop_first"
   | "nl_to_sql_first"
   | "deep-reasoning"
-  | "nl_to_sparql";
+  | "nl_to_sparql"
+  | "nl_to_cypher";
 
 /** Session summary for history sidebar listing. */
 export interface SessionSummary {

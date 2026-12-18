@@ -14,7 +14,7 @@ import json
 from typing import Any
 
 import pytest
-from coa_common.constants import VOCAB_URI, StructuredBackend
+from coa_common.constants import GRAPH_BACKED_SUB_TYPES, VOCAB_URI, StructuredBackend
 from coa_serve.tier2.ontop.tbox_context import TBoxContextBuilder
 from coa_serve.tier2.ontop.types import VectorHit
 from coa_serve.tier2.sparql.native_context import NativeTBoxContextBuilder
@@ -28,6 +28,10 @@ _PREFIX = "https://ontology-workbench.local/ns-golden/"
 EX = Namespace("http://example.org/o#")
 COA = Namespace(VOCAB_URI)
 _GRAPHS = {"none": None, "one": [f"{_PREFIX}core"], "two": [f"{_PREFIX}core", f"{_PREFIX}graph"]}
+# The backends these builders serve. ``LPG_CYPHER`` is deliberately absent: it is
+# answered by the explicit Cypher strategy through its own model verification and
+# never reaches T-Box retrieval (see the test at the bottom of this file).
+_TBOX_BACKENDS = [StructuredBackend.SQL, StructuredBackend.RDF_SPARQL]
 _HITS = [
     VectorHit(type="ontology_class", score=0.9, entity_id="Order", uri=str(EX.Order)),
     VectorHit(type="ontology_class", score=0.8, entity_id="Genre", uri=str(EX.Genre)),
@@ -107,9 +111,21 @@ _GOLDEN = {
 
 
 @pytest.mark.parametrize("graphs", list(_GRAPHS))
-@pytest.mark.parametrize("backend", list(StructuredBackend))
+@pytest.mark.parametrize("backend", _TBOX_BACKENDS)
 @pytest.mark.parametrize("builder_cls", [TBoxContextBuilder, NativeTBoxContextBuilder])
 async def test_query_text_and_prompt_are_unchanged(builder_cls, backend, graphs) -> None:
     text = await _transcript(builder_cls, backend, graphs)
     digest = hashlib.sha256(text.encode()).hexdigest()[:16]
     assert digest == _GOLDEN[f"{builder_cls.__name__}/{backend.value}/{graphs}"], text
+
+
+def test_the_property_graph_backend_never_reaches_a_tbox_builder() -> None:
+    """``LPG_CYPHER`` answers through its own model verification, not through T-Box retrieval.
+
+    Both builders gate classes on ``coa:queryBackend``: ``RDF_SPARQL`` keeps graph
+    classes, anything else keeps the rest. Feeding them the property-graph backend
+    would silently read it as SQL, so it is excluded here rather than pinned — a
+    Cypher answer must never be built from a T-Box context.
+    """
+    assert StructuredBackend.LPG_CYPHER not in _TBOX_BACKENDS
+    assert StructuredBackend.LPG_CYPHER not in GRAPH_BACKED_SUB_TYPES

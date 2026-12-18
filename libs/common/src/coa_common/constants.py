@@ -303,6 +303,11 @@ class StructuredBackend(StrEnum):
 
     SQL = "SQL"
     RDF_SPARQL = "RDF_SPARQL"
+    # A labelled property graph answered by ontology-driven Cypher. Deliberately NOT a
+    # member of GRAPH_BACKED_SUB_TYPES: that set marks RDF graphs answered natively over
+    # SPARQL, and this backend is neither RDF nor reachable by any default chain. Only a
+    # caller that pins ``strategy="nl_to_cypher"`` with ``tierOverride=2`` reaches it.
+    LPG_CYPHER = "LPG_CYPHER"
 
 
 # Sub-types whose data is an RDF graph answered natively over SPARQL, not relational
@@ -515,6 +520,7 @@ QUERY_STRATEGIES: frozenset[str] = frozenset(
         "nl_to_sql_first",
         "deep-reasoning",
         "nl_to_sparql",
+        "nl_to_cypher",
     }
 )
 

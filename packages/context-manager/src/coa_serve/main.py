@@ -49,6 +49,7 @@ from .exceptions import (
     NoResultError,
     QueryTranslationError,
     ServeError,
+    StrategyUnavailableError,
 )
 from .guardrail_config import GuardrailConfigProvider, build_guardrail_config_provider
 from .identity import (
@@ -105,6 +106,7 @@ from .tier1.matcher import get_matcher as tier1_get_matcher
 from .tier1.matcher import spacy as tier1_spacy_matcher
 from .tier1.metric_resolver import MetricResolver
 from .tier1.value_index import MAX_VALUES, SqlValueIndex, typed_rows
+from .tier2.cypher import capability as cypher_capability
 from .tier2.nl_to_sql.agentic_strategy import AgenticStrategy
 from .tier2.nl_to_sql.sql_generator import SQLGenerator
 from .tier2.nl_to_sql.strategy import NLtoSQLStrategy
@@ -851,6 +853,17 @@ def _format_validation_errors(e: ValidationError) -> list[dict]:
 _OPTION_ERROR_RE = re.compile(r"^(?:Value error, )?Invalid ([A-Za-z][A-Za-z0-9]*)\b")
 # The session id serve hands out, and the only shape it reads back (as the MCP tool checks).
 _SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$")
+
+
+def _is_explicit_cypher_request(payload: dict) -> bool:
+    """Whether the raw payload pins the explicit Cypher strategy.
+
+    Read from ``options.strategy`` before any parsing, so a request that pins it
+    with an otherwise invalid combination is still recognized as an explicit
+    Cypher request and refused on its own terms.
+    """
+    options = payload.get("options")
+    return isinstance(options, dict) and cypher_capability.is_explicit_cypher_strategy(options.get("strategy"))
 
 
 def _invalid_payload(details: list[dict], request_id: str, *, stream: bool) -> dict:
@@ -2240,6 +2253,23 @@ async def invoke(payload: dict, context=None):
                 )
             else:
                 yield authz_error
+            return
+
+    # An explicitly pinned Cypher request is validated on the RAW payload here —
+    # after identity and namespace admission, but before structuredRequest
+    # dispatch, session creation or resumption and orchestration. That ordering
+    # is what makes a refused request read no session and call no engine
+    # (design.md §1.2). Requests without the pin are untouched.
+    if action is None and _is_explicit_cypher_request(payload):
+        if not cypher_capability.available():
+            yield StrategyUnavailableError("The requested strategy is not available.").to_dict(request_id)
+            return
+        try:
+            cypher_capability.validate_serve_payload(payload)
+        except cypher_capability.ExplicitCypherRequestError as error:
+            yield _invalid_payload(
+                [{"field": error.field, "type": error.reason}], request_id, stream=bool(payload.get("stream"))
+            )
             return
 
     try:

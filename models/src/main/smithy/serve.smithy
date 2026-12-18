@@ -109,6 +109,75 @@ structure QueryTranslationError {
     message: String
 }
 
+/// Returned with HTTP 400 when a pinned strategy cannot express the request:
+/// the question needs a condition, relationship or aggregation the strategy
+/// does not support, or it is ambiguous and clarification was refused. No
+/// business read was attempted.
+@error("client")
+@httpError(400)
+structure QueryNotExpressibleError {
+    /// Human-readable description of the error.
+    @required
+    message: String
+}
+
+/// Returned with HTTP 403 when a caller holding query rights on the namespace
+/// lacks the read scope for the requested instances or fields. Distinct from
+/// `AccessDeniedError`, which means the namespace itself is not visible: this
+/// one is a data-scope denial inside a namespace the caller can see, and never
+/// states whether the instance exists.
+@error("client")
+@httpError(403)
+structure QueryAccessDeniedError {
+    /// Human-readable description of the error.
+    @required
+    message: String
+}
+
+/// Returned with HTTP 503 when a pinned strategy is not enabled on this
+/// deployment, or the downstream service does not support it. The request is
+/// refused rather than answered by another engine.
+@error("server")
+@httpError(503)
+structure StrategyUnavailableError {
+    /// Human-readable description of the error.
+    @required
+    message: String
+}
+
+/// Returned with HTTP 502 when a read completed but its result cannot be
+/// delivered whole: duplicate keys, a missing required value, a type error, or
+/// a result cut short by the row cap. No partial row is delivered.
+@error("server")
+@httpError(502)
+structure QueryIncompleteError {
+    /// Human-readable description of the error.
+    @required
+    message: String
+}
+
+/// Controlled failure categories a pinned strategy may attach to an error.
+/// Never derived from a message text, and never reusing `RejectionCode`.
+enum FailureReason {
+    /// The strategy could not load or verify the deployed ontology or its mapping.
+    MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
+
+    /// The strategy could not resolve an available query target for the active binding.
+    TARGET_UNAVAILABLE = "TARGET_UNAVAILABLE"
+
+    /// The query exceeded its execution deadline.
+    TIMEOUT = "TIMEOUT"
+
+    /// The database connection could not be established or was interrupted.
+    CONNECTION_FAILED = "CONNECTION_FAILED"
+
+    /// The database rejected the credentials used for the query.
+    DATABASE_AUTH_FAILED = "DATABASE_AUTH_FAILED"
+
+    /// The query was cancelled before completion.
+    CANCELLED = "CANCELLED"
+}
+
 /// Returned with HTTP 429 when the caller exceeds the request rate limit;
 /// `retryAfterSeconds` indicates how long to wait before retrying.
 @error("client")
@@ -948,6 +1017,14 @@ enum QueryStrategy {
     /// matched RDF_SPARQL source's endpoint (no VKG, no SQL). Auto-selected for
     /// namespaces with a graph source; never a fallback for a SQL-only namespace.
     NL_TO_SPARQL = "nl_to_sparql"
+
+    /// Ontology-driven Cypher against a property-graph (LPG) source. Opt-in
+    /// only: it runs solely when a caller pins it with an explicit
+    /// ``tierOverride=2``, never as a candidate, fallback or ``best`` contestant.
+    /// Deployments keep it off until they have registered a supported target
+    /// service version; an unenabled deployment answers ``STRATEGY_UNAVAILABLE``
+    /// rather than running another engine.
+    NL_TO_CYPHER = "nl_to_cypher"
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

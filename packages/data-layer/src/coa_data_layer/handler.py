@@ -43,6 +43,11 @@ from coa_data_layer import contract
 
 logger = logging.getLogger(__name__)
 
+# The explicit Cypher strategy is MCP-only. The REST edge validates the enum (so
+# the value is recognized and a typo still 400s on its own terms) but refuses to
+# forward this one, whatever the deployment's capability switch says.
+_NL_TO_CYPHER = "nl_to_cypher"
+
 RUNTIME_ARN = os.environ["AGENTCORE_RUNTIME_ARN"]
 REGION = os.environ.get("AWS_REGION", "us-east-1")
 
@@ -529,12 +534,31 @@ def _parse_describe_schema_query(query: dict) -> dict[str, str]:
     return forwarded
 
 
+def _requests_nl_to_cypher(body: dict) -> bool:
+    """Whether the raw query body pins ``nl_to_cypher`` at either level.
+
+    Both the top-level ``strategy`` and a nested ``options.strategy`` count, so a
+    request that names it in both — even with conflicting values — is recognized.
+    """
+    if body.get("strategy") == _NL_TO_CYPHER:
+        return True
+    nested = body.get("options")
+    return isinstance(nested, dict) and nested.get("strategy") == _NL_TO_CYPHER
+
+
 def _handle_query(namespace: str, event: dict) -> dict:
     body = _parse_body(event) or {}
     try:
         query = _parse_query(body)
     except ValueError as exc:
         return _validation_error(str(exc))
+
+    # REST recognizes ``nl_to_cypher`` on the contract but never forwards it: the
+    # strategy is reachable through MCP only. Checked on the RAW body, before
+    # ``_parse_query_options`` merges top-level and nested members, so a conflict
+    # between the two still ends here and the Context Manager is never called.
+    if _requests_nl_to_cypher(body):
+        return _validation_error("strategy is not available on this surface")
 
     payload: dict[str, Any] = {
         "query": query,

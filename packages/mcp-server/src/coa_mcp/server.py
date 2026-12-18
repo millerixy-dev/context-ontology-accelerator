@@ -36,10 +36,12 @@ from coa_common.constants import (
     PAGINATION_TOKEN_MAX_LENGTH,
     SEGMENT_RESOURCE,
 )
+from coa_serve.tier2.cypher import capability as cypher_capability
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, ToolAnnotations
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from . import cypher_gate
 from .audit import log_tool_invocation
 from .auth.claims import CallerIdentity, ClaimsExtractionError, extract_caller_identity
 from .auth.grant_resolver import (
@@ -796,6 +798,7 @@ QueryStrategyLiteral = Literal[
     "nl_to_sql_first",
     "deep-reasoning",
     "nl_to_sparql",
+    "nl_to_cypher",
 ]
 
 
@@ -845,9 +848,11 @@ async def query(
             serve deployment default.
         strategy: Which Tier-2 engine answers a structured query — ``best``,
             ``ontop``, ``nl_to_sql``, ``ontop_first``, ``nl_to_sql_first``,
-            ``deep-reasoning`` or ``nl_to_sparql`` (a graph source, when the
-            deployment turns that strategy on). Absent = the serve default
-            (``nl_to_sql_first``).
+            ``deep-reasoning``, ``nl_to_sparql`` (a graph source, when the
+            deployment turns that strategy on) or ``nl_to_cypher`` (a property
+            graph source; requires ``mode="standard"``, ``tierOverride=2`` and
+            ``execute`` left on, and is refused when the deployment has not
+            enabled it). Absent = the serve default (``nl_to_sql_first``).
             A DIFFERENT axis from ``mode``: ``mode`` decides whether the whole
             T1→T2→T3 cascade is replaced by the Tier-3 reasoning loop, this decides
             which engine answers within Tier 2. Ignored when the resolved tier is
@@ -911,6 +916,26 @@ async def query(
     caller = None
     correlation_id = str(uuid4())
     include_debug_info = _INCLUDE_DEBUG_INFO_DEFAULT if includeDebugInfo is None else includeDebugInfo
+
+    # A pinned Cypher request is gated before anything else runs: an undeclared
+    # parameter was already refused by the raw-argument validator, and a
+    # deployment that has not enabled the strategy never receives the request
+    # at all (design.md §1.1). Neither path resolves identity, reads a session
+    # or calls the Context Manager.
+    if strategy == cypher_capability.STRATEGY:
+        refusal = cypher_gate.recorded_refusal()
+        if refusal is not None:
+            logger.info(
+                "query_rejected",
+                namespace=namespaceId,
+                boundary="validation",
+                error_type=type(refusal).__name__,
+                field=refusal.field,
+            )
+            return semantic_error_result("INVALID_REQUEST", correlation_id=correlation_id)
+        if not cypher_capability.available():
+            logger.info("query_rejected", namespace=namespaceId, boundary="capability", strategy=strategy)
+            return semantic_error_result("STRATEGY_UNAVAILABLE", correlation_id=correlation_id)
 
     def audit(**fields: Any) -> None:
         if caller:
@@ -2079,6 +2104,34 @@ def register_metric_tools(app: FastMCP, *, writes: bool) -> None:
 
 
 register_metric_tools(mcp, writes=metric_write_tools_on())
+
+
+def _install_explicit_cypher_argument_gate(app: FastMCP) -> None:
+    """Make the ``query`` tool's argument model refuse undeclared keys on a pinned Cypher request.
+
+    FastMCP builds the argument model from the signature and drops keys it does
+    not declare, so a caller could otherwise send a raw statement, a target
+    address or a scope and have it silently ignored. A ``before`` validator sees
+    the caller's keys first; see ``cypher_gate`` for why the refusal is recorded
+    rather than raised.
+    """
+    tool = app._tool_manager.get_tool("query")  # noqa: SLF001 - the registered Tool is the only handle on its model
+    if tool is None:  # pragma: no cover - the tool is registered at import
+        return
+    original_model = tool.fn_metadata.arg_model
+
+    class GatedArguments(original_model):  # type: ignore[misc, valid-type]
+        """The tool's own argument model, with the raw-key gate in front of it."""
+
+        @model_validator(mode="before")
+        @classmethod
+        def _gate_raw_arguments(cls, data: Any) -> Any:
+            return cypher_gate.check_raw_arguments(data)
+
+    tool.fn_metadata.arg_model = GatedArguments
+
+
+_install_explicit_cypher_argument_gate(mcp)
 
 
 def registered_tools(app: FastMCP) -> list[str]:
