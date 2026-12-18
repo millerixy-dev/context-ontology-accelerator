@@ -1,6 +1,6 @@
 # VS01 本地开发环境安装说明
 
-适用于 `openspec/changes/vs01-neo4j-model-discovery` 的本地切片。版本要求来自该变更的[版本基线](../../openspec/changes/vs01-neo4j-model-discovery/design.md)与仓库约束文件。
+适用于 `openspec/changes/archive/2026-12-18-vs01-neo4j-model-discovery` 的本地切片。版本要求来自该变更的[版本基线](../../openspec/changes/archive/2026-12-18-vs01-neo4j-model-discovery/design.md)与仓库约束文件。
 
 本文覆盖本地环境、部署命令和第 3 组的单业务域 stdio MCP 入口。
 
@@ -201,7 +201,7 @@ docker pull docker.m.daocloud.io/library/neo4j@sha256:11840c0d05d796e092205eea60
 | `CREATE USER` | 成功 |
 | 新用户写入 | **成功** |
 
-结论：Community 没有角色模型、权限模型和多数据库隔离，独立用户无法被限制为只读。按 design 的「只读边界」，VS01 只启用数据库级只读配置，图绑定不得激活，COA 一侧不得持有管理员凭据。详见 [design 实测结论](../../openspec/changes/vs01-neo4j-model-discovery/design.md)。
+结论：Community 没有角色模型、权限模型和多数据库隔离，独立用户无法被限制为只读。按 design 的「只读边界」，VS01 只启用数据库级只读配置，正式图绑定不得激活，COA 一侧不得持有管理员凭据。详见 [design 实测结论](../../openspec/changes/archive/2026-12-18-vs01-neo4j-model-discovery/design.md)。
 
 ## 依赖准备与凭据配置
 
@@ -430,7 +430,7 @@ S2 的 Schema、语义映射、导入映射及本地验证命令见 [S2 图源�
 
 ### 7.2 和 7.3 本地验收记录
 
-运行 `.venv/bin/python scripts/vs01-load-s2.py --check-binding` 后，临时 SQLite 生效绑定指向本体发布 B、部署序号 1。Neo4j 保留同一数据卷重建后，重新打开 SQLite 并读回同一绑定与同一批次。事实摘要保持为 `10753fbb24861e94395af58ebc9942e1fbe248bcd9704c75eac411e80aa5f09b`，无差异。临时绑定标记为 `disposable-test-state`，报告的 `activation_eligible` 始终为 false。
+运行 `.venv/bin/python scripts/vs01-load-s2.py --check-binding` 后，临时 SQLite 生效绑定指向本体发布 B、部署序号 1。Neo4j 保留同一数据卷重建后，重新打开 SQLite 并读回同一绑定与同一批次。事实摘要保持为 `10753fbb24861e94395af58ebc9942e1fbe248bcd9704c75eac411e80aa5f09b`，无差异。演练报告中的 `test_binding.scope` 为 `disposable-test-state`，`activation_eligible` 始终为 false。
 
 | 验收项 | 拒绝或回归证据 |
 |---|---|
@@ -461,6 +461,6 @@ S2 的 Schema、语义映射、导入映射及本地验证命令见 [S2 图源�
 
 ## 相关文档
 
-- [VS01 变更目录](../../openspec/changes/vs01-neo4j-model-discovery/)
-- [版本基线](../../openspec/changes/vs01-neo4j-model-discovery/design.md)
-- [任务清单](../../openspec/changes/vs01-neo4j-model-discovery/tasks.md)
+- [VS01 变更目录](../../openspec/changes/archive/2026-12-18-vs01-neo4j-model-discovery/)
+- [版本基线](../../openspec/changes/archive/2026-12-18-vs01-neo4j-model-discovery/design.md)
+- [任务清单](../../openspec/changes/archive/2026-12-18-vs01-neo4j-model-discovery/tasks.md)

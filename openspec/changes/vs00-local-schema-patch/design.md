@@ -27,7 +27,7 @@
 
 启动配置继续拒绝部署容器或非回环监听下关闭认证。参见 [MCP 本机使用示例](../../../packages/mcp-server/README.md#temporary-local-schema-fixture-vs00-auth-01)。
 
-VS00 合成数据与 [VS01 业务域登记示例](../vs01-neo4j-model-discovery/design.md) 共用零售业务域 UUID `7d3c5b10-6b94-4a3d-8b6f-1b6be970d2b1`。移除 VS00 后，VS01 继续使用该 UUID 和域键 `retail`，从已部署本体读取数据。
+VS00 合成数据与 [VS01 业务域登记示例](../archive/2026-12-18-vs01-neo4j-model-discovery/design.md) 共用零售业务域 UUID `7d3c5b10-6b94-4a3d-8b6f-1b6be970d2b1`。移除 VS00 后，VS01 继续使用该 UUID 和域键 `retail`，从已部署本体读取数据。
 
 | 文件 | 补丁位置 |
 |---|---|

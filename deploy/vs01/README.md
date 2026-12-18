@@ -1,6 +1,6 @@
 # VS01 本地 Fuseki 槽位
 
-`openspec/changes/vs01-neo4j-model-discovery` 任务 1.3 的交付物：两个可轮替的部署槽位，加上可选的 Neo4j LPG 服务。
+`openspec/changes/archive/2026-12-18-vs01-neo4j-model-discovery` 任务 1.3 的交付物：两个可轮替的部署槽位，加上可选的 Neo4j LPG 服务。
 
 ## 快速开始
 
@@ -82,4 +82,4 @@ Fuseki 6.2.0、Corretto 21.0.13.1、linux/arm64。由 OpenMetadata 打包，**�
 ## 相关文档
 
 - [环境安装说明](../../docs/local/vs01-dev-environment.md)
-- [VS01 design](../../openspec/changes/vs01-neo4j-model-discovery/design.md)
+- [VS01 design](../../openspec/changes/archive/2026-12-18-vs01-neo4j-model-discovery/design.md)

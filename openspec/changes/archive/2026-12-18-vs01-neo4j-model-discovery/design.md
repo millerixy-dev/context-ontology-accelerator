@@ -4,10 +4,10 @@
 
 [VS01 提案](proposal.md)需要同时回答两个问题。分析师要看懂订单与客户的业务关系，验收人员要确认这条关系在某一批 Neo4j 数据中有可靠的物理对应。两者使用同一个已部署本体版本，但分别从只读 MCP 和本地管理命令进入。
 
-- [原生发现路径](../../../docs/architecture/coa-native-ontology-query.md#schema)由 [MCP Server](../../../packages/mcp-server/src/coa_mcp/server.py) 授权，[discovery.py](../../../packages/mcp-server/src/coa_mcp/tools/discovery.py) 访问 Schema API，按 [DescribeSchema](../../../models/src/main/smithy/serve.smithy) 投影为 `classes` 和可选的 `ontologyVersion`。类属性的 `range` 描述值类型或目标类。
-- [原生图存储实现](../../../packages/ontology-engine/src/coa_ontology/stores/neptune_db_graph.py)可返回空版本。单次发现可能受数量限制，无法据此证明模型完整或确定部署版本。
-- [原生源定义](../../../libs/common/src/coa_common/constants.py)把已有图数据库子类型关联到 RDF。沿用 [v0.7 的独立装配原则](../../../docs/architecture/v0.7/coa-oss-system-design.md#extension)，首个切片在开源入口增加可选的核验组件，保持原生工厂和公开合约兼容。
-- [v0.7 本体生命周期](../../../docs/architecture/v0.7/coa-oss-system-design.md#poc-tests)将原生 S3、DynamoDB 和 Neptune 的职责分配给本地版本目录、SQLite 与 Jena。本切片落实零售业务域所需的发布和部署子集，不引入 Ontop 部署依赖。
+- [原生发现路径](../../../../docs/architecture/coa-native-ontology-query.md#schema)由 [MCP Server](../../../../packages/mcp-server/src/coa_mcp/server.py) 授权，[discovery.py](../../../../packages/mcp-server/src/coa_mcp/tools/discovery.py) 访问 Schema API，按 [DescribeSchema](../../../../models/src/main/smithy/serve.smithy) 投影为 `classes` 和可选的 `ontologyVersion`。类属性的 `range` 描述值类型或目标类。
+- [原生图存储实现](../../../../packages/ontology-engine/src/coa_ontology/stores/neptune_db_graph.py)可返回空版本。单次发现可能受数量限制，无法据此证明模型完整或确定部署版本。
+- [原生源定义](../../../../libs/common/src/coa_common/constants.py)把已有图数据库子类型关联到 RDF。沿用 [v0.7 的独立装配原则](../../../../docs/architecture/v0.7/coa-oss-system-design.md#extension)，首个切片在开源入口增加可选的核验组件，保持原生工厂和公开合约兼容。
+- [v0.7 本体生命周期](../../../../docs/architecture/v0.7/coa-oss-system-design.md#poc-tests)将原生 S3、DynamoDB 和 Neptune 的职责分配给本地版本目录、SQLite 与 Jena。本切片落实零售业务域所需的发布和部署子集，不引入 Ontop 部署依赖。
 
 ## Goals / Non-Goals
 
@@ -50,7 +50,7 @@ flowchart TB
 
 #### Namespace 标识与登记
 
-[DescribeSchema](../../../models/src/main/smithy/serve.smithy#L1337) 的 `namespaceId` 遵循 [Uuid](../../../models/src/main/smithy/common.smithy#L155) 约束，使用小写 UUID v4。下面以一条本地测试登记为例。
+[DescribeSchema](../../../../models/src/main/smithy/serve.smithy#L1337) 的 `namespaceId` 遵循 [Uuid](../../../../models/src/main/smithy/common.smithy#L155) 约束，使用小写 UUID v4。下面以一条本地测试登记为例。
 
 | 用途 | 示例 |
 |---|---|
@@ -66,7 +66,7 @@ flowchart TB
 
 #### 命名图与业务概念
 
-沿用[原生图存储](../../../packages/ontology-engine/src/coa_ontology/stores/neptune_db_graph.py)按本体标识定位图的约定。服务端用受控基址、已登记的业务域键及按单个路径段编码的本体 ID 生成图 IRI，登记后保持稳定。导入、导出与部署共用同一登记记录。拒绝越域、图名冲突、路径穿越和调用者覆盖图名。图名不携带版本号，也不用于推断类的 IRI。
+沿用[原生图存储](../../../../packages/ontology-engine/src/coa_ontology/stores/neptune_db_graph.py)按本体标识定位图的约定。服务端用受控基址、已登记的业务域键及按单个路径段编码的本体 ID 生成图 IRI，登记后保持稳定。导入、导出与部署共用同一登记记录。拒绝越域、图名冲突、路径穿越和调用者覆盖图名。图名不携带版本号，也不用于推断类的 IRI。
 
 以下以业务域键 `retail` 为例。S2 沿用 `ex:` 表示业务术语，示例展开为 `https://example.org/sales#`。即使类共用一个前缀，也能分属不同命名图。
 
@@ -101,7 +101,7 @@ flowchart TB
                     └── lpg-mapping.yaml   可选
 ```
 
-- **本体修订**　沿用 [publish.py](../../../packages/ontology-engine/src/coa_ontology/versions/publish.py) 与 [storage.py](../../../packages/ontology-engine/src/coa_ontology/versions/storage.py) 的不可变快照语义。每个修订保留 `ontology.ttl` 和可选的 `shapes.ttl`。禁止用 Ontop 的 `vkg/ontology.ttl` 代替业务本体。
+- **本体修订**　沿用 [publish.py](../../../../packages/ontology-engine/src/coa_ontology/versions/publish.py) 与 [storage.py](../../../../packages/ontology-engine/src/coa_ontology/versions/storage.py) 的不可变快照语义。每个修订保留 `ontology.ttl` 和可选的 `shapes.ttl`。禁止用 Ontop 的 `vkg/ontology.ttl` 代替业务本体。
 - **业务域发布**　清单保存业务域、发布号及全部图条目。每条记录本体 ID、图 IRI、修订号、受控相对路径、字节长度与 SHA-256。约束和随附 LPG 制品同样固定版本与摘要。发布 B 只新增销售修订，显式引用另外三份已有修订。保留历史发布引用的文件。
 - **SQLite**　记录本体 ID 与图 IRI 的域内唯一对应、发布清单及摘要、部署历史、数据集标识、只读端点引用、每域 ACTIVE 指向与更新序号。另表保存 ABox 核验和生效绑定。单独修改绑定时追加记录，已发布清单保持不变。
 
@@ -109,7 +109,7 @@ flowchart TB
 
 1. **导入与导出**　校验业务域、目标本体和本地制品路径。RDFLib 在隔离工作区解析单图 Turtle，校验类、属性及适用约束。本地导出按指定发布和本体 ID 返回单图 Turtle 及配套图名、修订信息，禁止混入其他图。MCP 不提供导入和导出命令。
 2. **发布**　基于已选发布替换目标图的修订，校验完整清单、所有制品摘要和跨图引用。先写入所有制品，最后写清单，在同一文件系统内原子提交临时目录，再登记 SQLite。禁止覆盖发布或部署残缺、未登记的目录。仅发布 B 时 A 仍在线。
-3. **装载**　通过 [GraphStore 适配边界](../../../packages/ontology-engine/src/coa_ontology/stores/base.py) 接入 Jena。部署身份将完整清单装入空的隔离槽位，包括未变化的图。`load_turtle` 通过 Graph Store Protocol 对指定图执行 `PUT` 全量替换，禁止追加。若传入内部 `graph_uri` 必须与登记值相同。`get_graph_turtle` 在同一部署上下文按本体 ID 解析相同图名，用 `GET` 读回。
+3. **装载**　通过 [GraphStore 适配边界](../../../../packages/ontology-engine/src/coa_ontology/stores/base.py) 接入 Jena。部署身份将完整清单装入空的隔离槽位，包括未变化的图。`load_turtle` 通过 Graph Store Protocol 对指定图执行 `PUT` 全量替换，禁止追加。若传入内部 `graph_uri` 必须与登记值相同。`get_graph_turtle` 在同一部署上下文按本体 ID 解析相同图名，用 `GET` 读回。
 4. **核验与切换**　关闭默认图合并（`unionDefaultGraph`），默认图保持为空。校验实际图名集合与清单完全相同，逐图比较读回 RDF 与快照的同构性，再验证跨图关系。序列化顺序可变，三元组移入其他图必须失败。封闭候选写入口后按旧部署和更新序号原子切换 SQLite 指向。中断或冲突时保留原指向。
 5. **读回**　每次发现固定一个部署，按第 3 节的业务域范围调用 `get_namespace_schema`。当前发布缺图或不可读时报告不可用，禁止猜测最新目录或转查 Neo4j。新部署使仅与旧版匹配的 LPG 绑定失效。部署本体无需等待导入器。
 6. **恢复**　重启时从 SQLite 恢复部署，核对清单、图名集合和逐图内容。若在线数据损坏或旧槽位已回收，从指定发布的全部修订重建至隔离槽位。回滚重新检查版本状态、摘要和读回结果，整版切换。原槽位在请求结束前不得复用。
@@ -120,8 +120,8 @@ flowchart TB
 
 | 组件 | 版本与来源 | 部署方式 |
 |---|---|---|
-| COA / Python | 原生基线 v0.4.0，Python 3.12，本地参考 3.12.10 | 宿主机工作区，遵循 [.mise.toml](../../../.mise.toml) 与 [pyproject.toml](../../../pyproject.toml)，uv ≥ 0.13.4 |
-| MCP / RDFLib / pySHACL | 1.30.0 / 7.6.0 / 0.40.2 | 沿用 [uv.lock](../../../uv.lock)，不额外部署 MCP 容器 |
+| COA / Python | 原生基线 v0.4.0，Python 3.12，本地参考 3.12.10 | 宿主机工作区，遵循 [.mise.toml](../../../../.mise.toml) 与 [pyproject.toml](../../../../pyproject.toml)，uv ≥ 0.13.4 |
+| MCP / RDFLib / pySHACL | 1.30.0 / 7.6.0 / 0.40.2 | 沿用 [uv.lock](../../../../uv.lock)，不额外部署 MCP 容器 |
 | SQLite | Python `sqlite3`，本机参考运行库 3.47.1 | 与 COA 同进程，记录实际运行库版本，不单独部署服务 |
 | Apache Jena Fuseki / TDB2 | **6.2.0**，TDB2 随 Jena 同版 | 复用本机已有镜像 `openmetadata/fuseki:6.2.0-91a23ac`，不自行构建。该镜像由 OpenMetadata 打包，含可选的 OpenMetadata Graph Store 扩展与 reasoner worker，**不是 Apache 官方发行版**；扩展默认关闭（`OPENMETADATA_EXTENSION_ENABLED=false`、`OPENMETADATA_REASONING_ENABLED=false`），此时行为等同原生 Fuseki |
 | Fuseki 容器 Java | Amazon Corretto 21.0.13.1（随镜像提供） | 满足 [Jena 6 的 Java 要求](https://jena.apache.org/download/)，与仓库宿主 Java 17 隔离 |
@@ -152,9 +152,9 @@ flowchart TB
 
 Neo4j Community 每个隔离实例只承载一个 S2 代次。已有导入器在隔离装载阶段写入，封存后以同一数据卷重新创建只读核验实例。新旧代次并存时使用另一个卷、实例和已登记端口，不让两个进程共享写卷。认证保持开启，凭据从环境引用或 Docker secrets 提供，不进入仓库、镜像、示例命令和验收报告。
 
-**只读边界**　Community 的本地合成数据验证可采用[数据库级只读配置](https://neo4j.com/docs/operations-manual/current/database-administration/standard-databases/configuration-parameters/)，核实业务库已封存并校验生效配置。`system` 库不受此限制，禁止将管理员凭据交给 COA。数据库级只读和驱动访问模式均不能证明账号权限。若本地环境不能提供独立只读身份，限于离线样本和基础设施验证，图绑定不得激活。完整授权验收需接入已获准且能证明最小权限的隔离实例，例如已具备许可与[角色隔离](https://neo4j.com/docs/operations-manual/current/authentication-authorization/built-in-roles/)的部署。不得自动接受商业许可。
+**只读边界**　Community 的本地合成数据验证可采用[数据库级只读配置](https://neo4j.com/docs/operations-manual/current/database-administration/standard-databases/configuration-parameters/)，核实业务库已封存并校验生效配置。`system` 库不受此限制，禁止将管理员凭据交给 COA。数据库级只读和驱动访问模式均不能证明账号权限。未取得独立只读证明时，管理命令不得激活正式图源。仅允许第 7 节所述的一次性合成样本演练。完整授权验收需接入已获准且能证明最小权限的隔离实例，例如已具备许可与[角色隔离](https://neo4j.com/docs/operations-manual/current/authentication-authorization/built-in-roles/)的部署。不得自动接受商业许可。
 
-**5.26.35 Community 实测结论**　任务 1.4 用锁定镜像实测确认本地环境无法提供独立只读身份，因此 VS01 的图绑定不得激活，只做离线样本与基础设施验证：
+**5.26.35 Community 实测结论**　任务 1.4 用锁定镜像实测确认本地环境无法提供独立只读身份，因此本地 M1 验收只覆盖数据库封存、合成样本核对和临时绑定读回。
 
 - `CREATE ROLE`、`GRANT READ {*} ON GRAPH *`、`CREATE DATABASE` 均返回 `Unsupported administration command`，即 Community 没有角色模型、权限模型和多数据库隔离。
 - `CREATE USER` 可成功，但新建用户的写入实测成功（`CREATE (:Vs01Probe)` 返回 1）。Community 无法把任何账号限制为只读。
@@ -190,12 +190,12 @@ Neo4j Community 每个隔离实例只承载一个 S2 代次。已有导入器在
 **仅独立启动的 VS01 本地命令行和 stdio MCP 免认证。** 测试限单用户、隔离目录和合成数据。任何能在本机操作该目录的用户都可执行管理命令。业务域 UUID 只用于选择和隔离数据，不能证明身份。
 
 - 本地 MCP 只注册 `describe_schema`，通过进程内 Schema 服务读取固定业务域。无远程免认证监听，不接收客户端提供的身份、数据库地址或管理参数。管理操作和 Neo4j 验收使用独立命令。
-- 原生 [MCP Server](../../../packages/mcp-server/src/coa_mcp/server.py#L153) 保留身份检查及 API 授权路径。[VS00-AUTH-01](../vs00-local-schema-patch/design.md) 单独跟踪原生回环入口的临时合成数据测试。VS01 验收时须移除该测试配置，使用真实部署的本体。认证失败或云服务不可达均不得自动切换到本地入口。
+- 原生 [MCP Server](../../../../packages/mcp-server/src/coa_mcp/server.py#L153) 保留身份检查及 API 授权路径。[VS00-AUTH-01](../../vs00-local-schema-patch/design.md) 单独跟踪原生回环入口的临时合成数据测试。VS01 验收时须移除该测试配置，使用真实部署的本体。认证失败或云服务不可达均不得自动切换到本地入口。
 - 本地运行不加载 Cognito、OIDC、DynamoDB 或 Cedar。Fuseki 的候选写入隔离、Neo4j 认证、最小权限只读证明和图源登记仍然有效。业务域隔离测试不计作用户授权测试。
 
 **已知缺口**　同一业务域内无法按本体单独授权。
 
-原生服务使用业务域级 `viewOntology`。[MCP 工具映射](../../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py)和 [Schema API 路由](../../../packages/control-plane/src/coa_control_plane/authorization/handler.py#L836)均以业务域为发现权限边界。现有检查无法给出调用者在域内可读的本体列表。VS01 不新增 Cedar 动作、图级授权记录或 SQLite 权限表。
+原生服务使用业务域级 `viewOntology`。[MCP 工具映射](../../../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py)和 [Schema API 路由](../../../../packages/control-plane/src/coa_control_plane/authorization/handler.py#L836)均以业务域为发现权限边界。现有检查无法给出调用者在域内可读的本体列表。VS01 不新增 Cedar 动作、图级授权记录或 SQLite 权限表。
 
 例如，在零售业务域启动本地 MCP 后，开发者可以发现客户、销售、产品和供应商四张图中的定义及其跨图关系。当前无法对某位用户隐藏供应商本体或单独撤销产品图的查看权。命名图用于组织本体和追溯修订，发布清单限定当前部署的内容，两者都不能隔离同一域内的不同读者。
 
@@ -207,7 +207,7 @@ Neo4j Community 每个隔离实例只承载一个 S2 代次。已有导入器在
 
 VS01 核验模型与数据快照的一致性，向受控的下游服务交付生效绑定。当前没有定义用户对 Neo4j 属性、关系及两端实例的授权来源和映射规则。按这些权限裁剪绑定不纳入 VS01 验收。本地 MCP 调用者可以发现 `amount` 和 `placed` 的定义，不能据此读取订单金额、客户实例或下单关系，也不能借用验收账号访问 Neo4j。
 
-**后续查询授权**　从 [VS02](../../../docs/architecture/coa-oss-query-slices.md#vs02) 起，查询路径沿用原生 `query` 动作和业务域授权，另行定义并验证图数据访问规则。原生 [Grant Resolver](../../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py) 中的表、列限制不能直接判定 Neo4j 实例权限。VS02 验证单笔订单和金额字段的授权与撤权重放，[VS03](../../../docs/architecture/coa-oss-query-slices.md#vs03) 验证关系及两端实例访问。查询所需权限无法确认时停止执行，不能凭生效绑定放行。
+**后续查询授权**　从 [VS02](../../../../docs/architecture/coa-oss-query-slices.md#vs02) 起，查询路径沿用原生 `query` 动作和业务域授权，另行定义并验证图数据访问规则。原生 [Grant Resolver](../../../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py) 中的表、列限制不能直接判定 Neo4j 实例权限。VS02 验证单笔订单和金额字段的授权与撤权重放，[VS03](../../../../docs/architecture/coa-oss-query-slices.md#vs03) 验证关系及两端实例访问。查询所需权限无法确认时停止执行，不能凭生效绑定放行。
 
 #### 从客户图找到销售图中的订单
 
@@ -239,7 +239,7 @@ SELECT DISTINCT ?source ?property ?target WHERE {
 
 ### 4. 图源登记与导入交接分离
 
-采用开源入口的受控配置和本地验收命令，凭据由部署环境解析。登记业务域、图源 ID、许可目标数据库、连接与只读身份引用、可访问代次及启用状态。普通 MCP 参数和导入清单均不能覆盖这些值。直接复用 RDF 图源标记会使下游误选 SPARQL，故保持 [统一数据源契约](../../../models/src/main/smithy/unified-sources.smithy) 与原生路由不变。
+采用开源入口的受控配置和本地验收命令，凭据由部署环境解析。登记业务域、图源 ID、许可目标数据库、连接与只读身份引用、可访问代次及启用状态。普通 MCP 参数和导入清单均不能覆盖这些值。直接复用 RDF 图源标记会使下游误选 SPARQL，故保持 [统一数据源契约](../../../../models/src/main/smithy/unified-sources.smithy) 与原生路由不变。
 
 - 启用时按白名单解析候选所在的隔离数据库，使用独立只读身份、只读会话、固定读取模板、参数和超时。核对部署侧授予的只读权限证据，不尝试写操作来探测权限。仅有会话只读选项不足以证明身份只读。
 - 已有导入器负责装载及封存候选。交接材料包含源快照、批次、导入映射修订、Schema 版本、图代次、清单与摘要。缺少字段时可由验收人员提供同批次的受控清单，不能假定已有导入器自动生成这些信息。
@@ -247,7 +247,7 @@ SELECT DISTINCT ?source ?property ?target WHERE {
 
 ### 5. 两份映射共享一个经审核的 Schema 版本
 
-[导入映射](../../../docs/architecture/v0.7/coa-oss-system-design.md#lpg-mapping)决定源记录如何写图，语义映射决定哪个业务概念能绑定哪个物理对象。各自保存修订和摘要。若只改源列名并同步导入规则，可在物理模型保持一致时复用语义映射。图标签或关系方向改变则须重新校验。与 R2RML 共存时保留原绑定。
+[导入映射](../../../../docs/architecture/v0.7/coa-oss-system-design.md#lpg-mapping)决定源记录如何写图，语义映射决定哪个业务概念能绑定哪个物理对象。各自保存修订和摘要。若只改源列名并同步导入规则，可在物理模型保持一致时复用语义映射。图标签或关系方向改变则须重新校验。与 R2RML 共存时保留原绑定。
 
 每个映射项要能追溯到业务域、发布、术语完整 IRI、声明本体 ID、图 IRI 和修订。下例展示发布 B 的关系映射所需信息，图名和修订从受信清单解析，映射中的声明必须逐项匹配。 此处的 `namespace: retail` 是内部制品中的域键，必须与按公开 UUID 解析的登记值一致。
 
@@ -276,11 +276,11 @@ relationship:
 | ex:Product | Product(product_id) | ex:suppliedBy → SUPPLIED_BY → Supplier，每个产品对应一家供应商 |
 | ex:Supplier | Supplier(supplier_id) | 供应商可对应多个产品 |
 
-校验键的类型、必填性与唯一性，行号为正整数，其余键字段为字符串。逐项检查类、标识属性、关系的定义域和值域及方向。订单绑定至少包含 `ex:orderId → order_id`、`ex:status → order_status`，并按[第一阶段修订](../../../docs/architecture/coa-oss-query-slices.md#vs01)增加 `ex:amount → amount_cents` 和 `ex:orderDate → order_date`。金额使用整数分，日期按上海时间的自然日存为 Neo4j Date。若本体单位与物理单位不同，须有审核过的换算依据才可绑定。
+校验键的类型、必填性与唯一性，行号为正整数，其余键字段为字符串。逐项检查类、标识属性、关系的定义域和值域及方向。订单绑定至少包含 `ex:orderId → order_id`、`ex:status → order_status`，并按[第一阶段修订](../../../../docs/architecture/coa-oss-query-slices.md#vs01)增加 `ex:amount → amount_cents` 和 `ex:orderDate → order_date`。金额使用整数分，日期按上海时间的自然日存为 Neo4j Date。若本体单位与物理单位不同，须有审核过的换算依据才可绑定。
 
 ### 6. 用完整事实集验证 S2
 
-按[评审稿的 S1、S2 样本](../../../docs/architecture/v0.4/coa-oss-review.md)独立生成期望集合。先检查重复键、重复边和缺失值，再核对实际与期望的双向差集、关系基数和必填值。这样可发现总数相同但产品接错的导入错误。验收时按业务键确定性排序后比较摘要，保留逐项差异供定位。
+按[评审稿的 S1、S2 样本](../../../../docs/architecture/v0.4/coa-oss-review.md)独立生成期望集合。先检查重复键、重复边和缺失值，再核对实际与期望的双向差集、关系基数和必填值。这样可发现总数相同但产品接错的导入错误。验收时按业务键确定性排序后比较摘要，保留逐项差异供定位。
 
 | 订单 | 客户 | 上海下单日 | 状态 | 金额（分） | 明细行号 → 产品 → 供应商 |
 |---|---|---|---|---:|---|
@@ -294,7 +294,9 @@ C003 无订单，仍应出现在客户键集中。产品到供应商按产品建
 
 ### 7. 单独保存核验记录与生效指向
 
-本期本地验收使用一次性的 S2 Community 容器和临时 SQLite。容器重建后以数据库级只读读取同一卷，在临时库验证映射、激活和绑定读回。独立只读账号及真实图源激活的验收延后，管理命令仍检查其登记和权限证明。复现方式见 [S2 本地联调](../../../deploy/vs01/s2/README.md)。
+**本地 M1 验收**　[S2 装载脚本](../../../../scripts/vs01-load-s2.py) 持有一次性 Community 管理员凭据，仅在脚本内装载和读回合成数据。脚本核实业务库只读，在临时 SQLite 中演练绑定激活，重建容器后读回同一卷及绑定。报告输出 `activation_eligible=false` 和 `test_binding.scope=disposable-test-state`。临时资源随测试清理，正式控制库不变。复现方式见 [S2 本地联调](../../../../deploy/vs01/s2/README.md)。
+
+**正式交付**　上述作用域仅出现在演练报告中。VS01 的正式管理命令仍检查登记、独立只读证明及核验报告，不接受脚本的测试证明。独立账号和真实图源激活的实机验收延后，见[本地验收记录](../../../../docs/local/vs01-dev-environment.md#72-和-73-本地验收记录)。绑定记录中的作用域校验和测试专用查询接口由 VS02 跟踪。
 
 复用本体部署所用的 SQLite 控制库，分表保存核验记录和每个业务域、图源的生效指向。相比按文件时间选择最近批次，事务条件更新能避免多个候选互相覆盖。控制库只保存控制信息，凭据留在部署环境，业务实例留在 Neo4j。
 
