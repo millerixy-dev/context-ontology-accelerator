@@ -31,7 +31,14 @@ from typing import Any
 
 from coa_model_runtime import TestBindingError, TestRunContext, resolve_test_binding
 
-from .executor import ControlledPlan, ExecutionRefusedError, _validate_plan_shape, remaining_seconds
+from .executor import (
+    ControlledPlan,
+    ExecutionRefusedError,
+    ExecutionTicket,
+    _validate_plan_shape,
+    authorize_or_none,
+    remaining_seconds,
+)
 
 # The access-mode probe runs on the system database: it must never touch the
 # business database outside a read-only transaction. The statement is static;
@@ -70,7 +77,13 @@ class LocalCommunityExecutor:
         self._context = context
         self._clock = clock or (lambda: datetime.now(UTC))
 
-    def execute(self, plan: ControlledPlan, *, deadline: float | None = None) -> list[dict[str, Any]]:
+    def execute(
+        self,
+        plan: ControlledPlan,
+        *,
+        deadline: float | None = None,
+        ticket: ExecutionTicket | None = None,
+    ) -> list[dict[str, Any]]:
         """Run one controlled plan; refuse everything else before any business read."""
         if not isinstance(plan, ControlledPlan):
             raise ExecutionRefusedError("executor.not_a_controlled_plan")
@@ -80,21 +93,33 @@ class LocalCommunityExecutor:
             raise ExecutionRefusedError("executor.deadline_exceeded")
 
         # 1. Still the same disposable run, still bound to this report.
-        try:
-            resolve_test_binding(self._control_db, self._report_digest, self._context, now=self._clock())
-        except TestBindingError as error:
-            raise ExecutionRefusedError(f"executor.test_binding:{error}") from error
+        self._require_binding()
 
         # 2. Still sealed database-level read-only.
         access = self._database_access()
         if access != "read-only":
             raise ExecutionRefusedError("executor.database_not_read_only")
 
-        # 3. One read-only transaction on the business database.
+        # 3. The latest business authorization is checked before the statement.
+        authorize_or_none(ticket)
+
+        # 4. One read-only transaction on the business database.
         with self._driver.session(database=self._context.database) as session:
             rows = session.execute_read(self._run_plan, plan)
+
+        # 5. Delivery gate: the run must still be this run when rows leave —
+        # an expired or withdrawn binding discards the result whole.
+        self._require_binding()
+        authorize_or_none(ticket)
         self._check_columns(plan, rows)
         return rows
+
+    def _require_binding(self) -> None:
+        """Re-resolve the run's test binding from the control store."""
+        try:
+            resolve_test_binding(self._control_db, self._report_digest, self._context, now=self._clock())
+        except TestBindingError as error:
+            raise ExecutionRefusedError(f"executor.test_binding:{error}") from error
 
     def _database_access(self) -> str | None:
         """Read the business database's current access mode from the system database."""

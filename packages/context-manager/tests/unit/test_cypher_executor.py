@@ -193,3 +193,43 @@ def test_executor_exposes_no_driver_session_or_connection(bound_control):
     assert public == ["execute"]
     for hidden in ("driver", "session", "connection", "credentials"):
         assert not hasattr(executor, hidden)
+
+
+class TestLocalDeliveryGate:
+    """Group 5.2: the disposable run must still be this run when rows leave."""
+
+    def test_binding_expiring_mid_read_discards_the_rows(self, bound_control):
+        """The binding is valid before the statement and expired at delivery."""
+        calls = {"count": 0}
+
+        def clock():
+            calls["count"] += 1
+            return datetime.now(UTC) + (timedelta(hours=2) if calls["count"] > 1 else timedelta(0))
+
+        driver = FakeDriver(business_rows=STATUS_ROWS)
+        executor = executor_with(driver, control_db=bound_control, clock=clock)
+        with pytest.raises(ExecutionRefusedError, match="test_binding:.*expired"):
+            executor.execute(order_query_plan(order_id="O001", projection={"order_status", "amount_cents"}))
+        assert len(business_calls(driver)) == 1  # the read ran; the rows never left
+
+    def test_authorization_revoked_before_delivery_discards_the_rows(self, bound_control):
+        """The latest business authorization is re-checked before delivery."""
+        from coa_serve.tier2.cypher.authorization import QueryAccessDeniedError
+        from coa_serve.tier2.cypher.executor import ExecutionTicket
+
+        driver = FakeDriver(business_rows=STATUS_ROWS)
+        executor = executor_with(driver, control_db=bound_control)
+        checks = {"count": 0}
+
+        def authorize():
+            checks["count"] += 1
+            if checks["count"] >= 2:
+                raise QueryAccessDeniedError("no_rule_for_scope")
+
+        with pytest.raises(QueryAccessDeniedError, match="no_rule_for_scope"):
+            executor.execute(
+                order_query_plan(order_id="O001", projection={"order_status", "amount_cents"}),
+                ticket=ExecutionTicket(authorize=authorize),
+            )
+        assert len(business_calls(driver)) == 1
+        assert checks["count"] == 2

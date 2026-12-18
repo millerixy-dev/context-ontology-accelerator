@@ -28,7 +28,8 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 
@@ -134,15 +135,59 @@ class ControlledPlan:
         raise AttributeError("ControlledPlan is immutable")
 
 
+@dataclass(frozen=True)
+class ExecutionTicket:
+    """Caller context for one execution: correlation, control and audit.
+
+    The strategy layer supplies this per read; every field is optional so the
+    boundary stays usable in isolation.
+
+    * ``request_id`` correlates the audit record with the caller's request.
+    * ``subject_digest`` is the already-sanitized authorization digest — the
+      executor never sees the raw subject or the rule contents.
+    * ``cancel`` is polled before the statement and again before delivery; a
+      cancelled read delivers nothing.
+    * ``authorize`` re-validates the *latest* business authorization — called
+      before the statement and again before delivery, so a mid-flight
+      revocation discards the rows.
+    * ``replay_of`` marks this execution as a fixed-plan replay of a recorded
+      request (acceptance evidence), distinguishing it from a live read.
+    """
+
+    request_id: str = ""
+    subject_digest: str = ""
+    cancel: Callable[[], bool] | None = None
+    authorize: Callable[[], None] | None = None
+    replay_of: str | None = None
+
+
+def authorize_or_none(ticket: ExecutionTicket | None) -> None:
+    """Run the ticket's latest-authorization check, if one was supplied."""
+    if ticket is not None and ticket.authorize is not None:
+        ticket.authorize()
+
+
+def cancelled(ticket: ExecutionTicket | None) -> bool:
+    """Whether the caller cancelled this read."""
+    return ticket is not None and ticket.cancel is not None and ticket.cancel()
+
+
 class ReadOnlyGraphExecutor(Protocol):
     """The only execution surface the query chain ever sees."""
 
-    def execute(self, plan: ControlledPlan, *, deadline: float | None = None) -> list[dict[str, Any]]:
+    def execute(
+        self,
+        plan: ControlledPlan,
+        *,
+        deadline: float | None = None,
+        ticket: ExecutionTicket | None = None,
+    ) -> list[dict[str, Any]]:
         """Run one controlled plan in a read-only transaction and return its rows.
 
         Args:
             plan: The audited plan; anything else is a refusal.
             deadline: A ``time.monotonic()`` instant the read must finish by.
+            ticket: Correlation, cancellation and authorization context.
         """
         ...
 

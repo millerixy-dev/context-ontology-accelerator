@@ -42,7 +42,13 @@ from coa_model_runtime import (
     resolve as resolve_binding,
 )
 
-from .executor import ControlledPlan, ExecutionRefusedError, _validate_plan_shape
+from .executor import (
+    ControlledPlan,
+    ExecutionRefusedError,
+    ExecutionTicket,
+    _validate_plan_shape,
+    authorize_or_none,
+)
 
 _IDENTITY_PROBE = "SHOW CURRENT USER"
 _DATABASE_PROBE = "CALL db.info() YIELD name RETURN name"
@@ -59,6 +65,7 @@ class VerifiedNeo4jExecutor:
         query_proof: ReadOnlyProof,
         credentials: Callable[[str], str | None],
         driver_factory: Callable[..., Any] | None = None,
+        driver_available: Callable[[], bool] | None = None,
         clock: Callable[[], datetime] | None = None,
     ):
         """Hold the two registrations and the credential lookup.
@@ -73,6 +80,9 @@ class VerifiedNeo4jExecutor:
             driver_factory: Creates the driver from ``(uri, auth, ...)``;
                 defaults to the real Neo4j driver, lazily imported. Tests
                 inject a controlled stand-in.
+            driver_available: Probes whether the locked driver can be loaded;
+                defaults to importing the real ``neo4j`` package. When it
+                reports unavailable, no credential is ever read.
             clock: Injectable UTC now; tests expire proofs.
         """
         self._control_db = Path(control_db)
@@ -80,7 +90,21 @@ class VerifiedNeo4jExecutor:
         self._query_proof = query_proof
         self._credentials = credentials
         self._driver_factory = driver_factory or self._real_driver
+        self._driver_available = driver_available or self._real_driver_available
         self._clock = clock or (lambda: datetime.now(UTC))
+
+    @staticmethod
+    def _real_driver_available() -> bool:
+        """Whether the locked driver is importable in this installation.
+
+        Checked *before* any credential is read, so a deployment without the
+        ``lpg-cypher`` extra never touches the password environment either.
+        """
+        try:
+            import neo4j  # noqa: F401 - availability probe only
+        except ImportError:  # pragma: no cover - exercised in packaging tests
+            return False
+        return True
 
     @staticmethod
     def _real_driver(uri: str, auth: tuple[str, str], **timeout: Any) -> Any:
@@ -98,6 +122,7 @@ class VerifiedNeo4jExecutor:
         domain: str,
         graph_source: str,
         deadline: float | None = None,
+        ticket: ExecutionTicket | None = None,
     ) -> list[dict[str, Any]]:
         """Run one controlled plan after both proofs and the binding hold."""
         if not isinstance(plan, ControlledPlan):
@@ -108,6 +133,15 @@ class VerifiedNeo4jExecutor:
         if is_test_evidence(record):
             raise ExecutionRefusedError("executor.test_evidence_refused")
         self._check_proofs(record)
+        binding_before = self._binding_key(record)
+
+        # The latest business authorization is checked before the statement...
+        authorize_or_none(ticket)
+
+        # The driver gate comes before the credential lookup: a deployment
+        # without the lpg-cypher extra reads no password and builds no driver.
+        if not self._driver_available():
+            raise ExecutionRefusedError("executor.driver_unavailable")
 
         password = self._credentials(self._query_proof.target.password_env)
         if not password:
@@ -125,9 +159,28 @@ class VerifiedNeo4jExecutor:
                 rows = session.execute_read(self._read, plan)
         finally:
             driver.close()
-        # Delivery gate: both proofs must still be valid for the delivered rows.
-        self._check_proofs(record)
+
+        # Delivery gate: the binding, both proofs and the *latest* business
+        # authorization must still hold for the rows about to be delivered. A
+        # release or generation switched mid-flight, or a revocation landed
+        # between the statement and delivery, discards the result whole.
+        record_after = self._resolve_record(domain, graph_source)
+        if self._binding_key(record_after) != binding_before:
+            raise ExecutionRefusedError("executor.binding_changed")
+        self._check_proofs(record_after)
+        authorize_or_none(ticket)
         return rows
+
+    @staticmethod
+    def _binding_key(record: Any) -> tuple[Any, ...]:
+        """The identity of the active binding a delivered result must answer to."""
+        return (
+            record.proof_sha256,
+            record.generation,
+            record.mapping.release,
+            record.mapping.deployment_seq,
+            record.mapping.manifest_sha256,
+        )
 
     def _resolve_record(self, domain: str, graph_source: str) -> Any:
         """Read the active verification report for this domain and source."""

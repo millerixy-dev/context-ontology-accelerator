@@ -152,11 +152,19 @@ def build_state(
     }
 
 
-def bind(state: dict[str, Any], *, generation: str = GENERATION, proof_sha256: str | None = None) -> str:
+def bind(
+    state: dict[str, Any],
+    *,
+    generation: str = GENERATION,
+    proof_sha256: str | None = None,
+    expected: str | None = None,
+) -> str:
     """Save and activate a passing verification report for the deployed release.
 
     ``proof_sha256`` defaults to the VS02 disposable-test sentinel; a deployment
     pass instead supplies the digest of its validated ``ReadOnlyProof``.
+    ``expected`` is the report id a re-activation must replace; omit it for the
+    first activation on a fresh store.
     """
     artifacts = LocalArtifacts(state["state"])
     schema = GraphSchema.model_validate_json(state["schema"])
@@ -178,7 +186,7 @@ def bind(state: dict[str, Any], *, generation: str = GENERATION, proof_sha256: s
         seal_sha256=sha256(b"seal"),
     )
     report = save_verification(state["database"], record)
-    activate(state["database"], report, record, expected=None)
+    activate(state["database"], report, record, expected=expected)
     return report
 
 
