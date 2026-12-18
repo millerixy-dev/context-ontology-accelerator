@@ -49,6 +49,7 @@ from .executor import (
     _validate_plan_shape,
     authorize_or_none,
 )
+from .result_check import validate_probe_rows
 
 _IDENTITY_PROBE = "SHOW CURRENT USER"
 _DATABASE_PROBE = "CALL db.info() YIELD name RETURN name"
@@ -169,6 +170,9 @@ class VerifiedNeo4jExecutor:
             raise ExecutionRefusedError("executor.binding_changed")
         self._check_proofs(record_after)
         authorize_or_none(ticket)
+        # The raw rows are judged before anything is delivered: duplicates,
+        # foreign keys, nulls or probe-limit exhaustion end the read whole.
+        validate_probe_rows(plan, rows)
         return rows
 
     @staticmethod

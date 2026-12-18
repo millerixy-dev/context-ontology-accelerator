@@ -39,6 +39,7 @@ from .executor import (
     authorize_or_none,
     remaining_seconds,
 )
+from .result_check import validate_probe_rows
 
 # The access-mode probe runs on the system database: it must never touch the
 # business database outside a read-only transaction. The statement is static;
@@ -111,7 +112,7 @@ class LocalCommunityExecutor:
         # an expired or withdrawn binding discards the result whole.
         self._require_binding()
         authorize_or_none(ticket)
-        self._check_columns(plan, rows)
+        validate_probe_rows(plan, rows)
         return rows
 
     def _require_binding(self) -> None:
@@ -134,10 +135,3 @@ class LocalCommunityExecutor:
     def _run_plan(tx: Any, plan: ControlledPlan) -> list[dict[str, Any]]:
         """Submit the audited statement inside the read-only transaction."""
         return tx.run(plan.statement, plan.parameters).data()
-
-    @staticmethod
-    def _check_columns(plan: ControlledPlan, rows: list[dict[str, Any]]) -> None:
-        """Every row must carry exactly the plan's columns, nothing more."""
-        for row in rows:
-            if tuple(row) != plan.columns:
-                raise ExecutionRefusedError("executor.row_columns_unexpected")

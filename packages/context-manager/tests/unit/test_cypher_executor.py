@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from coa_model_runtime import save_test_binding, sha256
+from coa_serve.exceptions import QueryIncompleteError
 from coa_serve.tier2.cypher.executor import (
     ControlledPlan,
     ExecutionRefusedError,
@@ -183,7 +184,7 @@ def test_rows_carry_exactly_the_plan_columns(bound_control):
     unexpected = [{"order_id": "O001", "amount_cents": 10000, "order_status": "PAID", "note": "leak"}]
     driver = FakeDriver(business_rows=unexpected)
     executor = executor_with(driver, control_db=bound_control)
-    with pytest.raises(ExecutionRefusedError, match="row_columns_unexpected"):
+    with pytest.raises(QueryIncompleteError, match="incomplete.row_columns"):
         executor.execute(order_query_plan(order_id="O001", projection={"order_status", "amount_cents"}))
 
 
