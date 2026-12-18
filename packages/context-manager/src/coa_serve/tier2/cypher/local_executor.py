@@ -25,12 +25,17 @@ Every execution re-establishes that this is still the same disposable run:
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from coa_model_runtime import TestBindingError, TestRunContext, resolve_test_binding
 
+from coa_serve.exceptions import QueryIncompleteError
+
+from .audit import ENGINE_NL_TO_CYPHER, EXECUTED, REFUSED, REPLAYED, ExecutionAudit, statement_digest
+from .authorization import QueryAccessDeniedError
 from .executor import (
     ControlledPlan,
     ExecutionRefusedError,
@@ -60,6 +65,7 @@ class LocalCommunityExecutor:
         report_digest: str,
         context: TestRunContext,
         clock: Callable[[], Any] | None = None,
+        audit_sink: Callable[[ExecutionAudit], None] | None = None,
     ):
         """Adopt the fixture-owned driver and the run's binding coordinates.
 
@@ -71,6 +77,8 @@ class LocalCommunityExecutor:
             report_digest: The verification report the binding hangs from.
             context: The run context the fixture itself holds.
             clock: Injectable datetime factory (UTC); tests expire the run.
+            audit_sink: Receives one sanitized :class:`ExecutionAudit` per
+                attempt; nothing is recorded when omitted.
         """
         from datetime import UTC, datetime
 
@@ -79,6 +87,7 @@ class LocalCommunityExecutor:
         self._report_digest = report_digest
         self._context = context
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._audit_sink = audit_sink
 
     def execute(
         self,
@@ -88,6 +97,49 @@ class LocalCommunityExecutor:
         ticket: ExecutionTicket | None = None,
     ) -> list[dict[str, Any]]:
         """Run one controlled plan; refuse everything else before any business read."""
+        started = time.monotonic()
+        stage = ["bind"]
+        model_digests = f"report={self._report_digest[:12]}@{self._context.generation}"
+        statement = plan.statement if isinstance(plan, ControlledPlan) else ""
+        try:
+            rows = self._execute(plan, deadline=deadline, ticket=ticket, stage=stage)
+        except ExecutionRefusedError as error:
+            self._emit_audit(ticket, started, model_digests, statement, stage=stage[0], reason=error.reason)
+            raise
+        except ExecutionTerminatedError as error:
+            self._emit_audit(ticket, started, model_digests, statement, stage=stage[0], reason=error.reason.value)
+            raise
+        except (QueryIncompleteError, QueryAccessDeniedError) as error:
+            self._emit_audit(
+                ticket,
+                started,
+                model_digests,
+                statement,
+                stage=stage[0],
+                reason=getattr(error, "message", None) or getattr(error, "reason", None),
+            )
+            raise
+        replay_of = ticket.replay_of if ticket is not None else None
+        self._emit_audit(
+            ticket,
+            started,
+            model_digests,
+            statement,
+            outcome=REPLAYED if replay_of else EXECUTED,
+            rows=len(rows),
+            replay_of=replay_of,
+        )
+        return rows
+
+    def _execute(
+        self,
+        plan: ControlledPlan,
+        *,
+        deadline: float | None,
+        ticket: ExecutionTicket | None,
+        stage: list[str],
+    ) -> list[dict[str, Any]]:
+        """The guarded flow; ``stage`` is an out-parameter for the audit."""
         if not isinstance(plan, ControlledPlan):
             raise ExecutionRefusedError("executor.not_a_controlled_plan")
         _validate_plan_shape(plan.statement, plan.parameters)
@@ -104,12 +156,14 @@ class LocalCommunityExecutor:
             raise ExecutionRefusedError("executor.database_not_read_only")
 
         # 3. The latest business authorization is checked before the statement.
+        stage[0] = "authorize"
         authorize_or_none(ticket)
 
         # A cancelled transport delivers nothing, not even a started read.
         if cancelled(ticket):
             raise ExecutionTerminatedError(TerminationReason.CANCELLED)
 
+        stage[0] = "read"
         # 4. One read-only transaction on the business database, bounded by
         # the remaining request budget. Driver-side failures are classified
         # here, before any generic exception merging.
@@ -127,6 +181,7 @@ class LocalCommunityExecutor:
                 raise ExecutionTerminatedError(reason) from None
             raise
 
+        stage[0] = "delivery"
         # 5. Delivery gate: a cancellation or a budget exhausted while the
         # rows were in flight discards them whole.
         if cancelled(ticket):
@@ -162,3 +217,36 @@ class LocalCommunityExecutor:
     def _run_plan(tx: Any, plan: ControlledPlan) -> list[dict[str, Any]]:
         """Submit the audited statement inside the read-only transaction."""
         return tx.run(plan.statement, plan.parameters).data()
+
+    def _emit_audit(
+        self,
+        ticket: ExecutionTicket | None,
+        started: float,
+        model_digests: str,
+        statement: str,
+        *,
+        outcome: str = REFUSED,
+        rows: int | None = None,
+        stage: str | None = None,
+        reason: str | None = None,
+        replay_of: str | None = None,
+    ) -> None:
+        """Emit one sanitized audit record; nothing is recorded without a sink."""
+        if self._audit_sink is None:
+            return
+        self._audit_sink(
+            ExecutionAudit(
+                request_id=ticket.request_id if ticket else "",
+                outcome=outcome,
+                engine=ENGINE_NL_TO_CYPHER,
+                model_digests=model_digests,
+                authorization_digest=ticket.subject_digest if ticket else "",
+                statement_digest=statement_digest(statement) if statement else "",
+                duration_ms=int((time.monotonic() - started) * 1000),
+                row_count=rows,
+                truncated=False if rows is not None else None,
+                stage=stage,
+                reason=reason,
+                replay_of=replay_of,
+            )
+        )

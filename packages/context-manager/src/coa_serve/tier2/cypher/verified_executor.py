@@ -26,6 +26,7 @@ row is returned to the caller.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,6 +43,10 @@ from coa_model_runtime import (
     resolve as resolve_binding,
 )
 
+from coa_serve.exceptions import QueryIncompleteError
+
+from .audit import ENGINE_NL_TO_CYPHER, EXECUTED, REFUSED, REPLAYED, ExecutionAudit, statement_digest
+from .authorization import QueryAccessDeniedError
 from .executor import (
     ControlledPlan,
     ExecutionRefusedError,
@@ -71,6 +76,7 @@ class VerifiedNeo4jExecutor:
         driver_factory: Callable[..., Any] | None = None,
         driver_available: Callable[[], bool] | None = None,
         clock: Callable[[], datetime] | None = None,
+        audit_sink: Callable[[ExecutionAudit], None] | None = None,
     ):
         """Hold the two registrations and the credential lookup.
 
@@ -88,6 +94,9 @@ class VerifiedNeo4jExecutor:
                 defaults to importing the real ``neo4j`` package. When it
                 reports unavailable, no credential is ever read.
             clock: Injectable UTC now; tests expire proofs.
+            audit_sink: Receives one sanitized :class:`ExecutionAudit` per
+                attempt — executed, refused (with stage and controlled reason)
+                or replayed. Nothing is logged when omitted.
         """
         self._control_db = Path(control_db)
         self._activation_proof = activation_proof
@@ -96,6 +105,7 @@ class VerifiedNeo4jExecutor:
         self._driver_factory = driver_factory or self._real_driver
         self._driver_available = driver_available or self._real_driver_available
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._audit_sink = audit_sink
 
     @staticmethod
     def _real_driver_available() -> bool:
@@ -129,6 +139,79 @@ class VerifiedNeo4jExecutor:
         ticket: ExecutionTicket | None = None,
     ) -> list[dict[str, Any]]:
         """Run one controlled plan after both proofs and the binding hold."""
+        started = time.monotonic()
+        # Out-parameters for the audit: where the attempt stopped, which model.
+        stage = ["bind"]
+        model_digests = [""]
+        statement = plan.statement if isinstance(plan, ControlledPlan) else ""
+        try:
+            rows = self._execute(
+                plan,
+                domain=domain,
+                graph_source=graph_source,
+                deadline=deadline,
+                ticket=ticket,
+                stage=stage,
+                model_digests=model_digests,
+            )
+        except ExecutionRefusedError as error:
+            self._emit_audit(
+                ticket,
+                started=started,
+                outcome=REFUSED,
+                model_digests=model_digests[0],
+                statement=statement,
+                stage=stage[0],
+                reason=error.reason,
+            )
+            raise
+        except ExecutionTerminatedError as error:
+            self._emit_audit(
+                ticket,
+                started=started,
+                outcome=REFUSED,
+                model_digests=model_digests[0],
+                statement=statement,
+                stage=stage[0],
+                reason=error.reason.value,
+            )
+            raise
+        except (QueryIncompleteError, QueryAccessDeniedError) as error:
+            self._emit_audit(
+                ticket,
+                started=started,
+                outcome=REFUSED,
+                model_digests=model_digests[0],
+                statement=statement,
+                stage=stage[0],
+                reason=getattr(error, "message", None) or getattr(error, "reason", None),
+            )
+            raise
+        replay_of = ticket.replay_of if ticket is not None else None
+        self._emit_audit(
+            ticket,
+            started=started,
+            outcome=REPLAYED if replay_of else EXECUTED,
+            model_digests=model_digests[0],
+            statement=statement,
+            rows=len(rows),
+            truncated=False,
+            replay_of=replay_of,
+        )
+        return rows
+
+    def _execute(
+        self,
+        plan: ControlledPlan,
+        *,
+        domain: str,
+        graph_source: str,
+        deadline: float | None,
+        ticket: ExecutionTicket | None,
+        stage: list[str],
+        model_digests: list[str],
+    ) -> list[dict[str, Any]]:
+        """The guarded flow; ``stage`` and ``model_digests`` are out-parameters for the audit."""
         if not isinstance(plan, ControlledPlan):
             raise ExecutionRefusedError("executor.not_a_controlled_plan")
         _validate_plan_shape(plan.statement, plan.parameters)
@@ -138,14 +221,17 @@ class VerifiedNeo4jExecutor:
             raise ExecutionRefusedError("executor.test_evidence_refused")
         self._check_proofs(record)
         binding_before = self._binding_key(record)
+        model_digests[0] = self._model_digests(record)
 
         # The latest business authorization is checked before the statement...
+        stage[0] = "authorize"
         authorize_or_none(ticket)
 
         # A cancelled transport delivers nothing, not even a started read.
         if cancelled(ticket):
             raise ExecutionTerminatedError(TerminationReason.CANCELLED)
 
+        stage[0] = "read"
         # The remaining request budget bounds connection and transaction alike.
         budget = remaining_seconds(deadline)
         if budget is not None and budget <= 0:
@@ -185,6 +271,7 @@ class VerifiedNeo4jExecutor:
         finally:
             driver.close()
 
+        stage[0] = "delivery"
         # Delivery gate: a cancellation or a budget exhausted while the rows
         # were being read discards them before anything else is checked.
         if cancelled(ticket):
@@ -206,6 +293,45 @@ class VerifiedNeo4jExecutor:
         # foreign keys, nulls or probe-limit exhaustion end the read whole.
         validate_probe_rows(plan, rows)
         return rows
+
+    def _emit_audit(
+        self,
+        ticket: ExecutionTicket | None,
+        *,
+        started: float,
+        outcome: str,
+        model_digests: str,
+        statement: str,
+        rows: int | None = None,
+        truncated: bool | None = None,
+        stage: str | None = None,
+        reason: str | None = None,
+        replay_of: str | None = None,
+    ) -> None:
+        """Emit one sanitized audit record; nothing is recorded without a sink."""
+        if self._audit_sink is None:
+            return
+        self._audit_sink(
+            ExecutionAudit(
+                request_id=ticket.request_id if ticket else "",
+                outcome=outcome,
+                engine=ENGINE_NL_TO_CYPHER,
+                model_digests=model_digests,
+                authorization_digest=ticket.subject_digest if ticket else "",
+                statement_digest=statement_digest(statement) if statement else "",
+                duration_ms=int((time.monotonic() - started) * 1000),
+                row_count=rows,
+                truncated=truncated,
+                stage=stage,
+                reason=reason,
+                replay_of=replay_of,
+            )
+        )
+
+    @staticmethod
+    def _model_digests(record: Any) -> str:
+        """The model/source version combination the executed binding stood for."""
+        return f"schema={record.schema_sha256[:12]}/mapping={record.mapping_sha256[:12]}@{record.generation}"
 
     @staticmethod
     def _binding_key(record: Any) -> tuple[Any, ...]:
