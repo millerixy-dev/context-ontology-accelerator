@@ -6,6 +6,9 @@ requires-python = ">=3.12"
 
 dependencies = [
     "coa-common",
+    # The read side of the local model store, shared with the ontology engine.
+    # Brings pydantic, rdflib and httpx, all of which serve already uses.
+    "coa-model-runtime",
     # Unicode extended grapheme clusters (UAX #29) for multilingual query tokenization.
     "regex==2026.5.9",
     "bedrock-agentcore==1.18.1",
@@ -69,6 +72,18 @@ dependencies = [
     "pyparsing>=3.3.2",
 ]
 
+# Read-only model access (namespace resolution, release files, terms, LPG schema
+# and mapping, graph-source registry). Declared here rather than reached through
+# coa-ontology: Serve must not inherit the modelling engine.
+#
+# This section MUST stay above [tool.uv.sources]: the image build deletes
+# everything from that heading to the end of the file before installing.
+[project.optional-dependencies]
+# The Neo4j driver, at the version VS01 locked. Only an image that enables the
+# explicit Cypher strategy installs it; the base image starts and answers
+# native queries with neither the driver nor any graph credential present.
+lpg-cypher = ["neo4j==6.4.1"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -105,3 +120,4 @@ markers = [
 
 [tool.uv.sources]
 coa-common = { workspace = true }
+coa-model-runtime = { workspace = true }

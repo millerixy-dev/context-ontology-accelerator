@@ -42,6 +42,17 @@ RUN pip install --no-cache-dir uv==0.13.4 && \
     pip uninstall -y uv && \
     hash -r && ! command -v uv && ! command -v uvx
 
+# Install the shared read-only model library (coa-model-runtime). Copied and
+# installed explicitly, like coa-common: it is a workspace package, and the
+# pyproject sed below strips the uv sources table that would otherwise resolve
+# it. The base image gets NO modelling engine and NO graph driver from it.
+COPY libs/model-runtime/ /tmp/model-runtime/
+RUN pip install --no-cache-dir uv==0.13.4 && \
+    uv pip install --system --python /usr/bin/python3.12 --no-cache --constraint /tmp/constraints.txt /tmp/model-runtime/ && \
+    rm -rf /tmp/model-runtime/ && \
+    pip uninstall -y uv && \
+    hash -r && ! command -v uv && ! command -v uvx
+
 # Install package with dependencies.
 COPY packages/context-manager/pyproject.toml ./
 COPY packages/context-manager/src/ ./src/
@@ -56,10 +67,17 @@ COPY packages/mcp-server/src/ /tmp/mcp-server/src/
 # black==22.3.0, which scanners report as an installed package (CVE-2026-31900, CVE-2026-32274) although black is
 # never installed. Nothing at runtime imports spacy.tests, so it is deleted in this layer, the one that installs spaCy;
 # the delete fails the build if the directory is missing or survives.
+#
+# SERVE_EXTRAS selects the install combination. Empty (the default) builds the
+# base image: no Neo4j driver, no graph credential, native queries and VS01
+# discovery unaffected. `--build-arg SERVE_EXTRAS=lpg-cypher` adds the driver's
+# extra only, so a graph-query image is assembled separately from the base one.
+ARG SERVE_EXTRAS=""
 RUN pip install --no-cache-dir uv==0.13.4 && \
     sed -i '/\[tool.uv.sources\]/,$ d' pyproject.toml && \
     sed -i '/\[tool.uv.sources\]/,$ d' /tmp/mcp-server/pyproject.toml && \
-    uv pip install --system --python /usr/bin/python3.12 --no-cache --constraint /tmp/constraints.txt . /tmp/mcp-server/ && \
+    uv pip install --system --python /usr/bin/python3.12 --no-cache --constraint /tmp/constraints.txt \
+        ${SERVE_EXTRAS:+--extra "$SERVE_EXTRAS"} . /tmp/mcp-server/ && \
     rm -rf /tmp/mcp-server/ && \
     pip install --no-cache-dir -c /tmp/constraints.txt --upgrade "setuptools>=84.2.1" && \
     pip uninstall -y msgpack && \

@@ -1,93 +1,21 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Named-graph IRI resolution and single-graph Turtle parsing (VS01).
+"""Alias of :mod:`coa_model_runtime.graphs` at its original import path.
 
-Design "命名图与业务概念": the server derives a graph IRI from a controlled
-base, the registered domain key and the ontology ID encoded as a single path
-segment. The IRI stays stable across revisions, carries no version number and
-is never taken from the caller. Import, export and deployment all resolve the
-name through this module, so they cannot disagree about which graph they mean.
+The read side of the local model store moved to the shared `coa-model-runtime`
+library so Serve can verify a model snapshot without the modelling engine. Model
+code, the CLI, the VS01 loader and the tests keep importing
+`coa_ontology.local.graphs`.
 
-Parsing is deliberately hermetic: a document is parsed from memory against an
-explicit base IRI, and nothing is ever fetched. An ``owl:imports`` or a remote
-vocabulary reference therefore cannot reach a published revision, which is what
-task 2.1 requires of an external dependency.
+This module replaces itself with the shared module object rather than wrapping
+it, so the two paths are literally the same module: an attribute set on one
+(`monkeypatch.setattr` on a function the implementation calls) is visible to
+the other, and `isinstance` checks see one class, not two.
 """
 
-from __future__ import annotations
+import sys
 
-from urllib.parse import quote
+from coa_model_runtime import graphs as _impl
 
-from coa_common import validate_namespace_name
-from rdflib import Graph
-
-# Controlled base for every VS01 named graph. Design's registration example
-# uses https://coa.local/retail/sales, so the base is fixed rather than read
-# from the environment: a deployment must not be able to point two domains at
-# the same graph by changing a variable.
-DEFAULT_GRAPH_BASE = "https://coa.local"
-
-TURTLE_FORMAT = "turtle"
-
-
-class OntologyParseError(Exception):
-    """A Turtle document could not be parsed into a single RDF graph."""
-
-
-def graph_iri_for(domain_key: str, ontology_id: str, *, base: str = DEFAULT_GRAPH_BASE) -> str:
-    """Return the stable named-graph IRI of one ontology inside one domain.
-
-    Args:
-        domain_key: registered local domain key. Must be a safe single path segment.
-        ontology_id: ontology identifier inside the domain. Must be a safe single
-            path segment; it is percent-encoded so it stays one segment.
-        base: controlled graph base. Defaults to :data:`DEFAULT_GRAPH_BASE`.
-
-    Returns:
-        ``<base>/<domain_key>/<ontology_id>``. The IRI carries no revision, so a
-        new revision replaces the graph's content without moving the name.
-
-    Raises:
-        ValueError: either segment is not a safe single path segment.
-    """
-    validate_namespace_name(domain_key)
-    validate_namespace_name(ontology_id)
-    return f"{base.rstrip('/')}/{domain_key}/{quote(ontology_id, safe='')}"
-
-
-def parse_single_graph(data: str | bytes, *, base_iri: str = DEFAULT_GRAPH_BASE) -> Graph:
-    """Parse one Turtle document into a single RDF graph, offline.
-
-    The document is parsed from memory against *base_iri*; no remote resource is
-    resolved, so an ``owl:imports`` or an absolute vocabulary reference is kept
-    as a plain IRI and can never be dereferenced into the published revision.
-
-    Args:
-        data: Turtle source text or bytes.
-        base_iri: base used to resolve any relative IRI in the document.
-
-    Returns:
-        The parsed graph.
-
-    Raises:
-        OntologyParseError: the document is not well-formed Turtle. rdflib
-            reports malformed input through several unrelated exception types
-            (``BadSyntax``, ``IndexError``, ``AssertionError``), so every
-            failure is normalized here rather than leaking a parser detail.
-    """
-    graph = Graph()
-    try:
-        graph.parse(data=data, format=TURTLE_FORMAT, publicID=base_iri)
-    except Exception as exc:  # noqa: BLE001 - rdflib raises unrelated types for malformed input
-        raise OntologyParseError(f"Not well-formed Turtle: {type(exc).__name__}: {exc}") from exc
-    return graph
-
-
-__all__ = [
-    "DEFAULT_GRAPH_BASE",
-    "TURTLE_FORMAT",
-    "OntologyParseError",
-    "graph_iri_for",
-    "parse_single_graph",
-]
+sys.modules[__name__] = _impl

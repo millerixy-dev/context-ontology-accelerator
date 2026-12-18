@@ -84,6 +84,7 @@ members = [
     "packages/sources",
     "coa-ai/workflow-agents",
     "libs/common",
+    "libs/model-runtime",
     "smithy-generated/control-plane-python-server",
     "smithy-generated/data-layer-python-server",
 ]

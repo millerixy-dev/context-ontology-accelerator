@@ -1,0 +1,182 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Read-only access to the local model store, shared by Model and Serve.
+
+The ontology engine owns writing, deploying, activating and rolling back a
+release. This library holds only the read side of the same store — namespace
+resolution, the active deployment pointer, release files, terms, the LPG
+schema and mapping, the graph-source registry and the active graph binding —
+so Serve can verify a model snapshot without depending on the modelling engine.
+
+The dependency is one-way: nothing here imports the ontology engine or serve.
+``coa_ontology.local`` re-exports these symbols at their original module paths,
+so existing Model code, CLI and tests keep working against the same
+implementation rather than a copy.
+"""
+
+from .artifacts import (
+    ArtifactExistsError,
+    GraphEntry,
+    LocalArtifacts,
+    ManifestIncompleteError,
+    ManifestTamperedError,
+    ReleaseExistsError,
+)
+from .control import (
+    ActiveDeployment,
+    BindingVersionMismatchError,
+    ControlConflictError,
+    DeploymentRecord,
+    GraphBindingRecord,
+    LocalControl,
+    NamespaceRecord,
+    OntologyRecord,
+    ReleaseGraphRecord,
+    ReleaseRetiredError,
+    UnauthorizedOperatorError,
+    UnknownBindingError,
+    UnknownNamespaceError,
+    UnknownOntologyError,
+    UnknownReleaseError,
+    validate_public_uuid,
+    validate_release_name,
+    validate_revision_name,
+)
+from .graph_binding import VerificationRecord, activate, resolve, save_verification
+from .graph_source import (
+    GraphRegistry,
+    GraphSourceError,
+    GraphTarget,
+    ReadOnlyProof,
+    load_registry,
+    read_graph,
+    verify_read_only_proof,
+)
+from .graph_verification import (
+    ImportHandoff,
+    S2Snapshot,
+    SnapshotError,
+    VerificationFacts,
+    check_handoff,
+    compare_s2,
+    read_s2,
+    sha256,
+)
+from .graphs import DEFAULT_GRAPH_BASE, OntologyParseError, graph_iri_for, parse_single_graph
+from .jena import (
+    CrossDomainGraphError,
+    GraphNameMismatchError,
+    JenaGraphAdapter,
+    JenaTransportError,
+    SlotEndpoint,
+    SlotSealedError,
+    build_jena_adapter,
+)
+from .lpg import (
+    EdgeSpec,
+    FieldSpec,
+    GraphSchema,
+    ImportMapping,
+    MappingError,
+    MappingEvidence,
+    NodeMapping,
+    NodeSpec,
+    OntologyMapping,
+    Term,
+    validate_import_mapping,
+    validate_mapping,
+    validate_schema,
+)
+from .terms import (
+    ALLOWED_EXTERNAL_NAMESPACES,
+    STANDARD_DATATYPES,
+    GraphTerms,
+    TermIssue,
+    TermIssueCode,
+    TermKind,
+    TermReference,
+    TermValidationError,
+    collect_terms,
+    validate_release_terms,
+)
+
+__all__ = [
+    "ALLOWED_EXTERNAL_NAMESPACES",
+    "DEFAULT_GRAPH_BASE",
+    "STANDARD_DATATYPES",
+    "ActiveDeployment",
+    "ArtifactExistsError",
+    "BindingVersionMismatchError",
+    "ControlConflictError",
+    "CrossDomainGraphError",
+    "DeploymentRecord",
+    "EdgeSpec",
+    "FieldSpec",
+    "GraphBindingRecord",
+    "GraphEntry",
+    "GraphNameMismatchError",
+    "GraphRegistry",
+    "GraphSchema",
+    "GraphSourceError",
+    "GraphTarget",
+    "GraphTerms",
+    "ImportHandoff",
+    "ImportMapping",
+    "JenaGraphAdapter",
+    "JenaTransportError",
+    "LocalArtifacts",
+    "LocalControl",
+    "ManifestIncompleteError",
+    "ManifestTamperedError",
+    "MappingError",
+    "MappingEvidence",
+    "NamespaceRecord",
+    "NodeMapping",
+    "NodeSpec",
+    "OntologyMapping",
+    "OntologyParseError",
+    "OntologyRecord",
+    "ReadOnlyProof",
+    "ReleaseExistsError",
+    "ReleaseGraphRecord",
+    "ReleaseRetiredError",
+    "S2Snapshot",
+    "SlotEndpoint",
+    "SlotSealedError",
+    "SnapshotError",
+    "Term",
+    "TermIssue",
+    "TermIssueCode",
+    "TermKind",
+    "TermReference",
+    "TermValidationError",
+    "UnauthorizedOperatorError",
+    "UnknownBindingError",
+    "UnknownNamespaceError",
+    "UnknownOntologyError",
+    "UnknownReleaseError",
+    "VerificationFacts",
+    "VerificationRecord",
+    "activate",
+    "build_jena_adapter",
+    "check_handoff",
+    "collect_terms",
+    "compare_s2",
+    "graph_iri_for",
+    "load_registry",
+    "parse_single_graph",
+    "read_graph",
+    "read_s2",
+    "resolve",
+    "save_verification",
+    "sha256",
+    "validate_import_mapping",
+    "validate_mapping",
+    "validate_public_uuid",
+    "validate_release_name",
+    "validate_release_terms",
+    "validate_revision_name",
+    "validate_schema",
+    "verify_read_only_proof",
+]
