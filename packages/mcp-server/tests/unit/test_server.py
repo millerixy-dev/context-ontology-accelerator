@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import jwt
@@ -1583,3 +1584,113 @@ class TestQueryToolNullDebugInfo:
         monkeypatch.setattr(server.execution, "execute_query", fake_delegate)
         await server.mcp.call_tool("query", {"query": "q", "namespaceId": "sales", "includeDebugInfo": None})
         assert captured["include_debug_info"] is True
+
+
+@pytest.mark.unit
+class TestExplicitCypherMcpContract:
+    @pytest.mark.asyncio
+    async def test_capability_mismatch_never_forwards(self, monkeypatch, _local_dev):
+        monkeypatch.setenv("COA_LPG_CYPHER_ENABLED", "1")
+        monkeypatch.setenv("COA_LPG_CYPHER_TARGET_VERSION", "0.3.9")
+
+        async def must_not_forward(*args, **kwargs):
+            pytest.fail("a version mismatch must not reach the Context Manager")
+
+        monkeypatch.setattr(server.execution, "execute_query", must_not_forward)
+        monkeypatch.setattr(server, "uuid4", lambda: "corr-gate")
+        result = await server.query(None, "订单 O001 的金额", "sales", strategy="nl_to_cypher", tierOverride=2)
+        assert result.isError
+        assert result.structuredContent["result"]["code"] == "STRATEGY_UNAVAILABLE"
+        assert result.structuredContent["result"]["correlationId"] == "corr-gate"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error_type,expected",
+        [
+            ("QueryAccessDeniedError", "QUERY_ACCESS_DENIED"),
+            ("QueryIncompleteError", "QUERY_INCOMPLETE"),
+            ("QueryNotExpressibleError", "QUERY_NOT_EXPRESSIBLE"),
+            ("StrategyUnavailableError", "STRATEGY_UNAVAILABLE"),
+        ],
+    )
+    async def test_cm_error_type_maps_to_fixed_code(self, monkeypatch, _local_dev, error_type, expected):
+        monkeypatch.setenv("COA_LPG_CYPHER_ENABLED", "1")
+        monkeypatch.setenv("COA_LPG_CYPHER_TARGET_VERSION", "0.4.0")
+
+        async def fail(*args, **kwargs):
+            raise ContextManagerError(403, "backend detail", error_type=error_type)
+
+        monkeypatch.setattr(server.execution, "execute_query", fail)
+        monkeypatch.setattr(server, "uuid4", lambda: "corr-cypher")
+        result = await server.query(None, "q", "sales", strategy="nl_to_cypher", tierOverride=2)
+        payload = result.structuredContent["result"]
+        assert result.isError
+        assert payload["code"] == expected
+        assert payload["correlationId"] == "corr-cypher"
+        assert "backend detail" not in result.content[0].text
+        assert "rejectionCode" not in payload
+        assert payload.get("state") != "EMPTY"
+
+    @pytest.mark.asyncio
+    async def test_known_reason_is_emitted_and_unknown_is_dropped(self, monkeypatch, _local_dev):
+        async def fail(*args, **kwargs):
+            raise ContextManagerError(502, "backend detail", error_type="DataSourceUnavailableError", reason="TIMEOUT")
+
+        monkeypatch.setattr(server.execution, "execute_query", fail)
+        monkeypatch.setattr(server, "uuid4", lambda: "corr-reason")
+        result = await server.query(None, "q", "sales")
+        payload = result.structuredContent["result"]
+        assert payload["code"] == "SERVICE_UNAVAILABLE"
+        assert payload["reason"] == "TIMEOUT"
+        assert payload["correlationId"] == "corr-reason"
+
+        async def fail_unknown(*args, **kwargs):
+            raise ContextManagerError(502, "backend detail", reason="NOT_A_REASON")
+
+        monkeypatch.setattr(server.execution, "execute_query", fail_unknown)
+        result = await server.query(None, "q", "sales")
+        assert "reason" not in result.structuredContent["result"]
+
+    @pytest.mark.asyncio
+    async def test_explicit_cypher_no_result_is_not_empty(self, monkeypatch, _local_dev):
+        monkeypatch.setenv("COA_LPG_CYPHER_ENABLED", "1")
+        monkeypatch.setenv("COA_LPG_CYPHER_TARGET_VERSION", "0.4.0")
+
+        async def no_result(*args, **kwargs):
+            raise ContextManagerError(404, "No result for the requested tier", error_type="NoResultError")
+
+        monkeypatch.setattr(server.execution, "execute_query", no_result)
+        result = await server.query(None, "q", "sales", strategy="nl_to_cypher", tierOverride=2)
+        assert result.isError
+        assert result.structuredContent["result"]["code"] == "NAMESPACE_UNAVAILABLE"
+        assert "state" not in result.structuredContent["result"]
+
+    @pytest.mark.asyncio
+    async def test_in_process_tool_path_uses_real_execution_and_error_mapping(self, monkeypatch, _local_dev):
+        """The real MCP tool path (argument model -> execution -> CM error) is wired end to end."""
+        monkeypatch.setenv("COA_LPG_CYPHER_ENABLED", "1")
+        monkeypatch.setenv("COA_LPG_CYPHER_TARGET_VERSION", "0.4.0")
+        captured: dict = {}
+
+        async def fake_invoke(payload, token, **kwargs):
+            captured.update(payload)
+            return {"error": "QueryIncompleteError", "message": "duplicate key", "statusCode": 502}
+
+        cm = SimpleNamespace(invoke=fake_invoke)
+        monkeypatch.setattr(server, "_get_cm_client", lambda: cm)
+        monkeypatch.setattr(server, "uuid4", lambda: "corr-wire")
+        result = await server.mcp.call_tool(
+            "query",
+            {
+                "query": "订单 O001 的金额",
+                "namespaceId": "sales",
+                "strategy": "nl_to_cypher",
+                "tierOverride": 2,
+                "allowClarification": False,
+            },
+        )
+        assert captured["options"]["strategy"] == "nl_to_cypher"
+        assert captured["options"]["allowClarification"] is False
+        assert result.structuredContent["result"]["code"] == "QUERY_INCOMPLETE"
+        assert result.structuredContent["result"]["correlationId"] == "corr-wire"
+        assert "duplicate key" not in result.content[0].text

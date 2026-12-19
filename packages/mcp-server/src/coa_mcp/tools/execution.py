@@ -91,11 +91,13 @@ def _raise_for_cm_error(response: dict) -> None:
         message = response.get("message") or response.get("error") or "Context Manager error"
         rejection_code = response.get("rejectionCode")
         error_type = response.get("error")
+        reason = response.get("reason")
         raise ContextManagerError(
             status_code,
             str(message),
             rejection_code=rejection_code if isinstance(rejection_code, str) else None,
             error_type=error_type if isinstance(error_type, str) else None,
+            reason=reason if isinstance(reason, str) else None,
         )
 
 

@@ -177,14 +177,25 @@ class ContextManagerError(Exception):
     """
 
     def __init__(
-        self, status_code: int, message: str, rejection_code: str | None = None, error_type: str | None = None
+        self,
+        status_code: int,
+        message: str,
+        rejection_code: str | None = None,
+        error_type: str | None = None,
+        reason: str | None = None,
     ) -> None:
-        """Record ``status_code``, a rejected query's ``rejection_code`` and the ``error_type`` with the ``message``."""
+        """Record the HTTP code, client-safe message and controlled failure metadata.
+
+        ``reason`` is the CM's optional controlled failure category. It is kept
+        opaque here: the MCP contract validates it against its own enum before
+        emitting, so an unknown value is dropped rather than echoed.
+        """
         super().__init__(message)
         self.status_code = status_code
         self.message = message
         self.rejection_code = rejection_code
         self.error_type = error_type
+        self.reason = reason
 
     def describe(self) -> str:
         """The tool-error text: ``CM <code>: <message>``, with ``[rejectionCode=…]`` for a rejected query."""

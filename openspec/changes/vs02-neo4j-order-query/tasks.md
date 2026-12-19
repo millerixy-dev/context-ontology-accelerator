@@ -54,11 +54,11 @@
 
 ## 7. MCP 查询接入与错误契约
 
-- [ ] 7.1 复用 `execute_query` 传递可信身份、UUID、选项、请求号和时间预算。在 `test_execution_tools.py` 验证 true、缺省、false 及附加选项的转换，验证版本不匹配时零转发。
-- [ ] 7.2 按[设计第 6 节](design.md)实现 `QueryAccessDeniedError` 等独立类型和 `to_dict` 的可选 `reason`，保留 `DataSourceUnavailableError` 502，扩展 MCP 错误码、固定消息和可选原因枚举。测试已确认域内的访问拒绝与不可见域分离，原生策略的认证、403 和 404 语义不变。
-- [ ] 7.3 贯通 Context Manager、HTTP 错误、正常传输中的错误信封和 MCP 工具。扩展 `ContextManagerError` 传递类型与受控原因。改变消息文本复测两条路径，错误码、原因和关联 ID 一致，未知原因不回显、不复用 `rejectionCode`，失败不映射成 EMPTY。
-- [ ] 7.4 校验 `OK`、`EMPTY` 和澄清的响应结构，覆盖 `allowClarification=false` 及调试选项省略、null、true、false。验证不扩大可见范围，在 MCP 使用说明中给出示例请求、参数矩阵和错误处理。
-- [ ] 7.5 仅在测试装配中注入进程内传输，接通真实 MCP 工具、Context Manager 和第 2 组环境。检查实际经过参数转换、编排、Tier 2 和结果组装，VS01 stdio 仍仅提供发现。
+- [x] 7.1 复用 `execute_query` 传递可信身份、UUID、选项、请求号和时间预算。在 `test_execution_tools.py` 验证 true、缺省、false 及附加选项的转换，验证版本不匹配时零转发。
+- [x] 7.2 按[设计第 6 节](design.md)实现 `QueryAccessDeniedError` 等独立类型和 `to_dict` 的可选 `reason`，保留 `DataSourceUnavailableError` 502，扩展 MCP 错误码、固定消息和可选原因枚举。测试已确认域内的访问拒绝与不可见域分离，原生策略的认证、403 和 404 语义不变。
+- [x] 7.3 贯通 Context Manager、HTTP 错误、正常传输中的错误信封和 MCP 工具。扩展 `ContextManagerError` 传递类型与受控原因。改变消息文本复测两条路径，错误码、原因和关联 ID 一致，未知原因不回显、不复用 `rejectionCode`，失败不映射成 EMPTY。
+- [x] 7.4 校验 `OK`、`EMPTY` 和澄清的响应结构，覆盖 `allowClarification=false` 及调试选项省略、null、true、false。验证不扩大可见范围，在 MCP 使用说明中给出示例请求、参数矩阵和错误处理。
+- [x] 7.5 仅在测试装配中注入进程内传输，接通真实 MCP 工具、Context Manager 和第 2 组环境。检查实际经过参数转换、编排、Tier 2 和结果组装，VS01 stdio 仍仅提供发现。
 
 ## 8. M2 端到端验收
 

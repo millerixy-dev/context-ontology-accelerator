@@ -15,7 +15,7 @@ import os
 import re
 import time
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 from uuid import uuid4
 
 import structlog
@@ -61,6 +61,7 @@ from .config import MCPConfig, metric_write_tools_on
 from .contracts import (
     DeleteMetricResourceToolResult,
     DescribeSchemaToolResult,
+    ErrorCode,
     GraphTraversalToolResult,
     ListMetricsToolResult,
     ListNamespacesToolResult,
@@ -82,6 +83,14 @@ from .tools import discovery, execution
 from .tools import metrics as metric_tools
 
 logger = structlog.get_logger(__name__)
+
+# CM error type -> fixed MCP error code for explicit Cypher terminations.
+_EXPLICIT_CYPHER_ERROR_CODES: dict[str, str] = {
+    "QueryAccessDeniedError": "QUERY_ACCESS_DENIED",
+    "QueryIncompleteError": "QUERY_INCOMPLETE",
+    "QueryNotExpressibleError": "QUERY_NOT_EXPRESSIBLE",
+    "StrategyUnavailableError": "STRATEGY_UNAVAILABLE",
+}
 
 config = MCPConfig()
 
@@ -996,7 +1005,9 @@ async def query(
             correlation_id=correlation_id,
         )
     except ContextManagerError as e:
-        if e.status_code == 404 and e.error_type == "NoResultError":
+        # An explicit Cypher failure is terminal and never an empty answer:
+        # only the native tierOverride/no-result path returns EMPTY.
+        if e.status_code == 404 and e.error_type == "NoResultError" and strategy != cypher_capability.STRATEGY:
             # The tier that tierOverride pinned found nothing: an empty answer, not a missing namespace.
             audit(duration_ms=int((time.perf_counter() - start) * 1000))
             return successful_result(
@@ -1007,9 +1018,17 @@ async def query(
             "query_cm_failed",
             namespace=namespaceId,
             boundary="context_manager",
-            error_type=type(e).__name__,
+            error_type=str(e.error_type or type(e).__name__),
             status=e.status_code,
         )
+        explicit_cypher_type = e.error_type or ""
+        explicit_cypher_code: ErrorCode | None = (
+            cast(ErrorCode, _EXPLICIT_CYPHER_ERROR_CODES[explicit_cypher_type])
+            if explicit_cypher_type in _EXPLICIT_CYPHER_ERROR_CODES
+            else None
+        )
+        if explicit_cypher_code is not None:
+            return semantic_error_result(explicit_cypher_code, correlation_id=correlation_id)
         if e.status_code == 400:
             return semantic_error_result("INVALID_REQUEST", correlation_id=correlation_id)
         if e.status_code == 401:
@@ -1017,6 +1036,7 @@ async def query(
         return semantic_error_result(
             "NAMESPACE_UNAVAILABLE" if e.status_code in (403, 404) else "SERVICE_UNAVAILABLE",
             correlation_id=correlation_id,
+            reason=e.reason,
         )
     except ResultNormalizationError as e:
         audit(success=False, error=str(e))

@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any, Literal, TypeAlias
+from typing import Annotated, Any, Literal, TypeAlias, get_args
 
 from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel, ConfigDict
@@ -53,6 +53,14 @@ FailureReason: TypeAlias = Literal[  # noqa: UP040 - Pydantic resolves this alia
 # The only codes a ``reason`` may accompany: the reason qualifies a service
 # failure, never a caller-input or authorization outcome.
 _REASON_BEARING_CODES: frozenset[str] = frozenset({"SERVICE_UNAVAILABLE"})
+_FAILURE_REASONS: frozenset[str] = frozenset(get_args(FailureReason))
+
+
+def coerce_failure_reason(value: object) -> FailureReason | None:
+    """Return ``value`` only when it is one of the declared failure reasons."""
+    if isinstance(value, str) and value in _FAILURE_REASONS:
+        return value  # type: ignore[return-value]
+    return None
 
 
 class ResultNormalizationError(ValueError):
@@ -215,7 +223,7 @@ def semantic_error_result(
     code: ErrorCode,
     *,
     correlation_id: str | None = None,
-    reason: FailureReason | None = None,
+    reason: object = None,
 ) -> CallToolResult:
     """Build a fixed, caller-safe semantic failure.
 
@@ -225,8 +233,9 @@ def semantic_error_result(
     payload: dict[str, Any] = {"code": code, "message": _ERROR_MESSAGES[code]}
     if correlation_id is not None:
         payload["correlationId"] = correlation_id
-    if reason is not None and code in _REASON_BEARING_CODES:
-        payload["reason"] = reason
+    controlled_reason = coerce_failure_reason(reason)
+    if controlled_reason is not None and code in _REASON_BEARING_CODES:
+        payload["reason"] = controlled_reason
     return CallToolResult(
         isError=True,
         content=[TextContent(type="text", text=json.dumps(payload, indent=2))],

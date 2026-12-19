@@ -166,6 +166,7 @@ def test_query_state_uses_explicit_rows_and_supporting_content():
     assert normalize_query({"result": {"resultRows": []}})["state"] == "EMPTY"
     assert normalize_query({"result": {"resultRows": [], "supportingContent": [{"text": "evidence"}]}})["state"] == "OK"
     assert normalize_query({"result": {"answer": 0}})["state"] == "OK"
+    assert normalize_query({"result": {"clarification": {"clarificationId": "c", "options": []}}})["state"] == "OK"
 
 
 @pytest.mark.unit

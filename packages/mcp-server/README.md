@@ -53,6 +53,42 @@ See
 [Tool results and errors](../../external-docs/content/agent-access.md#tool-results-and-errors) for the core tools'
 `OK`/`EMPTY` states and stable semantic error codes. Every metric call requires an authenticated identity.
 
+### Explicit Cypher queries (`query`)
+
+A deployment that enables `COA_LPG_CYPHER_ENABLED` and registers a matching
+`COA_LPG_CYPHER_TARGET_VERSION` can answer one pinned question from a verified
+LPG binding. The caller must pin both `strategy: "nl_to_cypher"` and
+`tierOverride: 2`; the request then bypasses the router, Tier 1 and the shared
+embedding, and never falls back to SQL, SPARQL or Tier 3.
+
+```json
+{
+  "query": "订单 O001 的金额",
+  "namespaceId": "retail",
+  "strategy": "nl_to_cypher",
+  "tierOverride": 2,
+  "maxResults": 10,
+  "timeoutMs": 5000,
+  "allowClarification": false
+}
+```
+
+| Parameter | Explicit Cypher rule |
+|---|---|
+| `strategy` / `tierOverride` | Required: `nl_to_cypher` and `2` |
+| `mode` / `execute` | Only `standard` / true (or absent) |
+| `maxResults` / `timeoutMs` | Positive integers when present |
+| `includeSupporting` / `includeDebugInfo` / `allowClarification` | Booleans when present |
+| `startSession` / `nameCatalog` / `dimensions` / `answersClarification` / raw `cypher` | Refused (`INVALID_REQUEST`) |
+
+A successful answer is a normal `OK` result, including a truthful zero-row
+`EMPTY` answer for an unmatched order. Failures are terminal semantic errors:
+`STRATEGY_UNAVAILABLE` (off or incompatible version), `QUERY_NOT_EXPRESSIBLE`,
+`QUERY_ACCESS_DENIED`, `QUERY_INCOMPLETE`, and `SERVICE_UNAVAILABLE` with a
+controlled `reason` (`MODEL_UNAVAILABLE`, `TARGET_UNAVAILABLE`, `TIMEOUT`,
+`CONNECTION_FAILED`, `DATABASE_AUTH_FAILED`, `CANCELLED`). Failure envelopes
+never carry business rows and never reuse `rejectionCode`.
+
 Each metric tool takes the input keys of its Smithy operation (`GetMetric`, `ValidateMetric`, `CreateMetric`,
 `UpdateMetric`, `CompileMetrics`) and returns its output, so the MCP and REST surfaces answer the same input the
 same way. An agent authoring a metric reads it with `get_metric`, checks the change with `validate_metric`, then

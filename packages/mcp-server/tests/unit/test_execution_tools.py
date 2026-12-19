@@ -482,6 +482,40 @@ class TestQueryStrategyForwarding:
         payload, _token = mock_cm.invoke.call_args[0]
         assert "strategy" not in payload["options"]
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("execute,expected", [(True, None), (None, None), (False, False)])
+    async def test_execute_flag_conversion(self, mock_cm, profile, execute, expected):
+        await execute_query(mock_cm, "revenue by region", "sales", profile, "tok", execute=execute)
+        payload, _token = mock_cm.invoke.call_args[0]
+        assert payload["options"].get("execute") == expected
+
+    @pytest.mark.asyncio
+    async def test_explicit_cypher_options_are_forwarded_verbatim(self, mock_cm, profile):
+        await execute_query(
+            mock_cm,
+            "订单 O001 的金额",
+            "retail",
+            profile,
+            "tok",
+            strategy="nl_to_cypher",
+            tier_override=2,
+            timeout_ms=1200,
+            include_debug_info=True,
+            allow_clarification=False,
+            request_id="req-cypher",
+        )
+        payload, token = mock_cm.invoke.call_args[0]
+        assert token == "tok"
+        assert payload["requestId"] == "req-cypher"
+        assert payload["options"] == {
+            "maxResults": 1000,
+            "strategy": "nl_to_cypher",
+            "tierOverride": 2,
+            "includeDebugInfo": True,
+            "timeoutMs": 1200,
+            "allowClarification": False,
+        }
+
 
 _EXECUTE_HELPERS = [
     pytest.param(execute_query, {"result": {"tier": 2, "trace": []}}, id="query"),
