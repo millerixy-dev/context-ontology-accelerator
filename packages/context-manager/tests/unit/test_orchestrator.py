@@ -2709,3 +2709,24 @@ class TestRequestVisibilityReused:
             # The probe raises → the firewall withholds; the other namespace's decision is not borrowed.
             assert orch._resolve_include_sql({"includeDebugInfo": True}, "demo", {}) is False
             assert orch._resolve_include_sparql({"includeDebugInfo": True}, "demo", {}) is False
+
+
+@pytest.mark.asyncio
+async def test_explicit_cypher_bypasses_router_tier1_and_embedding(monkeypatch):
+    monkeypatch.setenv("COA_LPG_CYPHER_ENABLED", "1")
+    monkeypatch.setenv("COA_LPG_CYPHER_TARGET_VERSION", "0.4.0")
+    orch = _make_orchestrator()
+    sentinel = object()
+    orch._run_explicit_cypher = AsyncMock(return_value=sentinel)
+    orch._embed_query = AsyncMock(side_effect=AssertionError("embedding must not run"))
+    orch._run_tier1 = AsyncMock(side_effect=AssertionError("Tier 1 must not run"))
+
+    request = InvokeRequest(
+        query="订单 O001 的金额",
+        namespace="demo",
+        options={"strategy": "nl_to_cypher", "tierOverride": 2},
+    )
+    assert await orch.resolve(request) is sentinel
+    orch._run_explicit_cypher.assert_awaited_once()
+    orch._embed_query.assert_not_awaited()
+    orch._run_tier1.assert_not_awaited()

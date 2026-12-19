@@ -36,8 +36,12 @@ from .exceptions import (
     NamespaceNotFoundError,
     NamespaceScopeDeniedError,
     NoResultError,
+    QueryAccessDeniedError,
+    QueryIncompleteError,
+    QueryNotExpressibleError,
     QueryRejectedError,
     ServeError,
+    StrategyUnavailableError,
     ValidationError,
 )
 from .identity import display_principal
@@ -125,6 +129,8 @@ from .tier1.matcher.cascade import CascadeMatcher
 from .tier1.matcher.llm.validation import GroundedMatcher
 from .tier1.metric_resolver import DeclinedMetricContext, MetricMatch, MetricResolver
 from .tier1.metric_types import MetricDefinition
+from .tier2.cypher import capability as cypher_capability
+from .tier2.cypher.termination import CypherTerminationError, TerminationReason
 from .tier2.skip import Tier2SkipDecision
 from .tier2.sql_firewall import FirewallResult, SQLFirewall
 from .tier2.strategy import (
@@ -785,6 +791,13 @@ class Orchestrator:
         if trace is None:
             trace = TraceCollector()
 
+        # An explicitly pinned Cypher request is terminal Tier 2 work: the
+        # generic router, Tier 1, source gating and the shared embedding must
+        # never run for it. The raw payload was already validated at the Serve
+        # boundary; validate again here for direct callers of the orchestrator.
+        if cypher_capability.is_explicit_cypher_strategy(request.options.get("strategy")):
+            return await self._run_explicit_cypher(request, trace=trace, deadline=deadline)
+
         # No router wired → today's cascade, byte-for-byte. Every existing caller
         # (and every orchestrator built without a router) lands here.
         if self._router is None:
@@ -1092,6 +1105,71 @@ class Orchestrator:
     # pinned. They reuse the cascade's tier runners (``_run_tier1/2/3``) so every
     # executed tier keeps its own authorization and SQL firewall; the router only
     # chose which plan to run.
+
+    async def _run_explicit_cypher(
+        self,
+        request: InvokeRequest,
+        *,
+        trace: TraceCollector,
+        deadline: Deadline | None,
+    ) -> InvokeResponse:
+        """Run a pinned Cypher request without any generic routing or Tier 1 work."""
+        if not cypher_capability.available():
+            raise StrategyUnavailableError("The requested strategy is not available.")
+        try:
+            cypher_capability.validate_serve_payload(request.model_dump())
+        except cypher_capability.ExplicitCypherRequestError as error:
+            raise ValidationError(f"Invalid {error.field}.") from None
+
+        trace.record(
+            StepId.T2_STRATEGY_SELECTED,
+            "success",
+            0,
+            detail={"strategy": StrategyOption.NL_TO_CYPHER.value},
+            tool_used="cypher",
+        )
+        try:
+            response, _ = await self._run_tier2(
+                request.query,
+                request.namespace,
+                request.profile,
+                request.options,
+                trace,
+                embedding=None,
+                strategy_selection=StrategyOption.NL_TO_CYPHER,
+                tier_override=2,
+                model_id=request.options.get("modelId"),
+                deadline=self._ensure_deadline(deadline),
+                has_unstructured_source=False,
+                structured_backends=frozenset({StructuredBackend.LPG_CYPHER}),
+            )
+        except CypherTerminationError as error:
+            raise self._cypher_termination_to_serve_error(error) from None
+        if response is None:
+            raise StrategyUnavailableError("The requested strategy is not available.")
+        return response
+
+    @staticmethod
+    def _cypher_termination_to_serve_error(error: CypherTerminationError) -> ServeError:
+        """Map a controlled termination onto the existing Serve error contract."""
+        reason = error.reason
+        if reason == TerminationReason.TARGET_UNAVAILABLE:
+            return StrategyUnavailableError("The requested strategy is not available.")
+        if reason == TerminationReason.MODEL_UNAVAILABLE:
+            return DataSourceUnavailableError("Graph model unavailable", reason=reason.value)
+        if reason == TerminationReason.QUERY_ACCESS_DENIED:
+            return QueryAccessDeniedError()
+        if reason == TerminationReason.NOT_EXPRESSIBLE:
+            return QueryNotExpressibleError("The question cannot be answered with the verified graph model.")
+        if reason == TerminationReason.QUERY_INCOMPLETE:
+            return QueryIncompleteError("The graph result could not be delivered whole.")
+        if reason == TerminationReason.TIMEOUT:
+            return DataSourceUnavailableError("Graph query timed out", reason=reason.value)
+        if reason == TerminationReason.CONNECTION_FAILED:
+            return DataSourceUnavailableError("Graph source unavailable", reason=reason.value)
+        if reason == TerminationReason.DATABASE_AUTH_FAILED:
+            return DataSourceUnavailableError("Graph source authentication failed", reason=reason.value)
+        return DataSourceUnavailableError("Graph query cancelled", reason=reason.value)
 
     def _caller_pinned(self, options: dict) -> bool:
         """Whether the caller pinned a path, so the router is bypassed.
@@ -3582,7 +3660,9 @@ class Orchestrator:
             trace=trace,
             explain=self._resolve_explain(options),
             deadline=deadline,
-            sql=getattr(result, "sql", None),
+            # A Cypher statement is not SQL; do not feed it to the SQL-shaped
+            # redaction/validation path.
+            sql=None if result.strategy_name == StrategyOption.NL_TO_CYPHER else getattr(result, "sql", None),
         )
         withheld_count = 0
         if blocking:
@@ -3632,18 +3712,22 @@ class Orchestrator:
         # A native SPARQL answer is shaped like an Ontop one (SPARQL, no SQL leg), but
         # it names the graph source it ran against — Ontop's VKG spans its mappings.
         native_sparql = result.strategy_name == StrategyOption.NL_TO_SPARQL
-        if result.ontop_assembly or native_sparql:
+        native_cypher = result.strategy_name == StrategyOption.NL_TO_CYPHER
+        if result.ontop_assembly or native_sparql or native_cypher:
             response = InvokeResponse(
                 result=self._assembler.assemble_tier2(
                     rows=result.rows,
                     columns=result.columns,
-                    sql_used=result.sql or None,
+                    # A Cypher statement is not SQL; never put it in a SQL field.
+                    sql_used=None if native_cypher else result.sql or None,
                     sparql=result.sparql,
                     confidence=result.confidence,
                     # Only the executing VKG's translate response knows the snapshot
                     # version this query used; other paths report null.
                     ontology_version=result.ontology_version or None,
-                    data_sources=[result.data_source_id] if native_sparql and result.data_source_id else None,
+                    data_sources=[result.data_source_id]
+                    if (native_sparql or native_cypher) and result.data_source_id
+                    else None,
                     trace=trace,
                     namespace=namespace,
                     principal=display_principal(profile),

@@ -58,6 +58,17 @@ class StepId(StrEnum):
     T2_SPARQL_EXECUTE = "t2.sparql.execute"
     T2_SPARQL_FAILED = "t2.sparql.failed"
 
+    # Tier 2 — explicit Cypher against a verified LPG binding. No embedding,
+    # SQL source or SPARQL endpoint is involved, and a refusal records only the
+    # step that actually ran.
+    T2_CYPHER_BIND = "t2.cypher.bind"
+    T2_CYPHER_PLAN = "t2.cypher.plan"
+    T2_CYPHER_AUTHORIZE = "t2.cypher.authorize"
+    T2_CYPHER_COMPILE = "t2.cypher.compile"
+    T2_CYPHER_EXECUTE = "t2.cypher.execute"
+    T2_CYPHER_VALIDATE = "t2.cypher.validate"
+    T2_CYPHER_FAILED = "t2.cypher.failed"
+
     # Tier 2 — strategy selection (parallel mode)
     T2_STRATEGY_SELECTED = "t2.strategy_selected"
 
@@ -101,6 +112,13 @@ TOOL_FOR_STEP: dict[str, str] = {
     StepId.T2_SPARQL_VALIDATE: "sparql-validator",
     StepId.T2_SPARQL_FIREWALL: "sparql-firewall",
     StepId.T2_SPARQL_EXECUTE: "sparql-endpoint",
+    StepId.T2_CYPHER_BIND: "coa-ontology",
+    StepId.T2_CYPHER_PLAN: "coa-ontology",
+    StepId.T2_CYPHER_AUTHORIZE: "cedar",
+    StepId.T2_CYPHER_COMPILE: "cypher-compiler",
+    StepId.T2_CYPHER_EXECUTE: "neo4j",
+    StepId.T2_CYPHER_VALIDATE: "cypher-result-check",
+    StepId.T2_CYPHER_FAILED: "cypher",
     StepId.T3_VECTOR_SEARCH: "opensearch",
     StepId.T3_GRAPH_TRAVERSE: "neptune",
     StepId.T3_SYNTHESIZE: "bedrock",

@@ -1585,3 +1585,27 @@ class TestAllFailedCarriesCategory:
         assert await tier.resolve("query", "ns", ctx, option=option) is None
 
         assert [s for s in ctx.trace.steps if s.step == "t2.sql.failed"] == []
+
+
+@pytest.mark.unit
+class TestExplicitCypherPin:
+    def test_cypher_is_pinnable_but_never_a_fallback(self):
+        from coa_serve.tier2.strategy import _PINNABLE_STRATEGIES
+
+        assert StrategyOption.NL_TO_CYPHER in _PINNABLE_STRATEGIES
+
+    @pytest.mark.asyncio
+    async def test_cypher_termination_is_not_swallowed(self):
+        from coa_serve.tier2.cypher.termination import CypherTerminationError, TerminationReason
+
+        class _Terminating:
+            name = StrategyOption.NL_TO_CYPHER.value
+            supported_backends = frozenset()
+
+            async def resolve(self, query, namespace, context):
+                raise CypherTerminationError(TerminationReason.TARGET_UNAVAILABLE, "capability")
+
+        tier = StructuredQueryTier(strategies=[_Terminating()])
+        ctx = StrategyContext(trace=TraceCollector())
+        with pytest.raises(CypherTerminationError):
+            await tier.resolve("q", "ns", ctx, option=StrategyOption.NL_TO_CYPHER)

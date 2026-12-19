@@ -110,6 +110,9 @@ def _validate_return_clause(statement: str, parameters: Mapping[str, Any]) -> No
 class ControlledPlan:
     """One audited statement with its typed parameters and expected columns."""
 
+    statement: str
+    parameters: dict[str, str | int]
+    columns: tuple[str, ...]
     __slots__ = ("statement", "parameters", "columns")
 
     def __init__(self, *, statement: str, parameters: Mapping[str, str | int], columns: tuple[str, ...]):

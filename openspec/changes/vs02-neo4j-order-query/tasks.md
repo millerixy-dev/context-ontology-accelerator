@@ -45,12 +45,12 @@
 
 ## 6. Tier 2 显式策略与终止语义
 
-- [ ] 6.1 实现 `CypherStrategy` 并装配第 2–5 组依赖。在通用路由和 `_embed_query` 之前按显式策略进入 Tier 2，在策略内核验 LPG 绑定。缺失、冲突或失效均返回 `TARGET_UNAVAILABLE`，即使有 SQL 源也不回退。分别在配置及未配置路由器时验证纯 LPG 域可执行，Embedding、云端模型、SQL 表检索及 Tier 1/3 调用均为零。
-- [ ] 6.2 注册 `_PINNABLE_STRATEGIES` 并在 `StructuredQueryTier.resolve` 内独立派发，排除所有顺序候补和 `best`。在纯 LPG 和混合域验证显式选择只调用 Cypher，省略策略及其他模式不调用 Cypher。
-- [ ] 6.3 实现类型化终止传递，绕过普通异常吞并和低置信空集降级。扩展 `test_strategy.py` 与 `test_orchestrator.py`，验证低于 0.3 的真实空集不丢失，拒绝、不可表达、超时、不完整均不触发回退。
-- [ ] 6.4 独立组装 Cypher 结果和成功、失败轨迹。验证 metadata 显式保留列、行数、截断和策略，MCP 返回整数分，原有 Smithy 字符串行契约保持兼容，轨迹不误标 SQL、SPARQL 或 VKG。
-- [ ] 6.5 更新 Context Manager 说明并回归原生固定策略、默认链、并行择优和深度推理，验证 LPG 术语不进入其他后端，显式单问不走复合任务的 SQL 来源组装。
-- [ ] 6.6 将绑定、编译、校验、执行和失败步骤同步到 `StepId` 和 Web 的 `step-labels.ts`。运行 `step-labels.sync.test.ts`，核对失败前后轨迹及标签，拒绝时不得记录未执行的阶段。
+- [x] 6.1 实现 `CypherStrategy` 并装配第 2–5 组依赖。在通用路由和 `_embed_query` 之前按显式策略进入 Tier 2，在策略内核验 LPG 绑定。缺失、冲突或失效均返回 `TARGET_UNAVAILABLE`，即使有 SQL 源也不回退。分别在配置及未配置路由器时验证纯 LPG 域可执行，Embedding、云端模型、SQL 表检索及 Tier 1/3 调用均为零。
+- [x] 6.2 注册 `_PINNABLE_STRATEGIES` 并在 `StructuredQueryTier.resolve` 内独立派发，排除所有顺序候补和 `best`。在纯 LPG 和混合域验证显式选择只调用 Cypher，省略策略及其他模式不调用 Cypher。
+- [x] 6.3 实现类型化终止传递，绕过普通异常吞并和低置信空集降级。扩展 `test_strategy.py` 与 `test_orchestrator.py`，验证低于 0.3 的真实空集不丢失，拒绝、不可表达、超时、不完整均不触发回退。
+- [x] 6.4 独立组装 Cypher 结果和成功、失败轨迹。验证 metadata 显式保留列、行数、截断和策略，MCP 返回整数分，原有 Smithy 字符串行契约保持兼容，轨迹不误标 SQL、SPARQL 或 VKG。
+- [x] 6.5 更新 Context Manager 说明并回归原生固定策略、默认链、并行择优和深度推理，验证 LPG 术语不进入其他后端，显式单问不走复合任务的 SQL 来源组装。
+- [x] 6.6 将绑定、编译、校验、执行和失败步骤同步到 `StepId` 和 Web 的 `step-labels.ts`。运行 `step-labels.sync.test.ts`，核对失败前后轨迹及标签，拒绝时不得记录未执行的阶段。
 
 ## 7. MCP 查询接入与错误契约
 

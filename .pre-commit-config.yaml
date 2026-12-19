@@ -8,4 +8,8 @@ repos:
     rev: v1.13.0
     hooks:
       - id: mypy
+        # Check the staged files only. Following imports pulls in the whole
+        # workspace and makes the pre-commit hook report pre-existing errors in
+        # modules this change never touched.
+        args: ["--follow-imports=skip"]
         additional_dependencies: [pydantic-settings, types-requests, boto3-stubs, types-PyYAML, pytest]

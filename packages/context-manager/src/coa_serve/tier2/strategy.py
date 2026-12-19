@@ -29,6 +29,7 @@ from coa_common.constants import StructuredBackend
 from ..exceptions import AccessDeniedError, AmbiguousReferenceError
 from ..step_ids import StepId
 from ..trace import TraceCollector
+from .cypher.termination import CypherTerminationError, TerminationReason
 from .unmapped_terms import DECLINED
 
 if TYPE_CHECKING:
@@ -252,7 +253,13 @@ _STRATEGY_PRECEDENCE: dict[str, int] = {
 
 # Options that pin exactly one strategy by name.
 _PINNABLE_STRATEGIES: frozenset[str] = frozenset(
-    {StrategyOption.DEEP_REASONING, StrategyOption.ONTOP, StrategyOption.NL_TO_SQL, StrategyOption.NL_TO_SPARQL}
+    {
+        StrategyOption.DEEP_REASONING,
+        StrategyOption.ONTOP,
+        StrategyOption.NL_TO_SQL,
+        StrategyOption.NL_TO_SPARQL,
+        StrategyOption.NL_TO_CYPHER,
+    }
 )
 
 # Backends assumed for a namespace whose backends the caller did not supply: SQL,
@@ -458,10 +465,32 @@ class StructuredQueryTier:
         the fallback chains keep only strategies serving one of them. ``None`` means
         SQL.
         """
+        normalized = normalize_strategy_option(option)
+        option = normalized if isinstance(normalized, str) else option
+        if option == StrategyOption.NL_TO_CYPHER:
+            # A pinned Cypher request is its own terminal path: it never enters
+            # the generic sequential/parallel machinery, so no confidence gate,
+            # decline handling, SQL refusal recognition or default failure step
+            # can turn a controlled termination into a strategy miss.
+            return await self._resolve_pinned_cypher(query, namespace, context)
+
         strategies = self._strategies_for(option, structured_backends)
         if option == StrategyOption.BEST:
             return await self._resolve_parallel(query, namespace, context, strategies)
         return await self._resolve_sequential(query, namespace, context, strategies, tier3_follows=tier3_follows)
+
+    async def _resolve_pinned_cypher(
+        self, query: str, namespace: str, context: StrategyContext
+    ) -> StrategyResult | None:
+        """Run the one registered Cypher strategy, or terminate if it is absent."""
+        candidates = [s for s in self._strategies if s.name == StrategyOption.NL_TO_CYPHER]
+        if len(candidates) != 1:
+            logger.error("cypher_strategy_registration_invalid", count=len(candidates))
+            raise CypherTerminationError(TerminationReason.TARGET_UNAVAILABLE, "strategy")
+        result = await candidates[0].resolve(query, namespace, context)
+        if result is None or isinstance(result, StrategyDeclined):
+            raise CypherTerminationError(TerminationReason.TARGET_UNAVAILABLE, "strategy")
+        return result
 
     def _strategies_for(
         self, option: str, structured_backends: frozenset[StructuredBackend] | None = None
@@ -477,14 +506,18 @@ class StructuredQueryTier:
         # Normalize here as well as in the orchestrator: a direct caller (test,
         # benchmark harness) reaching resolve(option=...) with the pre-rename
         # spelling must still get the agent, not the fallback chain.
-        option = normalize_strategy_option(option)
+        normalized = normalize_strategy_option(option)
+        option = normalized if isinstance(normalized, str) else option
         if option in _PINNABLE_STRATEGIES:
             # The deep-reasoning agent is opt-in only: it runs solely when pinned here,
             # never as a fallback in any of the sequential/parallel paths below.
             return [s for s in self._strategies if s.name == option]
         backends = structured_backends if structured_backends is not None else _DEFAULT_BACKENDS
         fallback = [
-            s for s in self._strategies if s.name != StrategyOption.DEEP_REASONING and s.supported_backends & backends
+            s
+            for s in self._strategies
+            if s.name not in (StrategyOption.DEEP_REASONING, StrategyOption.NL_TO_CYPHER)
+            and s.supported_backends & backends
         ]
         if option == StrategyOption.ONTOP_FIRST:
             # Stable sort: matching strategy moves to front; others keep insertion order.
@@ -602,9 +635,10 @@ class StructuredQueryTier:
                     error=type(e).__name__,
                     message=str(e)[:200],
                 )
-                if isinstance(e, (AccessDeniedError, AmbiguousReferenceError)):
-                    # Terminal outcomes, not strategy misses: a policy denial (403)
-                    # or an ambiguous-reference refusal (400) must reach the client.
+                if isinstance(e, (AccessDeniedError, AmbiguousReferenceError, CypherTerminationError)):
+                    # Terminal outcomes, not strategy misses: a policy denial (403),
+                    # an ambiguous-reference refusal (400), or a controlled Cypher
+                    # termination must reach the caller unchanged.
                     raise
                 # Record a visible step so the trace explains why this strategy
                 # was abandoned and the next one tried (avoids silent transitions
@@ -668,7 +702,7 @@ class StructuredQueryTier:
 
         # Re-raise terminal exceptions (see _resolve_sequential).
         for r in results:
-            if isinstance(r, (AccessDeniedError, AmbiguousReferenceError)):
+            if isinstance(r, (AccessDeniedError, AmbiguousReferenceError, CypherTerminationError)):
                 raise r
             if isinstance(r, BaseException) and not isinstance(r, Exception):
                 raise r

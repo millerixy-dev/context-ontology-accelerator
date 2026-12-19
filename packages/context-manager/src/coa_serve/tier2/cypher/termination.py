@@ -27,6 +27,14 @@ class TerminationReason(StrEnum):
     CONNECTION_FAILED = "CONNECTION_FAILED"
     DATABASE_AUTH_FAILED = "DATABASE_AUTH_FAILED"
     CANCELLED = "CANCELLED"
+    # Strategy-level terminations. A pinned explicit Cypher request ends on any
+    # of these; none of them is a strategy miss and none may fall through to
+    # another Tier 2 engine or Tier 3.
+    TARGET_UNAVAILABLE = "TARGET_UNAVAILABLE"
+    MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
+    QUERY_ACCESS_DENIED = "QUERY_ACCESS_DENIED"
+    NOT_EXPRESSIBLE = "NOT_EXPRESSIBLE"
+    QUERY_INCOMPLETE = "QUERY_INCOMPLETE"
 
 
 class ExecutionTerminatedError(Exception):
@@ -41,6 +49,22 @@ class ExecutionTerminatedError(Exception):
         """Carry the controlled reason; the message is the reason alone."""
         self.reason = reason
         super().__init__(f"executor.terminated:{reason.value}")
+
+
+class CypherTerminationError(Exception):
+    """A pinned Cypher request ended; it is terminal, never a strategy miss.
+
+    ``stage`` is the last step that actually ran, so the trace can show a
+    refusal at ``authorize`` without recording ``compile`` or ``execute`` that
+    never happened. The original exception is deliberately not chained: its
+    message may carry endpoints, parameters or authorization-rule internals.
+    """
+
+    def __init__(self, reason: TerminationReason, stage: str):
+        """Carry only the controlled reason and the stage reached."""
+        self.reason = reason
+        self.stage = stage
+        super().__init__(f"cypher.terminated:{reason.value}@{stage}")
 
 
 # Ordered: auth first (an auth failure is never a connectivity flake), then
