@@ -14,7 +14,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import sqlglot
 import structlog
@@ -1041,7 +1041,7 @@ class Orchestrator:
         query_embedding = await self._embed_query(query, tier_override, trace)
 
         strategy = self._resolve_strategy_selection(options, tier_override)
-        if await self._should_run_tier2(
+        if strategy is not None and await self._should_run_tier2(
             strategy, gating, tier_override, options, query, namespace, query_embedding, trace
         ):
             strategy_result, tier2_sparql = await self._run_tier2(
@@ -1206,7 +1206,7 @@ class Orchestrator:
         code = getattr(verdict, "code", None)
         message = getattr(verdict, "message", "")
         if code is RejectionCode.GIBBERISH:
-            return QueryRejectedError(message, rejection_code=RejectionCode.GIBBERISH.value)
+            return QueryRejectedError(message, rejection_code="GIBBERISH")
         if code is RejectionCode.UNKNOWN_NAMESPACE:
             return NamespaceNotFoundError(message)
         return ValidationError(message)
@@ -1926,6 +1926,7 @@ class Orchestrator:
         async def hold(token: str) -> None:
             held.append(token)
 
+        standard_on_token: Callable[[str], Awaitable[None]] | None
         if on_token is None:
             standard_on_token = None
         elif can_escalate:
@@ -2636,7 +2637,7 @@ class Orchestrator:
         ]
 
     @staticmethod
-    def _task_plan_model(task_plan: object | None) -> TaskPlanModel | None:
+    def _task_plan_model(task_plan: Any | None) -> TaskPlanModel | None:
         """Map a :class:`TaskPlan` (the plan as run) to the response model, or ``None`` for a compound join."""
         if task_plan is None:
             return None
@@ -3371,7 +3372,9 @@ class Orchestrator:
     def _explicit_strategy(cls, options: dict) -> StrategyOption | None:
         """The Tier-2 strategy the caller pinned, if any."""
         strategy = normalize_strategy_option(options.get("strategy"))
-        return strategy if strategy in cls._EXPLICIT_STRATEGY_OPTIONS else None
+        if isinstance(strategy, str) and strategy in cls._EXPLICIT_STRATEGY_OPTIONS:
+            return StrategyOption(strategy)
+        return None
 
     @classmethod
     def _has_explicit_strategy(cls, options: dict) -> bool:
@@ -4640,7 +4643,8 @@ class Orchestrator:
         and is wrapped in ``asyncio.wait_for`` so a pathological shape/graph cannot
         stall the request indefinitely.
         """
-        if self._shacl_validator is None or not rows or not columns:
+        validator = self._shacl_validator
+        if validator is None or not rows or not columns:
             return None
 
         version = _shacl_artifact_version(ontology_version)
@@ -4747,9 +4751,9 @@ class Orchestrator:
                 # accepts it (the production CompositeValidator does). Test stubs
                 # and any legacy validator with the 4-arg signature are called
                 # without it, so introducing the sink can't break them.
-                _accepts_sink = "partial_sink" in inspect.signature(self._shacl_validator.validate).parameters
+                _accepts_sink = "partial_sink" in inspect.signature(validator.validate).parameters
                 if _accepts_sink:
-                    _run_validate = lambda: self._shacl_validator.validate(  # noqa: E731
+                    _run_validate = lambda: validator.validate(  # noqa: E731
                         rows=rows,
                         columns=columns,
                         namespace=namespace,
@@ -4757,7 +4761,7 @@ class Orchestrator:
                         partial_sink=_collect_partial,
                     )
                 else:
-                    _run_validate = lambda: self._shacl_validator.validate(  # noqa: E731
+                    _run_validate = lambda: validator.validate(  # noqa: E731
                         rows=rows,
                         columns=columns,
                         namespace=namespace,
@@ -4980,7 +4984,8 @@ class Orchestrator:
         and the graph build and pyshacl run share one deadline, so the whole step
         stays inside the configured timeout.
         """
-        if self._shacl_validator is None:
+        validator = self._shacl_validator
+        if validator is None:
             return
         if guardrail_blocked:
             self._graph_skip(trace, namespace, SkipReason.GUARDRAIL_BLOCKED, 0)
@@ -5026,7 +5031,7 @@ class Orchestrator:
         await self._shacl_semaphore.acquire()
         probe_handed_off = False
         try:
-            probe = self._get_shacl_executor().submit(self._shacl_validator.has_shapes, namespace, _probe_version)
+            probe = self._get_shacl_executor().submit(validator.has_shapes, namespace, _probe_version)
             try:
                 _has_shapes = await asyncio.wait_for(
                     asyncio.wrap_future(probe), timeout=max(0.0, end - time.monotonic())
@@ -5148,7 +5153,7 @@ class Orchestrator:
                 # the orphan pyshacl thread still runs — the permit transfer must
                 # hang off cfut, which resolves only on true thread completion.
                 cfut = self._get_shacl_executor().submit(
-                    lambda: self._shacl_validator.validate_graph(data_graph, namespace, version),
+                    lambda: validator.validate_graph(data_graph, namespace, version),
                 )
                 fut = asyncio.wrap_future(cfut)
             except (RuntimeError, ValueError) as e:
@@ -5622,6 +5627,7 @@ class Orchestrator:
             and (force_deep_reasoning or self._is_deep_reasoning_engaged(options or {}))
         )
         if engage_deep_reasoning:
+            assert self._agentic_retriever is not None  # guarded by engage_deep_reasoning
             # Agentic SHACL hook, consistent with Standard-mode Tier-2. Bind
             # namespace + the SAME per-request blocking / explain decisions Tier-2
             # uses (_resolve_blocking honours options.shaclBlocking over the

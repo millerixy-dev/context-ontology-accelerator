@@ -4,12 +4,15 @@ repos:
     hooks:
       - id: ruff
       - id: ruff-format
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.13.0
+  - repo: local
     hooks:
       - id: mypy
-        # Check the staged files only. Following imports pulls in the whole
-        # workspace and makes the pre-commit hook report pre-existing errors in
-        # modules this change never touched.
-        args: ["--follow-imports=skip"]
-        additional_dependencies: [pydantic-settings, types-requests, boto3-stubs, types-PyYAML, pytest]
+        name: mypy
+        # Use the repository's locked mypy (pyproject.toml pins 1.20.1) instead
+        # of an isolated pre-commit environment that cannot see workspace
+        # packages or the installed third-party stubs.
+        entry: .venv/bin/mypy
+        language: system
+        types: [python]
+        require_serial: true
+        args: ["--follow-imports=skip", "--ignore-missing-imports"]

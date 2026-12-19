@@ -77,8 +77,8 @@ versus ``strategy`` is what distinguishes them.
 # The one engine rejection the trace names, as a fixed client-safe code. The raw
 # engine message never leaves the server: it can echo an ARN or other internal
 # resource name (CWE-209).
-FEDERATION_INVALID_IDENTIFIER = "FEDERATION_INVALID_IDENTIFIER"
 FailureCategory = Literal["FEDERATION_INVALID_IDENTIFIER"]
+FEDERATION_INVALID_IDENTIFIER: FailureCategory = "FEDERATION_INVALID_IDENTIFIER"
 
 # Athena federation's rejection of a table or column name it cannot address
 # (non-ASCII, punctuation, a space), raised even for double-quoted names. The
@@ -418,7 +418,7 @@ def _rejection_reason(result: StrategyResult) -> str | None:
 
 def _failed_step_id(strategy_name: str) -> str:
     """Trace step ID for an abandoned strategy, namespaced by its family."""
-    families = {StrategyOption.NL_TO_SQL: "sql", StrategyOption.NL_TO_SPARQL: "sparql"}
+    families: dict[str, str] = {StrategyOption.NL_TO_SQL: "sql", StrategyOption.NL_TO_SPARQL: "sparql"}
     return f"t2.{families.get(strategy_name, 'vkg')}.failed"
 
 
