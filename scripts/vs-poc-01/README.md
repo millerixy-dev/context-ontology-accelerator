@@ -63,6 +63,7 @@ B 轮的后端别名、端口与卷都不同，命令只需把 `A` 换成 `B`；
 $BASE run.py p01 --backend A --run-id "$RUN_ID" --output "$OUT"
 $BASE run.py p01-restart --backend A --run-id "$RUN_ID" --output "$OUT"   # 重启容器后读回
 $BASE run.py writes --backend A --run-id "$RUN_ID" --output "$OUT"       # P07/P08
+$BASE run.py authz --backend A --run-id "$RUN_ID" --output "$OUT"        # P02-P05
 ```
 
 P01 的记录用原生 DAO 写入，独立客户端读回；另做反向写入与读回。索引按页长 2 遍历，测试键使用 `POC-TEST#` 前缀，与授权夹具隔离。P07/P08 用隔离键验证条件更新、事务取消与主键强一致读回。

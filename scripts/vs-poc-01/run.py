@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from poc_driver import authz as authz_module  # noqa: E402
 from poc_driver import p01 as p01_module  # noqa: E402
 from poc_driver import writes as writes_module  # noqa: E402
 from poc_driver.backends import (  # noqa: E402
@@ -166,6 +167,10 @@ def _writes(args: argparse.Namespace) -> None:
     _case_runner(args, writes_module, "P07-P08")
 
 
+def _authz(args: argparse.Namespace) -> None:
+    _case_runner(args, authz_module, "P02-P05")
+
+
 def _p01_restart(args: argparse.Namespace) -> None:
     endpoint = _endpoint(args.backend)
     report = prepare(Path(args.baseline), from_process_env(endpoint), backend_alias=args.backend)
@@ -213,6 +218,7 @@ def main() -> None:
     for name, help_text, handler in (
         ("p01", "建表、初始化与索引分页", _p01),
         ("writes", "条件更新与事务原子性", _writes),
+        ("authz", "P02-P05 授权决策组合路径", _authz),
         ("p01-restart", "重启后端后读回本轮数据", _p01_restart),
     ):
         command = commands.add_parser(name, help=help_text)
