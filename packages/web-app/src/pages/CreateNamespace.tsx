@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBreadcrumbTrail } from "@api-hooks/use-breadcrumb-trail";
 import Form from "@cloudscape-design/components/form";
@@ -19,6 +19,8 @@ import Modal from "@cloudscape-design/components/modal";
 import RadioGroup from "@cloudscape-design/components/radio-group";
 import { useCreateNamespace } from "@api-hooks";
 import { useUser } from "@auth";
+import { RuntimeConfigContext, localNamespaceManagementEnabled } from "../components/RuntimeContext";
+import { useContext } from "react";
 import {
   extractErrorMessage,
   isNamespaceLanguage,
@@ -39,28 +41,59 @@ const toMachineName = (value: string): string =>
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
 
+/** One idempotency token per logical creation: printable ASCII, contract-valid. */
+const newClientToken = (): string => crypto.randomUUID();
+
+/** The confirmed field snapshot a client token is bound to. */
+interface ConfirmedFields {
+  name: string;
+  displayName: string;
+  description: string;
+  owner: string;
+  language: NamespaceLanguage;
+}
+
 export const CreateNamespace: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useUser();
   const { t } = useAppI18n();
+  // Management extension: the local console may enter a machine name and the
+  // owner email separately; the native AWS form keeps its original behavior.
+  const localManagement = localNamespaceManagementEnabled(
+    useContext(RuntimeConfigContext),
+  );
   useBreadcrumbTrail([
     { text: t("Administration") },
     { text: t("Namespaces"), href: "/namespaces" },
     { text: t("Create") },
   ]);
   const [displayName, setDisplayName] = useState("");
+  const [machineName, setMachineName] = useState("");
+  const [machineNameEdited, setMachineNameEdited] = useState(false);
+  const [ownerEmail, setOwnerEmail] = useState("");
   const [description, setDescription] = useState("");
   const [language, setLanguage] = useState<NamespaceLanguage>("en");
   const [nameError, setNameError] = useState("");
+  const [ownerError, setOwnerError] = useState("");
   const [showConfirm, setShowConfirm] = useState(false);
+  // One client token per logical creation. A retry of the same confirmed
+  // fields reuses the token; editing any field and re-confirming generates a
+  // new one, so the server can distinguish a retry from a new request. The
+  // token never reaches the user and dies with the page (an account switch
+  // unmounts the form and the auth layer clears the session caches).
+  const clientTokenRef = useRef<string | null>(null);
+  const confirmedRef = useRef<ConfirmedFields | null>(null);
 
   const { mutate, isPending, error } = useCreateNamespace({
     onSuccess: () => navigate("/namespaces"),
-    // Close the confirmation so the form-level error alert is visible.
+    // Close the confirmation so the form-level error alert is visible. The
+    // confirmed snapshot and token stay: an identical resubmit is a retry.
     onError: () => setShowConfirm(false),
   });
 
-  const machineName = toMachineName(displayName);
+  const effectiveOwner = localManagement
+    ? ownerEmail.trim().toLowerCase()
+    : (user?.email ?? "");
 
   const validate = (): boolean => {
     if (!displayName.trim()) {
@@ -76,6 +109,13 @@ export const CreateNamespace: React.FC = () => {
       return false;
     }
     setNameError("");
+    if (localManagement) {
+      if (!effectiveOwner || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(effectiveOwner)) {
+        setOwnerError(t("Owner email is required."));
+        return false;
+      }
+      setOwnerError("");
+    }
     return true;
   };
 
@@ -87,12 +127,34 @@ export const CreateNamespace: React.FC = () => {
   };
 
   const handleConfirm = () => {
-    mutate({
+    const confirmed: ConfirmedFields = {
       name: machineName,
       displayName: displayName.trim(),
-      owner: user?.email ?? "",
-      description: description || undefined,
+      description: description,
+      owner: effectiveOwner,
       language,
+    };
+    const previous = confirmedRef.current;
+    const fieldsUnchanged =
+      previous !== null &&
+      previous.name === confirmed.name &&
+      previous.displayName === confirmed.displayName &&
+      previous.description === confirmed.description &&
+      previous.owner === confirmed.owner &&
+      previous.language === confirmed.language;
+    if (!fieldsUnchanged || clientTokenRef.current === null) {
+      clientTokenRef.current = newClientToken();
+      confirmedRef.current = confirmed;
+    }
+    // The native AWS branch keeps its original payload; the local management
+    // form carries the per-creation idempotency token for safe retries.
+    mutate({
+      name: confirmed.name,
+      displayName: confirmed.displayName || undefined,
+      owner: confirmed.owner,
+      description: confirmed.description || undefined,
+      language: confirmed.language,
+      ...(localManagement ? { clientToken: clientTokenRef.current } : {}),
     });
   };
 
@@ -142,20 +204,71 @@ export const CreateNamespace: React.FC = () => {
         <SpaceBetween size="l">
           <FormField
             label={t("Namespace name")}
-            description={t("Machine-friendly identifier: {name}", {
-              name: machineName || "—",
-            })}
+            description={
+              localManagement
+                ? undefined
+                : t("Machine-friendly identifier: {name}", {
+                    name: machineName || "—",
+                  })
+            }
             errorText={nameError}
           >
             <Input
               value={displayName}
               onChange={({ detail }) => {
                 setDisplayName(detail.value);
+                if (!machineNameEdited) {
+                  setMachineName(toMachineName(detail.value));
+                }
                 if (nameError) setNameError("");
               }}
               placeholder={t("e.g., Insurance Prod")}
             />
           </FormField>
+          {localManagement && (
+            <FormField
+              label={t("Machine name")}
+              description={t(
+                "Machine-friendly identifier: {name}",
+                { name: machineName || "—" },
+              )}
+              constraintText={t(
+                "Lowercase letters, numbers, and hyphens; 3-64 characters; starts and ends with a letter or number.",
+              )}
+              errorText={nameError}
+            >
+              <Input
+                value={machineName}
+                onChange={({ detail }) => {
+                  setMachineNameEdited(true);
+                  setMachineName(toMachineName(detail.value));
+                  if (nameError) setNameError("");
+                }}
+                placeholder={toMachineName(displayName) || "e.g., insurance-prod"}
+              />
+            </FormField>
+          )}
+          {localManagement && (
+            <FormField
+              label={t("Owner email")}
+              description={t(
+                "The owner receives the namespace-owner role for this namespace.",
+              )}
+              constraintText={t(
+                "Must match exactly one verified local account; creation does not register new accounts.",
+              )}
+              errorText={ownerError}
+            >
+              <Input
+                value={ownerEmail}
+                onChange={({ detail }) => {
+                  setOwnerEmail(detail.value);
+                  if (ownerError) setOwnerError("");
+                }}
+                placeholder={user?.email ?? "owner@example.com"}
+              />
+            </FormField>
+          )}
           <FormField
             label={<>{t("Description - optional")}</>}
             description={t("A brief description of the namespace purpose.")}
@@ -226,6 +339,9 @@ export const CreateNamespace: React.FC = () => {
               columns={2}
               items={[
                 { label: t("Namespace name"), value: machineName },
+                ...(localManagement
+                  ? [{ label: t("Owner"), value: effectiveOwner }]
+                  : []),
                 {
                   label: t("Language"),
                   value: localizeNamespaceLanguage(language, t),

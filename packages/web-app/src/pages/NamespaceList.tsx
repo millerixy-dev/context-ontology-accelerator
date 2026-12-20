@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import React, { useMemo, useState } from "react";
+import React, { useContext, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBreadcrumbTrail } from "@api-hooks/use-breadcrumb-trail";
 import { useCollection } from "@cloudscape-design/collection-hooks";
@@ -34,6 +34,12 @@ import {
 import { NamespaceStatus } from "@coa/control-plane-client";
 import { localizeNamespaceLanguage } from "@utils";
 import { localizeNamespaceStatus } from "@utils/namespace-status";
+import {
+  RuntimeConfigContext,
+  localNamespaceManagementEnabled,
+  localProfileEnabled,
+} from "../components/RuntimeContext";
+import { useIsPlatformAdmin } from "@api-hooks/use-is-platform-admin";
 import { matchesFilteringText } from "@utils/collection-filter";
 import { useAppI18n } from "../i18n/LocaleProvider";
 import type { AppMessage } from "../i18n/appMessages";
@@ -196,6 +202,17 @@ export function namespaceRowTexts(
 }
 
 export const NamespaceList: React.FC = () => {
+  // Local console mode offers no lifecycle writes: the adapter exposes reads
+  // (plus create/detail under the management extension), so the status and
+  // delete affordances are hidden entirely.
+  const isLocal = localProfileEnabled(useContext(RuntimeConfigContext));
+  // Management extension: creation stays a platform-admin affordance (the
+  // server re-decides every request; this only shapes the UI).
+  const localManagement = localNamespaceManagementEnabled(
+    useContext(RuntimeConfigContext),
+  );
+  const isPlatformAdmin = useIsPlatformAdmin();
+  const showCreate = !isLocal || (localManagement && isPlatformAdmin);
   const navigate = useNavigate();
   const { locale, t } = useAppI18n();
   const baseColumnDefinitions = useMemo(
@@ -277,12 +294,14 @@ export const NamespaceList: React.FC = () => {
                 "Create your first namespace to start building a semantic context.",
               )}
             </Box>
-            <Button
-              variant="primary"
-              onClick={() => navigate("/namespaces/create")}
-            >
-              {t("Create namespace")}
-            </Button>
+            {showCreate ? (
+              <Button
+                variant="primary"
+                onClick={() => navigate("/namespaces/create")}
+              >
+                {t("Create namespace")}
+              </Button>
+            ) : null}
           </SpaceBetween>
         </Box>
       ),
@@ -413,6 +432,7 @@ export const NamespaceList: React.FC = () => {
                 >
                   {t("Refresh")}
                 </Button>
+                {isLocal ? null : (
                 <ButtonDropdown
                   disabled={selected.length !== 1}
                   items={getStatusActionItems(
@@ -452,12 +472,15 @@ export const NamespaceList: React.FC = () => {
                 >
                   {t("Change status")}
                 </ButtonDropdown>
-                <Button
-                  variant="primary"
-                  onClick={() => navigate("/namespaces/create")}
-                >
-                  {t("Create namespace")}
-                </Button>
+                )}
+                {showCreate ? (
+                  <Button
+                    variant="primary"
+                    onClick={() => navigate("/namespaces/create")}
+                  >
+                    {t("Create namespace")}
+                  </Button>
+                ) : null}
               </SpaceBetween>
             }
           >

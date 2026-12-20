@@ -4858,5 +4858,14 @@ export const MESSAGES_JA = {
   "Every mapped table and column is in the source catalog.":
     "マッピングされたテーブルと列はすべてソースカタログにあります。",
   "a column the query reads is not in the source":
-    "クエリが読み取る列がソースにありません",
+    "クエリが読み取る列がソースにありません",  "Machine name": "マシン名",
+  "Owner email": "所有者のメールアドレス",
+  "Owner email is required.": "所有者のメールアドレスは必須です。",
+  "The owner receives the namespace-owner role for this namespace.":
+    "所有者はこの名前空間の namespace-owner ロールを付与されます。",
+  "Must match exactly one verified local account; creation does not register new accounts.":
+    "検証済みのローカルアカウント 1 件と一致する必要があります。作成時に新しいアカウントは登録されません。",
+  "Lowercase letters, numbers, and hyphens; 3-64 characters; starts and ends with a letter or number.":
+    "小文字・数字・ハイフンのみ。3〜64 文字。先頭と末尾は英数字です。",
+
 } as const;

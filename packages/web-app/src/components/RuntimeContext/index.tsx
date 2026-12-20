@@ -26,6 +26,14 @@ export interface RuntimeContext {
    * this; the default cloud branch stays untouched.
    */
   readonly localProfile?: boolean;
+  /**
+   * Namespace management extension (VS-CONSOLE-02): with `"localProfile": true`
+   * AND `"localNamespaceManagement": true` the console may reach the local
+   * adapter's create and detail operations. Default off: the create entry is
+   * unavailable and the server rejects writes regardless of this flag — it
+   * only shapes the UI affordances, the decision stays server-side.
+   */
+  readonly localNamespaceManagement?: boolean;
   /** AgentCore Runtime ARN. Frontend builds the invocations URL from this + region. */
   readonly serveRuntimeArn?: string;
   /** MCP Server AgentCore Runtime ARN. Frontend builds the MCP endpoint URL from this + region. */
@@ -40,6 +48,15 @@ export interface RuntimeContext {
 /** Whether the local console mode is turned on (only by `"localProfile": true`). */
 export const localProfileEnabled = (config: RuntimeContext | undefined) =>
   config?.localProfile === true;
+
+/**
+ * Whether the local Namespace management extension is on: local profile AND
+ * the explicit management flag. The server's own configuration is the
+ * authority; this only decides which affordances the UI offers.
+ */
+export const localNamespaceManagementEnabled = (
+  config: RuntimeContext | undefined,
+) => config?.localProfile === true && config?.localNamespaceManagement === true;
 
 /** Whether the Evaluate page is turned on (only by `"evaluatePanel": true`). */
 export const evaluatePanelEnabled = (config: RuntimeContext | undefined) =>

@@ -39,8 +39,12 @@ export function useCreateNamespace(
       return client.send(new CreateNamespaceCommand(input));
     },
     // See use-create-source: a caller onSuccess must not skip this refresh.
+    // The principal-grants cache joins the namespace caches: a self-owned
+    // creation adds a namespace-owner grant the Profile must show without a
+    // manual reload.
     onSuccess: (...args) => {
       void queryClient.invalidateQueries({ queryKey: ["namespaces"] });
+      void queryClient.invalidateQueries({ queryKey: ["principals"] });
       return options?.onSuccess?.(...args);
     },
   });

@@ -8,7 +8,8 @@
  *
  * Route: /namespaces/:namespaceId
  */
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useContext, useEffect, useMemo, useState } from "react";
+import { RuntimeConfigContext, localProfileEnabled } from "../components/RuntimeContext";
 import { useNavigate, useParams } from "react-router-dom";
 import { useBreadcrumbTrail } from "@api-hooks/use-breadcrumb-trail";
 import Box from "@cloudscape-design/components/box";
@@ -97,7 +98,10 @@ export const GetNamespace: React.FC = () => {
   const { namespaceId } = useParams<{ namespaceId: string }>();
   const { data, isLoading, error } = useGetNamespace(namespaceId ?? "");
   const [editVisible, setEditVisible] = useState(false);
-  const mayEdit = useMayAuthor(namespaceId ?? "", "manageNamespace");
+  const isLocal = localProfileEnabled(useContext(RuntimeConfigContext));
+  // Local management offers creation and reads only; the native edit flow
+  // (and its DataZone-backed mutation) stays cloud-only.
+  const mayEdit = useMayAuthor(namespaceId ?? "", "manageNamespace") && !isLocal;
 
   const nsName =
     data?.namespace?.displayName ?? data?.namespace?.name ?? namespaceId ?? "";
@@ -265,6 +269,12 @@ export const GetNamespace: React.FC = () => {
 
 const NamespaceTabs: React.FC<{ namespaceId: string }> = ({ namespaceId }) => {
   const { t } = useAppI18n();
+  const isLocal = localProfileEnabled(useContext(RuntimeConfigContext));
+  if (isLocal) {
+    // The local entry exposes the summary and permissions views only; the
+    // cloud-derived source, ontology and metric subpages stay cloud-only.
+    return null;
+  }
   return (
     <Tabs
       tabs={[

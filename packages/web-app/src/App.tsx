@@ -56,6 +56,7 @@ import {
   RuntimeConfigContext,
   evaluatePanelEnabled,
   localProfileEnabled,
+  localNamespaceManagementEnabled,
 } from "@components/RuntimeContext";
 import { MetricForm } from "./pages/MetricForm";
 import { useUser } from "./auth";
@@ -238,6 +239,9 @@ function AppShell() {
   // Local console mode (VS-CONSOLE-01): the logged-in root route opens the
   // Profile directly. The default cloud branch keeps the home page at "/".
   const localProfile = localProfileEnabled(useContext(RuntimeConfigContext));
+  // Management extension: without it the create entry is unavailable — the
+  // route redirects to the list (the server would answer 405 regardless).
+  const localManagement = localNamespaceManagementEnabled(useContext(RuntimeConfigContext));
   const namespaceScopedNavItems = [
     {
       type: "section" as const,
@@ -675,7 +679,16 @@ function AppShell() {
                 }
               />
               <Route path="/namespaces" element={<NamespaceList />} />
-              <Route path="/namespaces/create" element={<CreateNamespace />} />
+              <Route
+                path="/namespaces/create"
+                element={
+                  !localProfile || localManagement ? (
+                    <CreateNamespace />
+                  ) : (
+                    <Navigate replace to="/namespaces" />
+                  )
+                }
+              />
               <Route
                 path="/namespaces/:namespaceId"
                 element={<GetNamespace />}
