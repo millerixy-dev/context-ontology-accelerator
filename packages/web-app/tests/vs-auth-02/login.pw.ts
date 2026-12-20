@@ -30,17 +30,6 @@ interface Session {
   subject: string;
 }
 
-function makeUserManager(): UserManager {
-  return new UserManager({
-    authority: issuer,
-    client_id: CLIENT_ID,
-    redirect_uri: REDIRECT_URI,
-    scope: "openid",
-    response_type: "code",
-    userStore: new WebStorageStateStore({ store: globalThis.localStorage }),
-  });
-}
-
 async function performLogin(page: import("@playwright/test").Page): Promise<Session> {
   await page.goto("about:blank");
   const signinUrl = await page.evaluate(async (client: string) => {
