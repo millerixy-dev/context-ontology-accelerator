@@ -103,7 +103,9 @@ sequenceDiagram
 
 独立入口在导入 `grant_resolver` 和创建 SDK 客户端前装配经 POC 验证的本机端点、签名凭据和表名，遵循 [POC 环境约定](./vs-poc-01.md#31-环境与端点)。初始化、管理命令与授权服务共用这一个端点。缺少端点或指向非本机地址时启动失败，运行时禁止双写或自动切换到其他后端。
 
-平台角色绑定 GLOBAL，域内角色绑定已登记的 UUID。授权管理入口检查主体、作用域和重复授权。VS-POC-01 的 F01 在删除前预先就绪的第二进程下两轮首读均拒绝；F02 在 A 轮仍观察到索引传播导致的首读旧授权与恢复延迟。本切片负责保证撤权写入确认后发起的下一次请求不再使用已撤销授权，包括原会话与其他进程。
+平台角色绑定 GLOBAL，域内角色绑定已登记的 UUID。内置策略共七份：六个**可分配**角色（`platform-admin`、`platform-viewer`、`namespace-owner`、`namespace-maintainer`、`data-steward`、`data-analyst`）和一份**不可分配**的 `default`。`coa-auth init` 写入全部七份，但授权管理只接受可分配角色，向主体授予 `default` 必须拒绝；`default` 策略由服务端在每次判权时强制加载。常量与授权夹具以[实现](../../packages/mcp-server/src/coa_mcp/local_auth/fixtures.py)为准。授权管理入口检查主体、作用域和重复授权。VS-POC-01 的 F01 在删除前预先就绪的第二进程下两轮首读均拒绝；F02 在 A 轮仍观察到索引传播导致的首读旧授权与恢复延迟。本切片负责保证撤权写入确认后发起的下一次请求不再使用已撤销授权，包括原会话与其他进程。
+
+八个受控主体（admin、eve、alice、bob、carol、david、frank、multi）对零售与物流两个域构成 16 个 `viewOntology` 对照组合，期望值沿用 VS-POC-01，见[实现常量](../../packages/mcp-server/src/coa_mcp/local_auth/fixtures.py)的 `EXPECTED_VIEW_ONTOLOGY`。其中 multi 在两域持不同角色、carol 仅能 `query`、frank 无授权，用于验证跨域隔离与空授权拒绝。
 
 **撤权复核方案**　优先在外围适配器中将 `PrincipalIndex` 返回的记录作为候选。保留候选的 PK/SK，在合并角色、限制与 Cedar 求值前，用原生 [DAO.get](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/libs/common/src/coa_common/dao/dynamodb.py#L50) 对基表执行 `consistent_read=True, raise_on_missing_table=True` 的主键复核。只采用当前仍有效且主体、资源匹配的基表记录，已删除的记录不参与授权。读取异常或表缺失时终止请求，缺表须显式报错。不得复用过期的合并结果。
 
@@ -185,7 +187,7 @@ authorization.require(identity, "viewOntology", namespace_id)
 
 ### 5.2 管理侧命令草案
 
-以下命令用于说明拟议的 CLI 交互，尚待实现。管理命令按 POC 结果选配，由受信操作员运行。用户和组命令维护测试夹具，授权命令通过同一 DAO 配置读写 ExtendDB。`check --user` 仅供管理诊断，MCP 请求不接受主体选择参数。
+以下命令用于说明 CLI 交互。`init` 已实现（建两表、两个全量投影索引、七份策略、八条夹具授权，重复执行幂等），其余命令随实施陆续补齐。管理命令由受信操作员运行，用户和组命令维护测试夹具，授权命令通过同一 DAO 配置读写 ExtendDB。`check --user` 仅供管理诊断，MCP 请求不接受主体选择参数。
 
 ~~~bash
 coa-auth init
