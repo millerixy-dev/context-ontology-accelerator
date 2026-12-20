@@ -55,6 +55,7 @@ import { EvaluateMetrics } from "./pages/EvaluateMetrics";
 import {
   RuntimeConfigContext,
   evaluatePanelEnabled,
+  localProfileEnabled,
 } from "@components/RuntimeContext";
 import { MetricForm } from "./pages/MetricForm";
 import { useUser } from "./auth";
@@ -234,6 +235,9 @@ function AppShell() {
   const nsPath = namespaceId ? `/namespaces/${namespaceId}` : "#";
   // Off unless runtime-config.json turns on the Evaluate page.
   const showEvaluate = evaluatePanelEnabled(useContext(RuntimeConfigContext));
+  // Local console mode (VS-CONSOLE-01): the logged-in root route opens the
+  // Profile directly. The default cloud branch keeps the home page at "/".
+  const localProfile = localProfileEnabled(useContext(RuntimeConfigContext));
   const namespaceScopedNavItems = [
     {
       type: "section" as const,
@@ -660,7 +664,16 @@ function AppShell() {
         content={
           <PageErrorBoundary>
             <Routes>
-              <Route path="/" element={<HomePage />} />
+              <Route
+                path="/"
+                element={
+                  localProfile ? (
+                    <Navigate replace to="/profile" />
+                  ) : (
+                    <HomePage />
+                  )
+                }
+              />
               <Route path="/namespaces" element={<NamespaceList />} />
               <Route path="/namespaces/create" element={<CreateNamespace />} />
               <Route

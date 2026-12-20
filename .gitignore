@@ -263,3 +263,6 @@ coa-reviews/
 
 # WorkBuddy per-project state (local agent memory and task data; never shared through the repository)
 .workbuddy/
+
+# VS-CONSOLE-01 local launcher config (operator-provided, not a default)
+packages/web-app/runtime-config.local.json

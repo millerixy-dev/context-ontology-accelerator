@@ -4,6 +4,8 @@
 import { vi, describe, it, expect, beforeEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { ProfilePage } from "../../../src/pages/ProfilePage";
 import { LocaleProvider } from "../../../src/i18n/LocaleProvider";
 
@@ -56,6 +58,17 @@ const defaultNamespace = {
   isLoading: false,
 };
 
+const renderProfile = (ui: React.ReactElement = <ProfilePage />) => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>{ui}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+};
+
 describe("ProfilePage", () => {
   beforeEach(() => {
     mockUseCurrentNamespace.mockReturnValue(defaultNamespace);
@@ -69,7 +82,7 @@ describe("ProfilePage", () => {
       data: undefined,
       isLoading: false,
     });
-    const { container } = render(<ProfilePage />);
+    const { container } = renderProfile();
     expect(container.innerHTML).toBe("");
   });
 
@@ -88,7 +101,7 @@ describe("ProfilePage", () => {
       isLoading: false,
     });
 
-    render(<ProfilePage />);
+    renderProfile();
 
     expect(screen.getByText("Alice")).toBeInTheDocument();
     expect(screen.getByText("alice@co.com")).toBeInTheDocument();
@@ -105,7 +118,7 @@ describe("ProfilePage", () => {
       isLoading: false,
     });
 
-    render(<ProfilePage />);
+    renderProfile();
 
     expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(2);
   });
@@ -132,7 +145,7 @@ describe("ProfilePage", () => {
       isLoading: false,
     });
 
-    render(<ProfilePage />);
+    renderProfile();
 
     expect(screen.getByText("analyst")).toBeInTheDocument();
     expect(screen.getByText("admin@co.com")).toBeInTheDocument();
@@ -148,7 +161,7 @@ describe("ProfilePage", () => {
       isLoading: false,
     });
 
-    render(<ProfilePage />);
+    renderProfile();
 
     expect(screen.getByText("Namespaces (1)")).toBeInTheDocument();
   });
@@ -175,7 +188,7 @@ describe("ProfilePage", () => {
       isLoading: false,
     });
     try {
-      render(
+      renderProfile(
         <LocaleProvider>
           <ProfilePage />
         </LocaleProvider>,

@@ -4,6 +4,7 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ProfilePage } from "./ProfilePage";
 
@@ -43,12 +44,18 @@ vi.mock("../components/ControlPlaneClientProvider", () => ({
   useControlPlaneClient: () => ({ send: vi.fn() }),
 }));
 
-const renderProfile = () =>
-  render(
-    <MemoryRouter>
-      <ProfilePage />
-    </MemoryRouter>,
+const renderProfile = () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <ProfilePage />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
+};
 
 describe("ProfilePage roles tab", () => {
   beforeEach(() => {

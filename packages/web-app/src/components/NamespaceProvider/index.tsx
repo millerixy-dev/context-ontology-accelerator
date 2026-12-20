@@ -14,6 +14,11 @@ import { useGetNamespace, useListNamespaces } from "@api-hooks";
 import type { NamespaceDetail, NamespaceSummary } from "@api-hooks";
 import { namespaceLookupFailure } from "@utils/namespace-status";
 import type { NamespaceUnavailable } from "@utils/namespace-status";
+import {
+  RuntimeConfigContext,
+  localProfileEnabled,
+} from "@components/RuntimeContext";
+import { useUser } from "@auth/index";
 
 interface NamespaceContextValue {
   current: NamespaceSummary | undefined;
@@ -23,6 +28,8 @@ interface NamespaceContextValue {
   isLoading: boolean;
   /** Set when there is no current namespace because its lookup failed. */
   unavailable: NamespaceUnavailable | undefined;
+  /** Set when the shared listing's latest round failed (local Profile reads it). */
+  listError: Error | undefined;
 }
 
 const NamespaceContext = createContext<NamespaceContextValue | undefined>(
@@ -67,6 +74,12 @@ export const NamespaceProvider: React.FC<React.PropsWithChildren> = ({
 }) => {
   const navigate = useNavigate();
   const location = useLocation();
+  // Local console mode: the listing cache is scoped to the session, a
+  // selection that is no longer visible is cleared, and no GetNamespace
+  // lookup ever runs for a namespace the visible list does not contain.
+  const isLocal = localProfileEnabled(useContext(RuntimeConfigContext));
+  const { user } = useUser();
+  const sessionId = user?.userid;
   const {
     data,
     isLoading: isListLoading,
@@ -74,7 +87,8 @@ export const NamespaceProvider: React.FC<React.PropsWithChildren> = ({
     isFetching,
     isFetchNextPageError,
     fetchNextPage,
-  } = useListNamespaces();
+    error: listError,
+  } = useListNamespaces(sessionId);
   const [selectedId, setSelectedId] = useState<string | undefined>();
 
   // The list API pages its results (25 per page). The switcher has to reach
@@ -107,14 +121,29 @@ export const NamespaceProvider: React.FC<React.PropsWithChildren> = ({
     : undefined;
   // Not in the list (yet): ask for that one namespace. This shares the
   // ["namespace", id] cache entry with the namespace detail page.
-  const lookup = useGetNamespace(activeId && !listed ? activeId : "");
+  const lookup = useGetNamespace(
+    !isLocal && activeId && !listed ? activeId : "",
+  );
   const lookedUp =
     lookup.isSuccess && lookup.data.namespace
       ? lookup.data.namespace
       : undefined;
   const lookupFailed = !listed && lookup.isError;
 
+  // Local mode: a remembered choice the latest round no longer lists is
+  // cleared as soon as the visible list has settled.
+  useEffect(() => {
+    if (isLocal && selectedId && !isListLoading && !isFetching && !listed) {
+      setSelectedId(undefined);
+    }
+  }, [isLocal, selectedId, isListLoading, isFetching, listed]);
+
   const current = useMemo(() => {
+    if (isLocal) {
+      // Never query or guess outside the visible list in local mode.
+      if (!activeId) return undefined;
+      return listed;
+    }
     if (!activeId) return namespaces[0];
     if (listed) return listed;
     if (lookedUp) return toSummary(lookedUp);
@@ -124,7 +153,7 @@ export const NamespaceProvider: React.FC<React.PropsWithChildren> = ({
     // a Playground question must not go to a different namespace.
     if (lookupFailed && activeId !== urlId) return namespaces[0];
     return undefined;
-  }, [activeId, listed, lookedUp, lookupFailed, urlId, namespaces]);
+  }, [isLocal, activeId, listed, lookedUp, lookupFailed, urlId, namespaces]);
 
   const namespaceId = current?.namespaceId ?? "";
   const isLoading =
@@ -153,8 +182,17 @@ export const NamespaceProvider: React.FC<React.PropsWithChildren> = ({
       setNamespace,
       isLoading,
       unavailable,
+      listError: listError ?? undefined,
     }),
-    [current, namespaceId, namespaces, setNamespace, isLoading, unavailable],
+    [
+      current,
+      namespaceId,
+      namespaces,
+      setNamespace,
+      isLoading,
+      unavailable,
+      listError,
+    ],
   );
 
   return (

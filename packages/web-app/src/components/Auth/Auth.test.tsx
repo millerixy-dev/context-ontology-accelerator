@@ -5,6 +5,7 @@ import { vi, describe, it, expect, beforeEach } from "vitest";
 import { render, screen, waitFor, act } from "@testing-library/react";
 import React from "react";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Auth } from "./index";
 import { RuntimeConfigContext, RuntimeContext } from "../RuntimeContext";
 import { OIDCProvider } from "@auth";
@@ -30,6 +31,14 @@ const runtimeContext: RuntimeContext = {
   oidcConfig: { authority: "https://mock", clientId: "mock-id" },
 };
 
+/** Auth now reads the query client for the local-mode session cache. */
+const Providers: React.FC<React.PropsWithChildren> = ({ children }) => {
+  const [client] = React.useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  );
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+};
+
 describe("Auth", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -44,13 +53,15 @@ describe("Auth", () => {
     let container: HTMLElement;
     await act(async () => {
       const result = render(
-        <RuntimeConfigContext.Provider value={undefined}>
-          <MemoryRouter>
-            <Auth applicationName="Test App">
-              <div>Protected</div>
-            </Auth>
-          </MemoryRouter>
-        </RuntimeConfigContext.Provider>,
+        <Providers>
+          <RuntimeConfigContext.Provider value={undefined}>
+            <MemoryRouter>
+              <Auth applicationName="Test App">
+                <div>Protected</div>
+              </Auth>
+            </MemoryRouter>
+          </RuntimeConfigContext.Provider>
+        </Providers>,
       );
       container = result.container;
     });
@@ -64,13 +75,15 @@ describe("Auth", () => {
 
     await act(async () => {
       render(
-        <RuntimeConfigContext.Provider value={runtimeContext}>
-          <MemoryRouter>
-            <Auth applicationName="Test App">
-              <div data-testid="child">Protected Content</div>
-            </Auth>
-          </MemoryRouter>
-        </RuntimeConfigContext.Provider>,
+        <Providers>
+          <RuntimeConfigContext.Provider value={runtimeContext}>
+            <MemoryRouter>
+              <Auth applicationName="Test App">
+                <div data-testid="child">Protected Content</div>
+              </Auth>
+            </MemoryRouter>
+          </RuntimeConfigContext.Provider>
+        </Providers>,
       );
     });
 
@@ -86,13 +99,15 @@ describe("Auth", () => {
 
     await act(async () => {
       render(
-        <RuntimeConfigContext.Provider value={runtimeContext}>
-          <MemoryRouter initialEntries={["/login"]}>
-            <Auth applicationName="Test App">
-              <div data-testid="child">Protected</div>
-            </Auth>
-          </MemoryRouter>
-        </RuntimeConfigContext.Provider>,
+        <Providers>
+          <RuntimeConfigContext.Provider value={runtimeContext}>
+            <MemoryRouter initialEntries={["/login"]}>
+              <Auth applicationName="Test App">
+                <div data-testid="child">Protected</div>
+              </Auth>
+            </MemoryRouter>
+          </RuntimeConfigContext.Provider>
+        </Providers>,
       );
     });
 
@@ -107,13 +122,15 @@ describe("Auth", () => {
 
     await act(async () => {
       render(
-        <RuntimeConfigContext.Provider value={runtimeContext}>
-          <MemoryRouter initialEntries={["/login"]}>
-            <Auth applicationName="Test App">
-              <div data-testid="child">Protected</div>
-            </Auth>
-          </MemoryRouter>
-        </RuntimeConfigContext.Provider>,
+        <Providers>
+          <RuntimeConfigContext.Provider value={runtimeContext}>
+            <MemoryRouter initialEntries={["/login"]}>
+              <Auth applicationName="Test App">
+                <div data-testid="child">Protected</div>
+              </Auth>
+            </MemoryRouter>
+          </RuntimeConfigContext.Provider>
+        </Providers>,
       );
     });
 
@@ -163,13 +180,15 @@ describe("Auth", () => {
 
     await act(async () => {
       render(
-        <RuntimeConfigContext.Provider value={runtimeContext}>
-          <MemoryRouter initialEntries={["/"]}>
-            <Auth applicationName="Test App">
-              <div data-testid="child">Protected Content</div>
-            </Auth>
-          </MemoryRouter>
-        </RuntimeConfigContext.Provider>,
+        <Providers>
+          <RuntimeConfigContext.Provider value={runtimeContext}>
+            <MemoryRouter initialEntries={["/"]}>
+              <Auth applicationName="Test App">
+                <div data-testid="child">Protected Content</div>
+              </Auth>
+            </MemoryRouter>
+          </RuntimeConfigContext.Provider>
+        </Providers>,
       );
     });
 
@@ -223,13 +242,15 @@ describe("Auth", () => {
 
     await act(async () => {
       render(
-        <RuntimeConfigContext.Provider value={runtimeContext}>
-          <MemoryRouter initialEntries={["/"]}>
-            <Auth applicationName="Test App">
-              <div data-testid="child">Protected Content</div>
-            </Auth>
-          </MemoryRouter>
-        </RuntimeConfigContext.Provider>,
+        <Providers>
+          <RuntimeConfigContext.Provider value={runtimeContext}>
+            <MemoryRouter initialEntries={["/"]}>
+              <Auth applicationName="Test App">
+                <div data-testid="child">Protected Content</div>
+              </Auth>
+            </MemoryRouter>
+          </RuntimeConfigContext.Provider>
+        </Providers>,
       );
     });
 

@@ -8,7 +8,8 @@ import React, {
   useState,
 } from "react";
 import { Spinner } from "@cloudscape-design/components";
-import { RuntimeConfigContext } from "../RuntimeContext";
+import { useQueryClient } from "@tanstack/react-query";
+import { RuntimeConfigContext, localProfileEnabled } from "../RuntimeContext";
 import { OIDCProvider, UserProvider } from "@auth";
 import { AuthRoutes } from "./AuthRoutes";
 
@@ -22,6 +23,8 @@ interface AuthProps extends PropsWithChildren {
  */
 export const Auth: React.FC<AuthProps> = ({ children, applicationName }) => {
   const runtimeContext = useContext(RuntimeConfigContext);
+  const isLocal = localProfileEnabled(runtimeContext);
+  const queryClient = useQueryClient();
   const [authenticated, setAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -96,6 +99,10 @@ export const Auth: React.FC<AuthProps> = ({ children, applicationName }) => {
     // would also run during signOut()'s removeUser().
     const handleUserUnloaded = () => {
       if (!cancelled) setAuthenticated(false);
+      // Local console mode: the query cache is part of the session. A cleared
+      // cache plus the session-scoped keys guarantees no previous account's
+      // listing survives into the next login.
+      if (isLocal) queryClient.clear();
     };
     events?.addUserUnloaded(handleUserUnloaded);
 
@@ -105,7 +112,7 @@ export const Auth: React.FC<AuthProps> = ({ children, applicationName }) => {
       events?.removeSilentRenewError(handleSessionLost);
       events?.removeUserUnloaded(handleUserUnloaded);
     };
-  }, [runtimeContext, isDevBypass]);
+  }, [runtimeContext, isDevBypass, isLocal, queryClient]);
 
   if (!runtimeContext?.oidcConfig) return null;
   if (isLoading) return <Spinner />;

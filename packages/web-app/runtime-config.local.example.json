@@ -1,0 +1,9 @@
+{
+  "localProfile": true,
+  "region": "us-east-1",
+  "authority": "http://127.0.0.1:8081/realms/coa-local-test",
+  "clientId": "coa-local-web",
+  "scope": "openid email profile",
+  "apiEndpoint": "/local-api",
+  "evaluatePanel": false
+}

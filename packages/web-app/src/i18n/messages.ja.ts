@@ -2000,6 +2000,11 @@ export const MESSAGES_JA = {
   "Select a platform role": "プラットフォームロールを選択",
   "No platform roles available": "利用可能なプラットフォームロールがありません",
   "Failed to load role details.": "ロール詳細の読み込みに失敗しました。",
+  "Failed to load role details": "ロール詳細の読み込みに失敗しました",
+  "Failed to load your namespaces": "Namespace 一覧の読み込みに失敗しました",
+  "Namespaces could not be loaded.": "Namespace を読み込めませんでした。",
+  "The returned role does not match the request.":
+    "返されたロールがリクエストと一致しません。",
   "Principal type": "プリンシパル種別",
   "Group / Team": "グループ / チーム",
   "Failed to load your roles": "ロールの読み込みに失敗しました",

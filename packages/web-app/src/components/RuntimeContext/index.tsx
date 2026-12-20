@@ -19,6 +19,13 @@ export interface RuntimeContext {
   /** Configured IdP group claim name; when set, the UI reads the user's groups from this token claim. */
   readonly groupClaim?: string;
   readonly apiEndpoint?: string;
+  /**
+   * Local console mode (VS-CONSOLE-01): the generated client talks to the
+   * same-origin `/local-api` adapter with the Web access token instead of the
+   * cloud deployment's ID token. Only the local launcher's runtime config sets
+   * this; the default cloud branch stays untouched.
+   */
+  readonly localProfile?: boolean;
   /** AgentCore Runtime ARN. Frontend builds the invocations URL from this + region. */
   readonly serveRuntimeArn?: string;
   /** MCP Server AgentCore Runtime ARN. Frontend builds the MCP endpoint URL from this + region. */
@@ -29,6 +36,10 @@ export interface RuntimeContext {
   readonly evaluatePanel?: boolean;
   readonly oidcConfig: OidcConfig;
 }
+
+/** Whether the local console mode is turned on (only by `"localProfile": true`). */
+export const localProfileEnabled = (config: RuntimeContext | undefined) =>
+  config?.localProfile === true;
 
 /** Whether the Evaluate page is turned on (only by `"evaluatePanel": true`). */
 export const evaluatePanelEnabled = (config: RuntimeContext | undefined) =>

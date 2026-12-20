@@ -63,20 +63,25 @@ def _field(item: dict[str, Any], name: str) -> Any:
     return _low_level(item.get(name))
 
 
-def review_grants(
+def collect_reviewed_grants(
     identity: Any,
     *,
     candidate_dao: GrantDAO,
     base_dao: BaseDAO,
-    domain: str,
 ) -> ReviewedGrants:
-    """Read all grant candidates for the identity and verify each against the base table.
+    """Read every grant candidate for the identity and verify each against the base table.
+
+    Domain-independent core of :func:`review_grants`: all principal keys (stable
+    id, verified email, current groups) are queried across every
+    ``PrincipalIndex`` page, deduplicated by primary key and re-read from the
+    base table with a strongly consistent read. Confirmed records of ANY domain
+    are returned so the platform listing can see the caller's full grant set;
+    the single-domain ``review_grants`` projects them afterwards.
 
     Args:
         identity: object with ``user_id``, ``email`` and ``groups`` attributes.
         candidate_dao: DAO bound to the grant table for PrincipalIndex reads.
         base_dao: DAO bound to the grant table for strongly consistent base reads.
-        domain: target namespace UUID, used to reject cross-domain records.
     """
     principal_keys = build_principal_keys(
         user_id=identity.user_id,
@@ -116,9 +121,34 @@ def review_grants(
             raise GrantReadError("base-table record key mismatch")
         if _field(item, "role") != _field(confirmed, "role"):
             raise GrantReadError("base-table record role mismatch")
-        resource_id = _field(confirmed, "resourceId")
-        if resource_id not in {"GLOBAL", domain}:
-            # A legitimate record for another domain is simply not projected here.
-            continue
         reviewed.items.append(confirmed)
     return reviewed
+
+
+def review_grants(
+    identity: Any,
+    *,
+    candidate_dao: GrantDAO,
+    base_dao: BaseDAO,
+    domain: str,
+) -> ReviewedGrants:
+    """Read all grant candidates for the identity and verify each against the base table.
+
+    Single-domain projection over :func:`collect_reviewed_grants`: only
+    ``GLOBAL`` and records whose ``resourceId`` equals *domain* participate.
+    Other-domain records are verified (revocation-critical) but not projected.
+
+    Args:
+        identity: object with ``user_id``, ``email`` and ``groups`` attributes.
+        candidate_dao: DAO bound to the grant table for PrincipalIndex reads.
+        base_dao: DAO bound to the grant table for strongly consistent base reads.
+        domain: target namespace UUID, used to reject cross-domain records.
+    """
+    reviewed = collect_reviewed_grants(identity, candidate_dao=candidate_dao, base_dao=base_dao)
+    projected = [item for item in reviewed.items if _field(item, "resourceId") in {"GLOBAL", domain}]
+    return ReviewedGrants(
+        items=projected,
+        candidate_count=reviewed.candidate_count,
+        base_reads=reviewed.base_reads,
+        skipped_deleted=reviewed.skipped_deleted,
+    )
