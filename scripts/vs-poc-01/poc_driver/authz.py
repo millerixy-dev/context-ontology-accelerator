@@ -86,6 +86,59 @@ def cedar_decision(
     return bool(result.allowed)
 
 
+def classify_rejection(message: str) -> str:
+    """按原生错误消息区分拒绝层，避免把服务故障误记为 Cedar 拒绝。"""
+    if "no grants" in message:
+        return "empty-grant"
+    if "does not have access" in message:
+        return "namespace-prefilter"
+    if "503" in message or "temporarily unavailable" in message:
+        return "service-unavailable"
+    return "cedar-denied"
+
+
+def decision_once(
+    principal: Principal,
+    domain: str,
+    *,
+    namespaces: list[str] | None = None,
+    action: str = "viewOntology",
+    probe: Probe | None = None,
+    namespace_id: str | None = None,
+) -> dict[str, Any]:
+    """单次原生组合决策；返回允许结果、拒绝层与探针次数。"""
+    module = native_import("coa_mcp.auth.grant_resolver")
+    resolve_grant = module.resolve_grant
+    grant_error = module.GrantResolutionError
+    namespace_id = namespace_id or DOMAINS[domain]
+    reject_layer = ""
+    allowed = False
+    visibility: dict[str, bool] = {}
+    try:
+        profile = asyncio.run(
+            resolve_grant(
+                caller(principal, namespaces=namespaces),
+                namespace_id,
+                cedar_action=action,
+            )
+        )
+        allowed = True
+        visibility = dict(profile.schema_visibility)
+        if allowed and probe is not None:
+            probe.discover(namespace_id)
+    except grant_error as exc:
+        message = str(exc)
+        reject_layer = classify_rejection(message)
+    except Exception as exc:
+        reject_layer = f"error:{type(exc).__name__}"
+    return {
+        "allowed": allowed,
+        "reject_layer": reject_layer,
+        "probe_calls": len(probe.calls) if probe is not None else 0,
+        "visibility": visibility,
+    }
+
+
 def p02_p03(writer: EvidenceWriter) -> dict[str, Any]:
     """P02/P03：多域角色解析与运行时策略读取。"""
     observations: list[dict[str, Any]] = []
@@ -242,7 +295,7 @@ def p05(writer: EvidenceWriter) -> dict[str, Any]:
                     probe.discover(namespace_id)
             except grant_error as exc:
                 message = str(exc)
-                reject_layer = "empty-grant" if "no grants" in message else "cedar-denied"
+                reject_layer = classify_rejection(message)
             except Exception as exc:  # 依赖或读取失败单独记录
                 reject_layer = f"error:{type(exc).__name__}"
 

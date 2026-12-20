@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from poc_driver import authz as authz_module  # noqa: E402
+from poc_driver import faults as faults_module  # noqa: E402
 from poc_driver import p01 as p01_module  # noqa: E402
 from poc_driver import writes as writes_module  # noqa: E402
 from poc_driver.backends import (  # noqa: E402
@@ -24,9 +25,10 @@ from poc_driver.backends import (  # noqa: E402
     start,
     stop,
 )
-from poc_driver.config import DEFAULT_BASELINE  # noqa: E402
+from poc_driver.config import DEFAULT_BASELINE, DOMAINS  # noqa: E402
 from poc_driver.environment import BACKENDS, from_process_env  # noqa: E402
 from poc_driver.evidence import EvidenceWriter, RunManifest, redact  # noqa: E402
+from poc_driver.report import summarize  # noqa: E402
 from poc_driver.runtime import prepare  # noqa: E402
 from poc_driver.signature import probe as signature_probe  # noqa: E402
 
@@ -171,6 +173,31 @@ def _authz(args: argparse.Namespace) -> None:
     _case_runner(args, authz_module, "P02-P05")
 
 
+def _decision_cmd(args: argparse.Namespace) -> None:
+    endpoint = _endpoint(args.backend)
+    report = prepare(Path(args.baseline), from_process_env(endpoint), backend_alias=args.backend)
+    if not report.ok:
+        raise SystemExit("基线预检失败: " + ", ".join(report.errors))
+    principal = next(item for item in authz_module.PRINCIPALS if item.alias == args.subject)
+    result = authz_module.decision_once(principal, args.domain, probe=authz_module.Probe())
+    print(json.dumps(redact(result), ensure_ascii=False))
+
+
+def _faults(args: argparse.Namespace) -> None:
+    endpoint = _endpoint(args.backend)
+    report = prepare(Path(args.baseline), from_process_env(endpoint), backend_alias=args.backend)
+    if not report.ok:
+        raise SystemExit("基线预检失败: " + ", ".join(report.errors))
+    output = Path(args.output)
+    writer = EvidenceWriter(output / "F01-F07.jsonl", args.run_id, args.backend)
+    os.environ["VS_POC_BACKEND"] = args.backend
+    os.environ["VS_POC_RUN_ID"] = args.run_id
+    manifest_path = output / f"manifest-{args.backend}.json"
+    spec = build_spec(args.backend, args.run_id) if manifest_path.is_file() else None
+    result = faults_module.run(writer, output, spec)
+    print(json.dumps(redact({"case": "F01-F07", "backend": args.backend, "result": result}), ensure_ascii=False))
+
+
 def _p01_restart(args: argparse.Namespace) -> None:
     endpoint = _endpoint(args.backend)
     report = prepare(Path(args.baseline), from_process_env(endpoint), backend_alias=args.backend)
@@ -196,6 +223,14 @@ def _p01_restart(args: argparse.Namespace) -> None:
     )
 
 
+def _report(args: argparse.Namespace) -> None:
+    result = summarize(Path(args.output))
+    path = Path(args.output) / "summary.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(result, ensure_ascii=False))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="VS-POC-01 本地授权兼容性验证驱动")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -219,6 +254,7 @@ def main() -> None:
         ("p01", "建表、初始化与索引分页", _p01),
         ("writes", "条件更新与事务原子性", _writes),
         ("authz", "P02-P05 授权决策组合路径", _authz),
+        ("faults", "F01-F07 撤权与故障注入", _faults),
         ("p01-restart", "重启后端后读回本轮数据", _p01_restart),
     ):
         command = commands.add_parser(name, help=help_text)
@@ -227,6 +263,19 @@ def main() -> None:
         command.add_argument("--run-id", required=True)
         command.add_argument("--output", required=True)
         command.set_defaults(handler=handler)
+
+    decision = commands.add_parser("decision", help="单次原生授权决策，供第二进程调用")
+    decision.add_argument("--backend", choices=sorted(BACKENDS), required=True)
+    decision.add_argument("--baseline", default=str(DEFAULT_BASELINE))
+    decision.add_argument("--run-id", required=True)
+    decision.add_argument("--output", required=True)
+    decision.add_argument("--subject", required=True)
+    decision.add_argument("--domain", choices=sorted(DOMAINS), required=True)
+    decision.set_defaults(handler=_decision_cmd)
+
+    report_cmd = commands.add_parser("report", help="汇总两轮脱敏证据")
+    report_cmd.add_argument("--output", required=True)
+    report_cmd.set_defaults(handler=_report)
 
     signature = commands.add_parser("signature-probe", help="记录一次存储签名请求结果")
     signature.add_argument("--backend", choices=sorted(BACKENDS), required=True)

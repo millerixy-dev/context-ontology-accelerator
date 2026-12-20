@@ -37,6 +37,7 @@ ALLOWED_EXTRA = frozenset(
         "stage_detail",
         "sample_interval_ms",
         "timeout_ms",
+        "matches_product_expectation",
     }
 )
 

@@ -64,9 +64,18 @@ $BASE run.py p01 --backend A --run-id "$RUN_ID" --output "$OUT"
 $BASE run.py p01-restart --backend A --run-id "$RUN_ID" --output "$OUT"   # 重启容器后读回
 $BASE run.py writes --backend A --run-id "$RUN_ID" --output "$OUT"       # P07/P08
 $BASE run.py authz --backend A --run-id "$RUN_ID" --output "$OUT"        # P02-P05
+$BASE run.py faults --backend A --run-id "$RUN_ID" --output "$OUT"        # F01-F07
 ```
 
-P01 的记录用原生 DAO 写入，独立客户端读回；另做反向写入与读回。索引按页长 2 遍历，测试键使用 `POC-TEST#` 前缀，与授权夹具隔离。P07/P08 用隔离键验证条件更新、事务取消与主键强一致读回。
+P01 的记录用原生 DAO 写入，独立客户端读回；另做反向写入与读回。索引按页长 2 遍历，测试键使用 `POC-TEST#` 前缀，与授权夹具隔离。P07/P08 用隔离键验证条件更新、事务取消与主键强一致读回。F01–F07 首次观测与稳定结果分开记录，撤权传播延迟不直接判为后端不兼容。
+
+两轮都执行后生成脱敏汇总：
+
+```bash
+$BASE run.py report --output "$OUT"
+```
+
+报告按后端、用例、主体、域、动作和阶段关联证据；同键多次运行时只采用最新时间戳记录，避免旧结果覆盖修复后的结果。分类为“直接复用 / 需外围适配 / 阻断 / 未验证”：F04 产品缺口和 F01 首次允许后收敛记为“需外围适配”，事务部分写入记为“阻断”，缺轮与未模拟故障记为“未验证”。缺 B 轮不算完成对照。
 
 ## 单测
 
