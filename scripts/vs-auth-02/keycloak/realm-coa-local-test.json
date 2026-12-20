@@ -1,0 +1,128 @@
+{
+  "realm": "coa-local-test",
+  "enabled": true,
+  "sslRequired": "external",
+  "accessTokenLifespan": 300,
+  "accessCodeLifespan": 60,
+  "loginTheme": "keycloak",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "verifyEmail": false,
+  "loginWithEmailAllowed": false,
+  "duplicateEmailsAllowed": false,
+  "clients": [
+    {
+      "clientId": "coa-local-web",
+      "name": "COA local web acceptance client",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "redirectUris": ["http://127.0.0.1:8901/callback"],
+      "webOrigins": ["http://127.0.0.1:8901"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "coa-local-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "coa-local-api",
+            "access.token": "true",
+            "id.token": "false"
+          }
+        },
+        {
+          "name": "coa-token-use-access",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.value": "access",
+            "claim.jsonType": "String",
+            "access.token": "true",
+            "id.token": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "coa-local-mcp",
+      "name": "COA local MCP acceptance client",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "redirectUris": ["http://127.0.0.1:8902/callback"],
+      "webOrigins": ["http://127.0.0.1:8902"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "coa-local-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "coa-local-api",
+            "access.token": "true",
+            "id.token": "false"
+          }
+        },
+        {
+          "name": "coa-token-use-access",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.value": "access",
+            "claim.jsonType": "String",
+            "access.token": "true",
+            "id.token": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "vs-auth02-acceptance",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "vs-auth02-acceptance@coa-local.invalid",
+      "firstName": "Acceptance",
+      "lastName": "Runner",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${env.COA_VSAUTH02_TEST_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["offline_access"],
+      "clientRoles": {}
+    }
+  ],
+  "roles": {
+    "realm": [
+      {"name": "offline_access"},
+      {"name": "uma_authorization"}
+    ]
+  },
+  "scopeMappings": {
+    "clientScopeMappings": {}
+  }
+}
