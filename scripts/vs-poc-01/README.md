@@ -1,6 +1,6 @@
 # VS-POC-01 验证驱动
 
-按 [设计](../../../openspec/changes/vs-poc-01-local-authorization-compatibility/design.md) 在冻结基线 `9318d98a` 上验证原生授权链。驱动位于工作树之外，原生模块只从基线 venv 导入；开发分支的可编辑安装不会进入验证进程。
+按已归档的[设计](../../openspec/changes/archive/2026-12-20-vs-poc-01-local-authorization-compatibility/design.md)在冻结基线 `9318d98a` 上验证原生授权链；现行能力见[主规格](../../openspec/specs/local-authorization-compatibility/spec.md)。驱动位于工作树之外，原生模块只从基线 venv 导入；开发分支的可编辑安装不会进入验证进程。
 
 ## 一次性准备
 

@@ -1,5 +1,7 @@
 # VS-POC-01 本地授权兼容性验证报告
 
+验收依据：[主规格](../../openspec/specs/local-authorization-compatibility/spec.md)；设计与任务记录见[归档目录](../../openspec/changes/archive/2026-12-20-vs-poc-01-local-authorization-compatibility/)。
+
 ## 1. 结论
 
 A 轮 ExtendDB 与 B 轮 DynamoDB Local 均已完成同基线、同夹具、同用例集的对照验证，且归档前指出的两处验收缺口已补齐。两轮各有 96 条最新证据：
