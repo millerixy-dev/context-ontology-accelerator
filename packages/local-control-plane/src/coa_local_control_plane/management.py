@@ -52,7 +52,9 @@ class ManagementServices:
     ``control_factory`` opens a fresh LocalControl connection on the state
     directory's ``control.sqlite3`` per call; callers close what they open.
     The DAOs and the authorization service are the same instances the Profile
-    reads use — management adds no second data plane.
+    reads use — management adds no second data plane. The table names feed
+    the cross-table activation transaction, which must address each physical
+    table explicitly.
     """
 
     authz: AuthorizationService
@@ -60,5 +62,10 @@ class ManagementServices:
     roles_dao: Any
     mappings_dao: Any
     control_factory: Callable[[], Any]
-    trust_config_path: Path
+    # Trusted configuration for owner resolution; None in engine-level tests
+    # and storage verification that never resolve an owner.
+    trust_config_path: Path | None
+    namespaces_table: str
+    roles_table: str
+    mappings_table: str
     handlers: ManagementHandlers | None = None

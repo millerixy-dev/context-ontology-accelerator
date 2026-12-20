@@ -239,7 +239,33 @@ def ensure_namespaces_fixture(endpoint: str, region: str, keys: dict[str, str]) 
                     "scope": "NAMESPACE",
                 }
             )
-    log(f"namespaces fixture upserted: 2 ACTIVE domains (with owner), {len(DOMAIN_ROLES)} role copies each")
+    # Pre-existing namespaces may lack name-reservation keys (the VS-CONSOLE-01
+    # fixture predates the provisioning engine). Backfill CONFIRMED keys per the
+    # design's maintenance-window rule: same UUID, conditional, idempotent, and
+    # never a new UUID, grant or deployment pointer for a historical space.
+    for name, (ns_id, _display, _language, _owner) in metadata.items():
+        existing = table_ref.get_item(Key={"PK": f"NS_NAME#{name}", "SK": "RESERVATION"}).get("Item")
+        if existing is not None:
+            if existing.get("uuid") != ns_id or existing.get("status") != "CONFIRMED":
+                raise SystemExit(
+                    f"name reservation for {name} conflicts with the fixture "
+                    f"(uuid={existing.get('uuid')}) -- manual review required"
+                )
+            continue
+        table_ref.put_item(
+            Item={
+                "PK": f"NS_NAME#{name}",
+                "SK": "RESERVATION",
+                "requestKey": f"BACKFILL#{ns_id}",
+                "uuid": ns_id,
+                "status": "CONFIRMED",
+                "confirmedAt": "2026-12-20T00:00:00Z",
+            }
+        )
+    log(
+        f"namespaces fixture upserted: 2 ACTIVE domains (with owner), "
+        f"{len(DOMAIN_ROLES)} role copies each, reservations backfilled"
+    )
 
 
 def verify_role_read_path(endpoint: str, region: str, keys: dict[str, str]) -> None:

@@ -223,6 +223,9 @@ def build_app(args: argparse.Namespace) -> LocalApiApp:
     if args.enable_namespace_management:
         from coa_model_runtime.control import LocalControl
 
+        from .management import ManagementHandlers
+        from .namespace_ops import create_namespace, get_namespace
+
         control_path = state_dir / "control.sqlite3"
         # Startup gate: open (and migrate) the control store once, then close.
         # An unusable state path refuses startup before the port binds.
@@ -235,6 +238,10 @@ def build_app(args: argparse.Namespace) -> LocalApiApp:
             mappings_dao=grants_dao,
             control_factory=lambda: LocalControl(control_path, admin_operators=frozenset({MANAGEMENT_OPERATOR})),
             trust_config_path=args.trust_config,
+            namespaces_table=settings.namespaces_table,
+            roles_table=endpoint_config.roles_table,
+            mappings_table=endpoint_config.rrm_table,
+            handlers=ManagementHandlers(create_namespace=create_namespace, get_namespace=get_namespace),
         )
     runner = OperationRunner(deps=deps, grants_dao=grants_dao, executor=executor, management=management)
 

@@ -257,7 +257,9 @@ class LocalApiApp:
             )
             return done(
                 _Outcome(
-                    response=self._error_body(error.status, error.message, request_id, headers),
+                    response=self._error_body(
+                        error.status, {"message": error.message, **error.extra_body}, request_id, headers
+                    ),
                     status=error.status,
                     reason=error.reason,
                     stage=error.stage,
@@ -368,13 +370,15 @@ class LocalApiApp:
     def _error_body(
         self,
         status: int,
-        message: str,
+        message: Any,
         request_id: str,
         extra_headers: dict[str, str] | None,
     ) -> Response:
         """Modeled-error body with no-store, request id and the native error-type header.
 
         401 stays a plain bearer challenge without a modeled error type.
+        ``message`` is the caller-safe message string or a pre-built body dict
+        (message plus contract members such as the ValidationError path).
         """
         headers: dict[str, str] = {_CACHE_CONTROL: _NO_STORE, _REQUEST_ID_HEADER: request_id}
         if extra_headers:
@@ -384,7 +388,8 @@ class LocalApiApp:
             headers[ERROR_TYPE_HEADER] = error_type
         if status == 401:
             headers["WWW-Authenticate"] = "Bearer"
-        return JSONResponse(status_code=status, content={"message": message}, headers=headers)
+        content = message if isinstance(message, dict) else {"message": message}
+        return JSONResponse(status_code=status, content=content, headers=headers)
 
     def _audit_outcome(
         self,

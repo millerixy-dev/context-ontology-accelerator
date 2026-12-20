@@ -55,7 +55,12 @@ SELF_PRINCIPAL = "me"
 
 
 class OperationError(Exception):
-    """A caller-safe operation failure with HTTP status, stable reason and audit phase."""
+    """A caller-safe operation failure with HTTP status, stable reason and audit phase.
+
+    ``extra_body`` merges additional contract members into the modeled error
+    body — the ValidationError ``path`` JSON pointer, for instance — without
+    ever carrying caller-hostile content.
+    """
 
     def __init__(
         self,
@@ -65,6 +70,7 @@ class OperationError(Exception):
         message: str,
         stage: str = "",
         counters: dict[str, int] | None = None,
+        extra_body: dict[str, Any] | None = None,
     ) -> None:
         """Bind the HTTP status, the stable audit reason, the caller-safe message and phase."""
         super().__init__(message)
@@ -73,6 +79,7 @@ class OperationError(Exception):
         self.message = message
         self.stage = stage
         self.counters = counters or {}
+        self.extra_body = extra_body or {}
 
 
 @dataclass

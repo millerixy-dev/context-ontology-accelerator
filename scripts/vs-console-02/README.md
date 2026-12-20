@@ -24,7 +24,7 @@ bob/carol/david/multi=Profile 回归。
 
 ```bash
 export COA_VSAUTH02_ADMIN_PASSWORD=… COA_VSAUTH02_TEST_PASSWORD=…   # 会话环境，不落盘
-uv run python scripts/vs-console-02/prepare_env.py                   # 幂等；重复执行安全
+uv run python scripts/vs-console-02/prepare_local_env.py                   # 幂等；重复执行安全
 ```
 
 脚本行为：复用运行中的容器（缺则按共享镜像启动，绝不删除）；只读校验 8 个账号；
