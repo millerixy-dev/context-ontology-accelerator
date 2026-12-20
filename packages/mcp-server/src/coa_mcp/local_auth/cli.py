@@ -220,6 +220,27 @@ def revoke(args: argparse.Namespace, admin: GrantAdmin) -> dict[str, Any]:
     return {"removed": removed}
 
 
+def check(args: argparse.Namespace, config: endpoint.EndpointConfig) -> dict[str, Any]:
+    """Management-only authorization diagnostic for a bound subject."""
+    from .runtime import build_service
+    from .service import VIEW_ONTOLOGY
+
+    endpoint.install(config)
+    trusted_identity = identity.FileIdentityProvider(_trust_path(), args.user_id).resolve()
+    decision = build_service().require(trusted_identity, VIEW_ONTOLOGY, args.namespace_id)
+    return {
+        "user_id": args.user_id,
+        "namespace_id": args.namespace_id,
+        "code": decision.code,
+        "allowed": decision.allowed,
+        "global_roles": decision.global_roles,
+        "resource_roles": decision.resource_roles,
+        "candidate_count": decision.candidate_count,
+        "base_reads": decision.base_reads,
+        "skipped_deleted": decision.skipped_deleted,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the coa-auth argument parser."""
     parser = argparse.ArgumentParser(prog="coa-auth", description="Local authorization administration")
@@ -250,6 +271,10 @@ def build_parser() -> argparse.ArgumentParser:
     group_disable_p = group.add_parser("disable", help="disable or enable a group")
     group_disable_p.add_argument("--group", required=True)
     group_disable_p.add_argument("--enabled", action="store_true")
+
+    check_p = sub.add_parser("check", help="management-only authorization diagnostic")
+    check_p.add_argument("--user-id", required=True)
+    check_p.add_argument("--namespace-id", required=True)
 
     grant_p = sub.add_parser("grant", help="grant a role")
     grants_p = sub.add_parser("grants", help="list grants")
@@ -288,6 +313,8 @@ def main(argv: list[str] | None = None) -> None:
             result = group_member(args)
         else:
             result = group_disable(args)
+    elif args.command == "check":
+        result = check(args, config)
     elif args.command in {"grant", "grants", "revoke"}:
         admin = _setup_admin(config)
         if args.command == "grant":

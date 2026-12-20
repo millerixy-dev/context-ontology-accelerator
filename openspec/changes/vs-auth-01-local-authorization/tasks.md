@@ -16,11 +16,11 @@
 
 ## 3. 原生 Cedar 组装与失败关闭
 
-- [ ] 3.1 组合 `build_principal_keys`、`read_principal_grants` 与原生 DAO，按 PK/SK 去重并强一致复核，缺表显式报错。验证删除的候选被跳过，其他有效来源仍可放行，键与内容不一致时终止，无二次索引读取。
-- [ ] 3.2 构建每请求只读策略快照，校验 default 和全部必需策略的角色、分区、非空正文及受信摘要。通过原生 Loader 的 DAO 参数使用已校验数据。测试缺失、空白、损坏、错配和校验后变更，核对本次无回源、下次重新校验。
-- [ ] 3.3 在复核后投影 GLOBAL 和目标域角色，接入 `evaluate`、请求级上下文和管理诊断 `check`。断言 `viewOntology`、`Namespace`、资源 ID 与 namespace 属性，验证角色去重及探针仅收到获准 UUID。
-- [ ] 3.4 用八主体 × 两域的 16 个组合逐项对照稳定状态下原生 P02、P04、P05 结果。包括 multi 两域、frank 空授权与六个可分配角色。另测 carol 的 query、eve 在 ACTIVE 域的 manageOntology。确认外域角色不进入 Cedar、日志与响应。
-- [ ] 3.5 注入停服、缺表、缺索引、首批可放行但后续页中断及基表复核异常。普通主体与平台管理员均返回 `SERVICE_UNAVAILABLE`，无部分角色进入求值，发现探针、LocalControl 和 Fuseki 调用均为零。
+- [x] 3.1 组合 `build_principal_keys`、`read_principal_grants` 与原生 DAO，按 PK/SK 去重并强一致复核，缺表显式报错。验证删除的候选被跳过，其他有效来源仍可放行，键与内容不一致时终止，无二次索引读取。
+- [x] 3.2 构建每请求只读策略快照，校验 default 和全部必需策略的角色、分区、非空正文及受信摘要。通过原生 Loader 的 DAO 参数使用已校验数据。测试缺失、空白、损坏、错配和校验后变更，核对本次无回源、下次重新校验。
+- [x] 3.3 在复核后投影 GLOBAL 和目标域角色，接入 `evaluate`、请求级上下文和管理诊断 `check`。断言 `viewOntology`、`Namespace`、资源 ID 与 namespace 属性，验证角色去重及探针仅收到获准 UUID。
+- [x] 3.4 用八主体 × 两域的 16 个组合逐项对照稳定状态下原生 P02、P04、P05 结果。包括 multi 两域、frank 空授权与六个可分配角色。另测 carol 的 query、eve 在 ACTIVE 域的 manageOntology。确认外域角色不进入 Cedar、日志与响应。
+- [x] 3.5 注入停服、缺表、缺索引、首批可放行但后续页中断及基表复核异常。普通主体与平台管理员均返回 `SERVICE_UNAVAILABLE`，无部分角色进入求值，发现探针、LocalControl 和 Fuseki 调用均为零。
 
 ## 4. 受控 stdio 入口与错误契约
 
