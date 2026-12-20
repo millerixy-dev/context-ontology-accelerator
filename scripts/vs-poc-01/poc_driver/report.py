@@ -71,6 +71,13 @@ def classify(record: dict[str, Any]) -> str:
     if record.get("matches_product_expectation") is False:
         return ADAPT
 
+    if case_id.startswith("SIG-"):
+        if actual == expected:
+            return DIRECT
+        if record.get("backend") == "B" and expected == "rejected" and actual == "accepted":
+            return ADAPT
+        return BLOCK
+
     if case_id == "F01":
         first = record.get("first_decision") or {}
         stable = record.get("stable_decision") or {}
@@ -190,6 +197,8 @@ def summarize(output: Path, backends: tuple[str, ...] = ("A", "B")) -> dict[str,
             backend_notes.append(f"忽略 {stale_count} 条同键旧记录，仅以最新证据分类")
         if ADAPT in counts:
             backend_notes.append("存在需外围适配项；不得按原生直接复用处理")
+        if any(str(record.get("case_id", "")).startswith("SIG-") and classify(record) == ADAPT for record in latest):
+            backend_notes.append("存储签名差异已单列，不代表 COA 用户获准")
         if BLOCK in counts:
             blocked = [case_id for case_id, values in case_summary.items() if BLOCK in values]
             backend_notes.append(f"存在阻断项：{', '.join(blocked)}")

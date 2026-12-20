@@ -31,7 +31,7 @@
 
 ## 5. 双轮集成验证与交付
 
-- [ ] 5.1 在隔离环境完整执行 A 轮 ExtendDB，复核 P01–P08、F01–F07、P04 与 P05 各 16 个组合及失败证据，记录实际运行命令。
-- [ ] 5.2 用新进程和独立卷运行 B 轮 DynamoDB Local，核对基线、策略、夹具和用例集与 A 轮一致，验证清理后现有环境未改变。
-- [ ] 5.3 提交逐模块复用结论和两轮差异表，给出影响范围、复现步骤、待补适配及阻断项。确认缺轮不算完成，短暂延迟单列为 VS-AUTH-01 C07 输入，写入结论传递至 VS-CONSOLE-02。
-- [ ] 5.4 对照规格逐场景核查脱敏证据，运行 `pnpm exec openspec validate vs-poc-01-local-authorization-compatibility --strict`，确认通过且未改动原生授权和发现契约。
+- [x] 5.1 在隔离环境完整执行 A 轮 ExtendDB，复核 P01–P08、F01–F07、P04 与 P05 各 16 个组合及失败证据，记录实际运行命令。
+- [x] 5.2 用新进程和独立卷运行 B 轮 DynamoDB Local，核对基线、策略、夹具和用例集与 A 轮一致，验证清理后现有环境未改变。
+- [x] 5.3 提交逐模块复用结论和两轮差异表，给出影响范围、复现步骤、待补适配及阻断项。确认缺轮不算完成，短暂延迟单列为 VS-AUTH-01 C07 输入，写入结论传递至 VS-CONSOLE-02。
+- [x] 5.4 对照规格逐场景核查脱敏证据，运行 `pnpm exec openspec validate vs-poc-01-local-authorization-compatibility --strict`，确认通过且未改动原生授权和发现契约。

@@ -55,6 +55,21 @@ def test_classify_decisions_and_product_gap() -> None:
     assert classify(corrupt) == DIRECT
 
 
+def test_classify_signature_difference_for_b() -> None:
+    b_negative = _record(
+        case_id="SIG-B-rejected",
+        backend="B",
+        subject="",
+        domain="",
+        action="",
+        stage="signature",
+        expected="rejected",
+        actual="accepted",
+    )
+    assert classify(b_negative) == ADAPT
+    assert classify(dict(b_negative, backend="A", case_id="SIG-A-rejected")) == BLOCK
+
+
 def test_classify_f01_first_allowed_after_convergence() -> None:
     record = _record(
         case_id="F01",
