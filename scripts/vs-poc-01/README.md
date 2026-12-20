@@ -1,0 +1,63 @@
+# VS-POC-01 验证驱动
+
+按 [设计](../../../openspec/changes/vs-poc-01-local-authorization-compatibility/design.md) 在冻结基线 `9318d98a` 上验证原生授权链。驱动位于工作树之外，原生模块只从基线 venv 导入；开发分支的可编辑安装不会进入验证进程。
+
+## 一次性准备
+
+```bash
+# 1. 基线工作树（已存在则跳过）
+git worktree add --detach ../../vs-poc-01-baseline 9318d98a744f125ad339e912a6de4ccf9a632987
+
+# 2. 基线 venv：只安装 POC 需要的三个包，关闭可编辑安装
+cd ../../vs-poc-01-baseline
+UV_PROJECT_ENVIRONMENT="$PWD/.venv" uv sync --frozen --package coa-common --package coa-serve --package coa-mcp --no-editable
+uv pip install --python "$PWD/.venv/bin/python" pytest
+```
+
+全量 `uv sync --all-packages` 需要 gitignore 的 Smithy 生成物；本驱动只用授权链，不生成它们，以免引入开发分支的改动。
+
+## 每轮运行
+
+凭据由调用进程提供，**不得写入代码、清单或日志**：
+
+```bash
+export VS_POC_ACCESS_KEY_ID=...   # A 轮需以 AKIA 开头，使用 ExtendDB 文档给出的本地示例凭据
+export VS_POC_SECRET_ACCESS_KEY=...
+export RUN_ID=round-a-20261220
+export OUT=../../../.vs-poc-01-evidence/$RUN_ID
+```
+
+A 轮（ExtendDB，回环 18080）：
+
+```bash
+BASE=.venv/bin/python        # 基线工作树中的解释器
+$BASE scripts/vs-poc-01/run.py preflight --backend A
+$BASE scripts/vs-poc-01/run.py backend-up --backend A --run-id "$RUN_ID" --output "$OUT"
+$BASE scripts/vs-poc-01/run.py signature-probe --backend A --run-id "$RUN_ID" --output "$OUT" --expect accepted
+# 换用未登记的 AKIA 凭据再执行一次，期望 rejected
+$BASE scripts/vs-poc-01/run.py signature-probe --backend A --run-id "$RUN_ID" --output "$OUT" --expect rejected
+$BASE scripts/vs-poc-01/run.py backend-down --manifest "$OUT/manifest-A.json"
+```
+
+B 轮的后端别名、端口与卷都不同，命令只需把 `A` 换成 `B`；两轮必须使用新进程与独立 `RUN_ID`。
+
+**后端行为差异（已实测）**
+
+- `extenddb-dev` 每次启动已内置 AWS 文档示例凭据。驱动检测到示例 AKIA 时不再通过环境变量重复注入；同名 AKIA 作为自定义凭据传入会导致容器启动失败。签名负例须换用未登记的 AKIA 凭据。
+- DynamoDB Local 镜像以 uid 1000 运行，命名卷默认为 root 属主。启动前驱动用一次性 root 容器修正卷属主，否则 SQLite 报 `unable to open database file`。
+- 就绪探测使用最小 `ListTables` 请求而非 TCP 端口；JVM 启动期间端口开放但请求会超时。
+- B 轮不校验 SigV4：未登记凭据同样被接受，作为差异证据单独记录，不能推断任何 COA 用户获准。
+
+## 隔离与清理
+
+- 容器以 `vs-poc01-<A|B>-<run-id>` 命名，端口只发布到 `127.0.0.1`；每轮独立命名卷。
+- 启动前记录已有容器和卷；`backend-down` 只删除本轮清单登记过的资源，并核对启动前资源未被删除。VS01 常驻容器、工作树和其他业务数据不受影响。
+- 驱动禁止代理、宿主凭据文件和实例元数据；端点只接受回环地址与当轮端口。配置异常在导入 boto3 前拒绝。
+- 证据按允许字段写 JSONL，自动遮蔽 AKIA、JWT、Bearer 和敏感键；不保存原始容器日志、令牌或完整声明。
+
+## 单测
+
+```bash
+cd scripts/vs-poc-01
+PYTHONPATH=. ../../vs-poc-01-baseline/.venv/bin/python -m pytest tests -q
+```

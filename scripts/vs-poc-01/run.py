@@ -1,0 +1,175 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""VS-POC-01 验证驱动入口。所有原生模块经 poc_driver.runtime 导入。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from poc_driver.backends import (  # noqa: E402
+    assert_existing_unchanged,
+    build_spec,
+    existing_resources,
+    start,
+    stop,
+)
+from poc_driver.config import DEFAULT_BASELINE  # noqa: E402
+from poc_driver.environment import BACKENDS, from_process_env  # noqa: E402
+from poc_driver.evidence import EvidenceWriter, RunManifest  # noqa: E402
+from poc_driver.runtime import prepare  # noqa: E402
+from poc_driver.signature import probe as signature_probe  # noqa: E402
+
+
+def _endpoint(alias: str):
+    if alias not in BACKENDS:
+        raise SystemExit(f"未知后端别名: {alias}")
+    return BACKENDS[alias]
+
+
+def _credentials() -> dict[str, str]:
+    missing = [name for name in ("VS_POC_ACCESS_KEY_ID", "VS_POC_SECRET_ACCESS_KEY") if not os.environ.get(name)]
+    if missing:
+        raise SystemExit("缺少凭据环境变量: " + ", ".join(missing))
+    return {
+        "access_key_id": os.environ["VS_POC_ACCESS_KEY_ID"],
+        "secret_access_key": os.environ["VS_POC_SECRET_ACCESS_KEY"],
+    }
+
+
+def _preflight(args: argparse.Namespace) -> None:
+    endpoint = _endpoint(args.backend)
+    env = from_process_env(endpoint)
+    report = prepare(Path(args.baseline), env, backend_alias=args.backend)
+    print(
+        json.dumps(
+            {
+                "commit": report.commit,
+                "python": report.python,
+                "platform": report.platform,
+                "versions": report.versions,
+                "origins": report.origins,
+                "policy_digests": report.policy_digests,
+                "lock_digest": report.lock_digest,
+                "errors": report.errors,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+
+
+def _backend_up(args: argparse.Namespace) -> None:
+    endpoint = _endpoint(args.backend)
+    from_process_env(endpoint)  # 校验端点与凭据配置，失败时不创建资源
+    spec = build_spec(args.backend, args.run_id)
+    before_containers, before_volumes = existing_resources()
+    output = Path(args.output)
+    output.mkdir(parents=True, exist_ok=True)
+    manifest = RunManifest(
+        run_id=args.run_id,
+        backend=args.backend,
+        before_containers=sorted(before_containers),
+        before_volumes=sorted(before_volumes),
+        path=output / f"manifest-{args.backend}.json",
+    )
+    manifest.save()
+    start(spec, manifest, credentials=_credentials())
+    print(
+        json.dumps(
+            {
+                "run_id": args.run_id,
+                "backend": args.backend,
+                "endpoint": endpoint.url,
+                "container": spec.container,
+                "volume": spec.volume,
+                "image": spec.image,
+                "manifest": str(manifest.path),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+
+
+def _backend_down(args: argparse.Namespace) -> None:
+    data = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+    manifest = RunManifest(
+        run_id=data["run_id"],
+        backend=data["backend"],
+        created=data["created"],
+        before_containers=data.get("before_containers", []),
+        before_volumes=data.get("before_volumes", []),
+        path=Path(args.manifest),
+    )
+    spec = build_spec(manifest.backend, manifest.run_id)
+    stop(spec, manifest)
+    assert_existing_unchanged((set(manifest.before_containers), set(manifest.before_volumes)))
+    print(json.dumps({"cleaned": manifest.run_id, "backend": manifest.backend}, ensure_ascii=False))
+
+
+def _signature(args: argparse.Namespace) -> None:
+    endpoint = _endpoint(args.backend)
+    env = from_process_env(endpoint)
+    report = prepare(Path(args.baseline), env, backend_alias=args.backend)
+    if not report.ok:
+        raise SystemExit("基线预检失败: " + ", ".join(report.errors))
+    credentials = _credentials()
+    result = signature_probe(
+        endpoint_url=endpoint.url,
+        region=env["AWS_REGION"],
+        access_key_id=credentials["access_key_id"],
+        secret_access_key=credentials["secret_access_key"],
+    )
+    output = Path(args.output)
+    writer = EvidenceWriter(output / "signature.jsonl", args.run_id, args.backend)
+    writer.record(
+        f"SIG-{args.backend}-{args.expect}",
+        stage="signature",
+        expected=args.expect,
+        actual=result["outcome"],
+        error_type=result["error_type"],
+        notes=result["error_message"],
+    )
+    print(json.dumps(result, ensure_ascii=False))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="VS-POC-01 本地授权兼容性验证驱动")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    preflight = commands.add_parser("preflight", help="核对基线、依赖与端点，不发起请求")
+    preflight.add_argument("--backend", choices=sorted(BACKENDS), required=True)
+    preflight.add_argument("--baseline", default=str(DEFAULT_BASELINE))
+    preflight.set_defaults(handler=_preflight)
+
+    up = commands.add_parser("backend-up", help="启动本轮后端容器")
+    up.add_argument("--backend", choices=sorted(BACKENDS), required=True)
+    up.add_argument("--run-id", required=True)
+    up.add_argument("--output", required=True)
+    up.set_defaults(handler=_backend_up)
+
+    down = commands.add_parser("backend-down", help="按清单清理本轮资源")
+    down.add_argument("--manifest", required=True)
+    down.set_defaults(handler=_backend_down)
+
+    signature = commands.add_parser("signature-probe", help="记录一次存储签名请求结果")
+    signature.add_argument("--backend", choices=sorted(BACKENDS), required=True)
+    signature.add_argument("--baseline", default=str(DEFAULT_BASELINE))
+    signature.add_argument("--run-id", required=True)
+    signature.add_argument("--output", required=True)
+    signature.add_argument("--expect", choices=("accepted", "rejected"), required=True)
+    signature.set_defaults(handler=_signature)
+
+    args = parser.parse_args()
+    args.handler(args)
+
+
+if __name__ == "__main__":
+    main()
