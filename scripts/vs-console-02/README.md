@@ -61,3 +61,23 @@ bash scripts/vs-console-02/cleanup.sh
 
 只删除本切片拥有的数据：`coa-console-02-namespaces` 全部行、Roles 表两个夹具域分区下的
 四个副本行、状态目录与产物目录。容器、realm 用户、绑定、策略、授权、共享卷一律不动。
+
+## 验收运行（N01–N07）
+
+```bash
+# 1) 本地 API（8913，管理模式；8912 可同时跑只读对照）
+#    见上方「本地 API 启动」；审计写 scripts/vs-console-02/acceptance/out/audit.jsonl
+# 2) 原生控制台（8911）
+cp packages/web-app/runtime-config.local.example.json packages/web-app/runtime-config.local.json
+#    确认 localNamespaceManagement: true
+node scripts/vs-console-01/run-local-web.mjs
+# 3) UI 冒烟 + N01–N07（真实登录，口令经环境变量注入）
+export COA_CONSOLE_PASSWORD="$COA_VSAUTH02_TEST_PASSWORD"
+pnpm --filter coa-web-app exec playwright test -c tests/vs-console-02
+# 4) 服务端驱动用例与证据
+uv run python scripts/vs-console-02/verify_extenddb.py
+```
+
+运行说明：浏览器用例按用例改写 runtime-config（helpers.ts 的 stubRuntimeConfig）
+以切换管理模式，不改动启动器文件；服务重启、进程终止与停库注入由 N05/N06/N07
+驱动脚本控制；所有证据落 acceptance/out/，口令不落盘。

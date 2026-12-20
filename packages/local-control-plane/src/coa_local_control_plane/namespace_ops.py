@@ -39,7 +39,7 @@ from coa_control_plane_server.models.namespace_status import NamespaceStatus
 from coa_mcp.local_auth.service import DENIED, SERVICE_UNAVAILABLE
 from pydantic import ValidationError
 
-from .handlers import OperationError, OperationResult
+from .handlers import OperationError, OperationResult, _jsonable
 from .management import ManagementServices
 from .provisioning import (
     METADATA_SK,
@@ -249,7 +249,9 @@ def _detail_from_record(record: dict[str, Any]) -> dict[str, Any]:
         created_at=str(record.get("createdAt", "")),
         updated_at=record.get("updatedAt"),
     )
-    return detail.model_dump(by_alias=True, exclude_none=True)
+    # ExtendDB returns numbers as Decimal; the JSON response layer cannot
+    # serialize them, so the same normalization the listing applies runs here.
+    return _jsonable(detail.model_dump(by_alias=True, exclude_none=True))
 
 
 def _replay_result(saved_response: dict[str, Any], counters: dict[str, int]) -> OperationResult:

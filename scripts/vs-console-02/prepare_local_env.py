@@ -347,6 +347,37 @@ def write_oidc_config(path: Path) -> None:
     )
 
 
+def ensure_verified_emails(trust_path: Path) -> None:
+    """Give the matrix users verified emails for owner resolution.
+
+    The shared VS-AUTH-01 fixtures bind by subject and carry almost no emails;
+    owner resolution needs exactly one enabled, email-verified principal per
+    address. The update goes through the same validation and atomic save the
+    CLI uses, so a conflicting key would refuse rather than corrupt the file.
+    """
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT / "packages/mcp-server/src"))
+    from coa_mcp.local_auth.identity import PrincipalRecord, TrustConfig, atomic_save, load_config
+
+    config = load_config(trust_path)
+    principals: dict[str, PrincipalRecord] = {}
+    for key, record in config.principals.items():
+        if record.user_id in MATRIX_USERS and not (record.email and record.email_verified):
+            principals[key] = PrincipalRecord(
+                user_id=record.user_id,
+                email=f"{record.user_id}@example.com",
+                email_verified=True,
+                enabled=record.enabled,
+            )
+        else:
+            principals[key] = record
+    updated = TrustConfig(principals=principals, groups=config.groups)
+    if updated.to_dict() != config.to_dict():
+        atomic_save(updated, trust_path)
+        log(f"verified emails ensured for {len(principals)} matrix users")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", default=str(Path(__file__).resolve().parent / "acceptance" / "out"))
@@ -390,6 +421,7 @@ def main() -> None:
     os.environ["COA_VS01_READER_USER"] = g5.READER_USER
     os.environ["COA_VS01_READER_PASSWORD"] = g5.READER_PASSWORD
     trust_path = driver.write_trust_config(module)
+    ensure_verified_emails(trust_path)
     oidc_config_path = output / "oidc-config.json"
     write_oidc_config(oidc_config_path)
     env = driver.cli_env(trust_path)

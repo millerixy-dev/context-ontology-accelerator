@@ -3,14 +3,14 @@
   "principals": {
     "admin": {
       "user_id": "admin",
-      "email": "",
-      "email_verified": false,
+      "email": "admin@example.com",
+      "email_verified": true,
       "enabled": true
     },
     "eve": {
       "user_id": "eve",
-      "email": "",
-      "email_verified": false,
+      "email": "eve@example.com",
+      "email_verified": true,
       "enabled": true
     },
     "alice": {
@@ -21,32 +21,32 @@
     },
     "bob": {
       "user_id": "bob",
-      "email": "",
-      "email_verified": false,
+      "email": "bob@example.com",
+      "email_verified": true,
       "enabled": true
     },
     "carol": {
       "user_id": "carol",
-      "email": "",
-      "email_verified": false,
+      "email": "carol@example.com",
+      "email_verified": true,
       "enabled": true
     },
     "david": {
       "user_id": "david",
-      "email": "",
-      "email_verified": false,
+      "email": "david@example.com",
+      "email_verified": true,
       "enabled": true
     },
     "frank": {
       "user_id": "frank",
-      "email": "",
-      "email_verified": false,
+      "email": "frank@example.com",
+      "email_verified": true,
       "enabled": true
     },
     "multi": {
       "user_id": "multi",
-      "email": "",
-      "email_verified": false,
+      "email": "multi@example.com",
+      "email_verified": true,
       "enabled": true
     }
   },

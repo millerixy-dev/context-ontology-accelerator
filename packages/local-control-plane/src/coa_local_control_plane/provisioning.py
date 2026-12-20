@@ -21,6 +21,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+import structlog
 from coa_common import sanitize_principal_key
 from coa_common.authnz_types import PrincipalType, ResourceType
 from coa_common.dao import DynamoDBDAO
@@ -39,6 +40,10 @@ STATUS_CONFIRMED = "CONFIRMED"
 STATUS_ACTIVE = "ACTIVE"
 
 DOMAIN_ROLE_IDS = ("namespace-owner", "namespace-maintainer", "data-steward", "data-analyst")
+
+# Operational diagnostics for storage faults: the exception TYPE and message
+# never reach the caller, but operators need them to classify an incident.
+logger = structlog.get_logger(__name__)
 
 
 class ProvisioningError(Exception):
@@ -264,6 +269,11 @@ def classify_reservation_failure(deps: ManagementServices, intent: CreateIntent,
     faults never masquerade as name conflicts.
     """
     if not _is_conditional_failure(exc):
+        logger.warning(
+            "reservation_unexpected_fault",
+            fault_type=type(exc).__name__,
+            detail=str(exc)[:200],
+        )
         return ProvisioningError(
             status=503,
             reason="service-unavailable",
@@ -304,7 +314,15 @@ def classify_reservation_failure(deps: ManagementServices, intent: CreateIntent,
 
 
 def _is_conditional_failure(exc: BaseException) -> bool:
-    """True for a DynamoDB conditional-check failure, directly or wrapped."""
+    """True for a transaction-level or single-item conditional failure.
+
+    ExtendDB (like real DynamoDB) reports a cancelled transaction as
+    ``TransactionCanceledException`` with per-item cancellation reasons — a
+    failed ``ConditionCheck``/conditional put among them. Single-item
+    conditional writes surface as ``ConditionalCheckFailedException``. Both
+    mean "the transaction did not apply"; the caller then strong-reads the
+    records to name the conflict precisely.
+    """
     seen: set[int] = set()
     stack: list[BaseException] = [exc]
     while stack:
@@ -312,7 +330,7 @@ def _is_conditional_failure(exc: BaseException) -> bool:
         if id(current) in seen:
             continue
         seen.add(id(current))
-        if type(current).__name__ == "ConditionalCheckFailedException":
+        if type(current).__name__ in {"ConditionalCheckFailedException", "TransactionCanceledException"}:
             return True
         for attached in (current.__cause__, current.__context__):
             if attached is not None:
@@ -578,6 +596,11 @@ def classify_activation_failure(deps: ManagementServices, intent: CreateIntent, 
             reason="request-in-progress",
             message="A request with this identity is still in progress; retry the same request.",
         )
+    logger.warning(
+        "activation_unresolved_fault",
+        fault_type=type(exc).__name__,
+        detail=str(exc)[:200],
+    )
     return ProvisioningError(
         status=503,
         reason="service-unavailable",

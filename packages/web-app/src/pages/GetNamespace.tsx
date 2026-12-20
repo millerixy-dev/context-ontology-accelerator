@@ -205,38 +205,44 @@ export const GetNamespace: React.FC = () => {
                 </StatusIndicator>
               ),
             },
-            {
-              label: t("VKG health"),
-              value: (() => {
-                const vkgHealth = ns.vkgHealth ?? VkgHealthStatus.UNKNOWN;
-                const vkgHealthContent =
-                  ns.vkgHealthReason ?? t(VKG_HEALTH_DESCRIPTIONS[vkgHealth]);
-                return (
-                  <Popover
-                    dismissButton={false}
-                    position="top"
-                    triggerType="text"
-                    header={t("VKG health")}
-                    content={vkgHealthContent}
-                  >
-                    <StatusIndicator
-                      type={
-                        vkgHealth === VkgHealthStatus.HEALTHY
-                          ? "success"
-                          : vkgHealth === VkgHealthStatus.UNAVAILABLE ||
-                              vkgHealth === VkgHealthStatus.DEGRADED
-                            ? "error"
-                            : vkgHealth === VkgHealthStatus.PROVISIONING
-                              ? "in-progress"
-                              : "stopped"
-                      }
-                    >
-                      {localizeVkgHealth(vkgHealth, t)}
-                    </StatusIndicator>
-                  </Popover>
-                );
-              })(),
-            },
+            // Local mode omits the cloud-derived VKG health: the local
+            // detail carries no field with a real source for it.
+            ...(isLocal
+              ? []
+              : [
+                  {
+                    label: t("VKG health"),
+                    value: (() => {
+                      const vkgHealth = ns.vkgHealth ?? VkgHealthStatus.UNKNOWN;
+                      const vkgHealthContent =
+                        ns.vkgHealthReason ?? t(VKG_HEALTH_DESCRIPTIONS[vkgHealth]);
+                      return (
+                        <Popover
+                          dismissButton={false}
+                          position="top"
+                          triggerType="text"
+                          header={t("VKG health")}
+                          content={vkgHealthContent}
+                        >
+                          <StatusIndicator
+                            type={
+                              vkgHealth === VkgHealthStatus.HEALTHY
+                                ? "success"
+                                : vkgHealth === VkgHealthStatus.UNAVAILABLE ||
+                                    vkgHealth === VkgHealthStatus.DEGRADED
+                                  ? "error"
+                                  : vkgHealth === VkgHealthStatus.PROVISIONING
+                                    ? "in-progress"
+                                    : "stopped"
+                            }
+                          >
+                            {localizeVkgHealth(vkgHealth, t)}
+                          </StatusIndicator>
+                        </Popover>
+                      );
+                    })(),
+                  },
+                ]),
             {
               label: t("Sources"),
               value: String(ns.sourceCount ?? 0),
