@@ -511,15 +511,15 @@ def _f05_pagination(writer: EvidenceWriter) -> dict[str, Any]:
     try:
         try:
             module.resolve_profile(
-                user_id="bob",
-                groups=["retail-stewards"],
+                user_id="carol",
+                groups=[],
                 namespace=DOMAINS["R"],
                 email="",
             )
             raw_error = ""
         except Exception as exc:  # 原生链路必须把异常向上抛，不能返回部分角色
             raw_error = type(exc).__name__
-        decision, emf_lines = _decision_with_emf("bob", "R")
+        decision, emf_lines = _decision_with_emf("carol", "R")
     finally:
         module.DynamoDBDAO = original_factory
 
@@ -528,7 +528,7 @@ def _f05_pagination(writer: EvidenceWriter) -> dict[str, Any]:
     ok = bool(raw_error) and not decision["allowed"] and decision["reject_layer"] == "service-unavailable"
     writer.record(
         "F05",
-        subject="bob",
+        subject="carol",
         domain="R",
         stage="pagination-mid-failure",
         expected="deny; no partial result",
