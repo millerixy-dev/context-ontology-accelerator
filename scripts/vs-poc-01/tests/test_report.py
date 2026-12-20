@@ -93,6 +93,18 @@ def test_classify_writes_partial_write_is_blocking() -> None:
     assert classify(dict(p08, actual="error=TransactionCanceledException; new_key_exists=True")) == BLOCK
 
 
+def test_classify_p08_index_state_is_direct() -> None:
+    record = _record(
+        case_id="P08",
+        action="",
+        stage="index-state",
+        expected="isolated test keys visible",
+        actual="{'PrincipalIndex': {'projection': 'ALL', 'items': 1, 'pages': 1}}",
+    )
+    assert classify(record) == DIRECT
+    assert classify(dict(record, actual="{}")) == BLOCK
+
+
 def test_classify_role_policy_probe_and_service_stop() -> None:
     p02 = _record(
         case_id="P02",

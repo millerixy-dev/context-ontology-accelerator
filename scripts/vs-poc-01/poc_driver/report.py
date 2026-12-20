@@ -81,6 +81,19 @@ def classify(record: dict[str, Any]) -> str:
         return DIRECT
 
     if case_id in {"P07", "P08"}:
+        if stage == "index-state":
+            try:
+                observed = ast.literal_eval(actual) if actual.startswith("{") else {}
+            except (SyntaxError, ValueError):
+                observed = {}
+            visible = bool(observed) and all(
+                isinstance(item, dict)
+                and item.get("projection") == "ALL"
+                and int(item.get("items", 0) or 0) > 0
+                and int(item.get("pages", 0) or 0) > 0
+                for item in observed.values()
+            )
+            return DIRECT if visible else BLOCK
         if error_type in {"ConditionalCheckFailedException", "TransactionCanceledException"}:
             readback = record.get("readback") or {}
             partial = "new_key_exists=true" in lowered or "partial" in lowered or readback.get("new_item") is not None
