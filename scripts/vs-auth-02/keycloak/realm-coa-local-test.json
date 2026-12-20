@@ -35,9 +35,9 @@
           "protocolMapper": "oidc-audience-mapper",
           "consentRequired": false,
           "config": {
-            "included.client.audience": "coa-local-api",
-            "access.token": "true",
-            "id.token": "false"
+            "included.custom.audience": "coa-local-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
           }
         },
         {
@@ -46,10 +46,11 @@
           "protocolMapper": "oidc-hardcoded-claim-mapper",
           "consentRequired": false,
           "config": {
+            "claim.name": "coa_token_use",
             "claim.value": "access",
-            "claim.jsonType": "String",
-            "access.token": "true",
-            "id.token": "false"
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
           }
         }
       ]
@@ -77,9 +78,9 @@
           "protocolMapper": "oidc-audience-mapper",
           "consentRequired": false,
           "config": {
-            "included.client.audience": "coa-local-api",
-            "access.token": "true",
-            "id.token": "false"
+            "included.custom.audience": "coa-local-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
           }
         },
         {
@@ -88,10 +89,11 @@
           "protocolMapper": "oidc-hardcoded-claim-mapper",
           "consentRequired": false,
           "config": {
+            "claim.name": "coa_token_use",
             "claim.value": "access",
-            "claim.jsonType": "String",
-            "access.token": "true",
-            "id.token": "false"
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
           }
         }
       ]
@@ -121,8 +123,5 @@
       {"name": "offline_access"},
       {"name": "uma_authorization"}
     ]
-  },
-  "scopeMappings": {
-    "clientScopeMappings": {}
   }
 }

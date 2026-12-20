@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import threading
@@ -307,3 +308,22 @@ class TestHttpShell:
         probe, _service, _store, _fetch = _probe(tmp_path)
         with pytest.raises(ValueError):
             VerifyProbeServer(probe, host="0.0.0.0")
+
+    def test_audit_sink_receives_sanitized_records(self, tmp_path: Path) -> None:
+        probe, _service, _store, _fetch = _probe(tmp_path)
+        received: list[Any] = []
+        server = VerifyProbeServer(probe, port=0, audit_sink=received.append)
+        base = f"http://127.0.0.1:{server.port}"
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with contextlib.suppress(urllib.error.HTTPError):  # rejected without credentials
+                urllib.request.urlopen(f"{base}/_verify/namespaces/{RETAIL}")
+        finally:
+            server.shutdown()
+        assert len(received) == 1
+        audit = received[0]
+        serialized = json.dumps(audit.__dict__)
+        assert audit.status == 401
+        assert audit.reject_layer == "authentication-failed"
+        assert "Bearer" not in serialized and "eyJ" not in serialized

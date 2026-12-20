@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "principals": {
+    "bob": {
+      "user_id": "bob",
+      "email": "vs-auth02-acceptance@coa-local.invalid",
+      "email_verified": true,
+      "enabled": true
+    },
+    "carol": {
+      "user_id": "carol",
+      "email": "carol@coa-local.invalid",
+      "email_verified": true,
+      "enabled": true
+    }
+  },
+  "groups": {
+    "retail-stewards": {
+      "name": "retail-stewards",
+      "enabled": true,
+      "members": [
+        "bob"
+      ]
+    }
+  }
+}

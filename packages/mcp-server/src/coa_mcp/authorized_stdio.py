@@ -27,7 +27,7 @@ from coa_ontology.local.control import validate_public_uuid
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
-from .contracts import DescribeSchemaToolResult, semantic_error_result
+from .contracts import DescribeSchemaToolResult, ErrorCode, semantic_error_result
 from .local_auth.identity import (
     IdentityProvider,
     IdentityUnavailableError,
@@ -152,7 +152,7 @@ def build_server(
             probe_calls=decision.probe_calls,
         )
         if not decision.allowed:
-            code = "SERVICE_UNAVAILABLE" if decision.code == SERVICE_UNAVAILABLE else "NAMESPACE_UNAVAILABLE"
+            code: ErrorCode = "SERVICE_UNAVAILABLE" if decision.code == SERVICE_UNAVAILABLE else "NAMESPACE_UNAVAILABLE"
             _AUDIT.info(json.dumps(record.as_dict()))
             return semantic_error_result(code, correlation_id=correlation_id)
 

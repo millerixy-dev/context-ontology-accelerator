@@ -12,11 +12,13 @@ stack traces. This path is not part of Smithy, the web app or MCP routing.
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -70,7 +72,7 @@ class VerifyProbe:
         validator: LocalAccessTokenValidator,
         authorization_service: AuthorizationService,
         binding_store_factory: Callable[[], Any],
-        identity_config_path: str | Any,
+        identity_config_path: Path,
         allowed_namespaces: frozenset[str],
         allowed_clients: frozenset[str] | None = None,
         request_id_factory: Callable[[], str] | None = None,
@@ -241,11 +243,24 @@ class VerifyProbe:
 class VerifyProbeServer:
     """Loopback-only HTTP shell around one VerifyProbe instance."""
 
-    def __init__(self, probe: VerifyProbe, *, host: str = "127.0.0.1", port: int = 0) -> None:
-        """Bind to loopback only; port 0 picks a free local port."""
+    def __init__(
+        self,
+        probe: VerifyProbe,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        audit_sink: Callable[[ProbeAudit], None] | None = None,
+    ) -> None:
+        """Bind to loopback only; port 0 picks a free local port.
+
+        ``audit_sink`` receives every :class:`ProbeAudit` exactly once after
+        the response has been produced, so callers can persist sanitized
+        evidence without changing the HTTP behavior.
+        """
         if host not in ("127.0.0.1", "::1", "localhost"):
             raise ValueError("probe server must bind to loopback")
         self._probe = probe
+        self._audit_sink = audit_sink
         self._httpd = ThreadingHTTPServer((host, port), self._handler_class())
 
     @property
@@ -264,6 +279,7 @@ class VerifyProbeServer:
 
     def _handler_class(self) -> type[BaseHTTPRequestHandler]:
         probe = self._probe
+        audit_sink = self._audit_sink
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802
@@ -276,10 +292,14 @@ class VerifyProbeServer:
                 header = (
                     auth_headers[0] if len(auth_headers) == 1 else "\x00duplicate" if len(auth_headers) > 1 else None
                 )
-                status, body, _audit = probe.handle(
+                status, body, audit = probe.handle(
                     authorization_header=header,
                     raw_namespace_id=raw_id,
                 )
+                if audit_sink is not None:
+                    # evidence persistence must never change the response
+                    with contextlib.suppress(Exception):
+                        audit_sink(audit)
                 self._respond(status, body)
 
             def _respond(self, status: int, body: dict[str, Any]) -> None:

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defineConfig } from "@playwright/test";
+import { fileURLToPath } from "node:url";
 
 /**
  * Standalone Playwright configuration for the VS-AUTH-02 local OIDC
@@ -16,8 +17,11 @@ const keycloakIssuer =
   process.env.COA_VSAUTH02_ISSUER ?? "http://127.0.0.1:8081/realms/coa-local-test";
 const probeBaseURL = process.env.COA_VSAUTH02_PROBE_URL ?? "http://127.0.0.1:8903";
 
+// The web app is an ES module, so this config cannot rely on __dirname.
+const testDir = fileURLToPath(new URL(".", import.meta.url));
+
 export default defineConfig({
-  testDir: __dirname,
+  testDir,
   testMatch: /.*\.pw\.ts/,
   fullyParallel: false,
   workers: 1,
