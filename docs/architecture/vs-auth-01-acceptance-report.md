@@ -1,6 +1,6 @@
 # VS-AUTH-01 本地授权验收报告
 
-依据 [VS-AUTH-01 设计](../../openspec/changes/vs-auth-01-local-authorization/design.md) 与[本地授权设计第 6 节验收计划](./coa-oss-local-authorization.md#6-验收计划) 的 A–F 组逐项验收。实施覆盖 24 项任务（6 组全部勾选）；每项结论标注证据来源：单测（`packages/mcp-server/tests/unit/`）、驱动（`scripts/vs-auth-01/run_group5.py` 产物 `/tmp/vs-auth01-g5/evidence.jsonl`，运行号 `g5-live-20261220`）。
+依据 [VS-AUTH-01 设计（已归档）](../../openspec/changes/archive/2026-12-20-vs-auth-01-local-authorization/design.md) 与[本地授权设计第 6 节验收计划](./coa-oss-local-authorization.md#6-验收计划) 的 A–F 组逐项验收。实施覆盖 24 项任务（6 组全部勾选）；每项结论标注证据来源：单测（`packages/mcp-server/tests/unit/`）、驱动（`scripts/vs-auth-01/run_group5.py` 产物 `/tmp/vs-auth01-g5/evidence.jsonl`，运行号 `g5-live-20261220`）。
 
 ## 1. 结论
 

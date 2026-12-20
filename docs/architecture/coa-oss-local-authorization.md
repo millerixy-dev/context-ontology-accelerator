@@ -2,7 +2,7 @@
 
 [权限体系开发规划](./coa-oss-authorization-plan.md) · [原生 COA 权限体系](./coa-native-authorization.md)
 
-**状态**　方案 C 设计草案，已按 [VS-POC-01 兼容性报告](./vs-poc-01-compatibility-report.md)收敛复用边界，并创建 OpenSpec 变更 [`vs-auth-01-local-authorization`](../../openspec/changes/vs-auth-01-local-authorization/)。优先使用 ExtendDB；DynamoDB Local 仅用于 POC 对照。本切片用真实 stdio 和 Fuseki 验证首选端通过的授权路径。
+**状态**　方案 C 设计草案，已按 [VS-POC-01 兼容性报告](./vs-poc-01-compatibility-report.md)收敛复用边界，并已实施归档为 OpenSpec 变更 [`vs-auth-01-local-authorization`](../../openspec/changes/archive/2026-12-20-vs-auth-01-local-authorization/)（[验收报告](./vs-auth-01-acceptance-report.md)）。现行能力以主规格 [`local-identity`](../../openspec/specs/local-identity/spec.md)、[`local-role-management`](../../openspec/specs/local-role-management/spec.md)、[`cedar-authorization`](../../openspec/specs/cedar-authorization/spec.md) 为准。优先使用 ExtendDB；DynamoDB Local 仅用于 POC 对照。本切片用真实 stdio 和 Fuseki 验证首选端通过的授权路径。
 
 **架构决策**　将权限后端设计为与访问协议无关的进程内服务。每次调用显式传入可信身份、服务端确定的动作和目标 Namespace UUID。各入口的身份与资源边界见[本地权限架构](./coa-oss-authorization-plan.md#本地权限架构)。VS-AUTH-01 通过受控 stdio 入口验证这套决策，后续 HTTP MCP 和 Web API 接入同一套授权接口。
 
@@ -274,5 +274,5 @@ C02 与 C03 分别验证用户授权和进程绑定。为证明 C02 中 Cedar �
 
 工作量在 VS-POC-01 确认复用边界后重估。
 
-OpenSpec 变更 [`vs-auth-01-local-authorization`](../../openspec/changes/vs-auth-01-local-authorization/) 已创建。新增 `local-identity`、`local-role-management`、`cedar-authorization` 三项规格，扩展 `ontology-discovery` 的受控入口场景。实施时将上述验收编号映射到任务与测试。
+OpenSpec 变更 [`vs-auth-01-local-authorization`](../../openspec/changes/archive/2026-12-20-vs-auth-01-local-authorization/) 已实施并归档（2026-12-20）。新增 `local-identity`、`local-role-management`、`cedar-authorization` 三项主规格，扩展 `ontology-discovery` 的受控入口场景。上述验收编号 A–F 已逐项映射到任务与测试，结论见[验收报告](./vs-auth-01-acceptance-report.md)。
 
