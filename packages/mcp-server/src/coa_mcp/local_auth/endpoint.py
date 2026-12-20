@@ -34,6 +34,7 @@ DEFAULT_PORT = 18080
 DEFAULT_ENDPOINT = f"http://127.0.0.1:{DEFAULT_PORT}"
 DEFAULT_ROLES_TABLE = "coa-poc-roles"
 DEFAULT_RRM_TABLE = "coa-poc-resource-role-mappings"
+DEFAULT_BINDING_TABLE = "coa-poc-oidc-bindings"
 DEFAULT_REGION = "us-east-1"
 
 
@@ -48,6 +49,7 @@ class EndpointConfig:
     rrm_table: str
     access_key_id: str
     secret_access_key: str
+    binding_table: str = DEFAULT_BINDING_TABLE
 
 
 def _env(name: str, default: str = "") -> str:
@@ -64,6 +66,7 @@ def from_process_env() -> EndpointConfig:
         rrm_table=_env("COA_AUTH_RRM_TABLE", DEFAULT_RRM_TABLE),
         access_key_id=_env("COA_AUTH_ACCESS_KEY_ID"),
         secret_access_key=_env("COA_AUTH_SECRET_ACCESS_KEY"),
+        binding_table=_env("COA_AUTH_OIDC_BINDING_TABLE", DEFAULT_BINDING_TABLE),
     )
 
 
@@ -75,6 +78,8 @@ def validate(config: EndpointConfig) -> list[str]:
             errors.append(f"missing:{name}")
     if config.roles_table and config.roles_table == config.rrm_table:
         errors.append("table_names_not_distinct")
+    if config.binding_table and config.binding_table in {config.roles_table, config.rrm_table}:
+        errors.append("binding_table_name_conflict")
 
     parsed = urlparse(config.url)
     if parsed.scheme != "http":

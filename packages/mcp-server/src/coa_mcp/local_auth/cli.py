@@ -15,9 +15,12 @@ from typing import Any
 from . import endpoint, fixtures, identity
 from .fixtures import GrantSpec
 from .grants import GrantAdmin, principal_key_for
+from .oidc_binding import BindingStore, ensure_binding_table
+from .oidc_config import load_trusted_config
 from .table_bootstrap import ensure_tables
 
 DEFAULT_TRUST_CONFIG = "coa-auth-trust.json"
+DEFAULT_OIDC_TRUST_CONFIG = "coa-auth-oidc-trust.json"
 
 
 def _seed_dir() -> Path:
@@ -86,6 +89,66 @@ def _serialize(item: dict[str, str]) -> dict[str, dict[str, str]]:
 def _setup_admin(config: endpoint.EndpointConfig) -> GrantAdmin:
     endpoint.install(config)
     return GrantAdmin(_client(), config.rrm_table, registered_domains=frozenset(fixtures.DOMAINS.values()))
+
+
+def _binding_dao(config: endpoint.EndpointConfig) -> Any:
+    """Build one binding-table DAO on the installed endpoint; never share across requests."""
+    from coa_common.aws_config import sync_boto_config
+    from coa_common.dao import DynamoDBDAO
+
+    return DynamoDBDAO(config.binding_table, region=os.environ["AWS_REGION"], config=sync_boto_config())
+
+
+def oidc_init(config: endpoint.EndpointConfig) -> dict[str, Any]:
+    """Initialize only the OIDC binding table; roles, policies and grants stay untouched."""
+    endpoint.install(config)
+    client = _client()
+    status = ensure_binding_table(
+        client,
+        config.binding_table,
+        forbidden_names=frozenset({config.roles_table, config.rrm_table}),
+    )
+    return {
+        "binding_table": config.binding_table,
+        "status": status,
+        "roles_table_untouched": config.roles_table,
+        "rrm_table_untouched": config.rrm_table,
+    }
+
+
+def oidc_bind(args: argparse.Namespace, config: endpoint.EndpointConfig) -> dict[str, Any]:
+    """Bind one verified external identity to an enabled local principal."""
+    endpoint.install(config)
+    trusted = load_trusted_config(Path(args.oidc_config))
+    issuer_cfg = trusted.issuer_config(args.issuer)
+    if issuer_cfg is None:
+        raise ValueError(f"issuer is not in the trusted configuration: {args.issuer}")
+    if not args.subject or not args.subject.strip():
+        raise ValueError("subject must be a non-empty string")
+
+    trust = _load_trust()
+    record = trust.principals.get(args.user_id)
+    if record is None:
+        raise ValueError(f"unknown local principal: {args.user_id}")
+    if not record.enabled:
+        raise ValueError(f"local principal is disabled: {args.user_id}")
+
+    store = BindingStore(_binding_dao(config))
+    binding, idempotent = store.bind(
+        issuer=args.issuer,
+        subject=args.subject,
+        principal_id=args.user_id,
+        bound_by=args.operator,
+    )
+    return {
+        "issuer": binding.issuer,
+        "subject": binding.subject,
+        "principal_id": binding.principal_id,
+        "bound_by": binding.bound_by,
+        "created_at": binding.created_at,
+        "idempotent": idempotent,
+        "binding_table": config.binding_table,
+    }
 
 
 def user_add(args: argparse.Namespace) -> dict[str, Any]:
@@ -248,6 +311,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("init", help="initialize tables, policies and grants")
 
+    oidc = sub.add_parser("oidc", help="manage external OIDC identity bindings").add_subparsers(
+        dest="oidc_command", required=True
+    )
+    oidc.add_parser("init", help="initialize the OIDC binding table only (roles, policies and grants untouched)")
+    oidc_bind_p = oidc.add_parser(
+        "bind", help="bind a verified external identity to a local principal (trusted operators only)"
+    )
+    oidc_bind_p.add_argument("--issuer", required=True)
+    oidc_bind_p.add_argument("--subject", required=True)
+    oidc_bind_p.add_argument("--user-id", required=True)
+    oidc_bind_p.add_argument("--operator", required=True)
+    oidc_bind_p.add_argument("--oidc-config", default=DEFAULT_OIDC_TRUST_CONFIG)
+
     user = sub.add_parser("user", help="manage principals").add_subparsers(dest="user_command", required=True)
     user_add_p = user.add_parser("add", help="add or update a principal")
     user_add_p.add_argument("--user-id", required=True)
@@ -299,6 +375,8 @@ def main(argv: list[str] | None = None) -> None:
     result: dict[str, Any]
     if args.command == "init":
         result = init(config)
+    elif args.command == "oidc":
+        result = oidc_init(config) if args.oidc_command == "init" else oidc_bind(args, config)
     elif args.command == "user":
         if args.user_command == "add":
             result = user_add(args)
