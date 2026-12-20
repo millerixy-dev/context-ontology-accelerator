@@ -112,6 +112,7 @@ def decision_once(
     grant_error = module.GrantResolutionError
     namespace_id = namespace_id or DOMAINS[domain]
     reject_layer = ""
+    error_type = ""
     allowed = False
     visibility: dict[str, bool] = {}
     try:
@@ -127,15 +128,17 @@ def decision_once(
         if allowed and probe is not None:
             probe.discover(namespace_id)
     except grant_error as exc:
-        message = str(exc)
-        reject_layer = classify_rejection(message)
+        error_type = type(exc).__name__
+        reject_layer = classify_rejection(str(exc))
     except Exception as exc:
-        reject_layer = f"error:{type(exc).__name__}"
+        error_type = type(exc).__name__
+        reject_layer = f"error:{error_type}"
     return {
         "allowed": allowed,
         "reject_layer": reject_layer,
         "probe_calls": len(probe.calls) if probe is not None else 0,
         "visibility": visibility,
+        "error_type": error_type,
     }
 
 

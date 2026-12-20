@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from poc_driver import authz as authz_module  # noqa: E402
 from poc_driver import faults as faults_module  # noqa: E402
 from poc_driver import p01 as p01_module  # noqa: E402
+from poc_driver import watcher as watcher_module  # noqa: E402
 from poc_driver import writes as writes_module  # noqa: E402
 from poc_driver.backends import (  # noqa: E402
     assert_existing_unchanged,
@@ -183,6 +184,26 @@ def _decision_cmd(args: argparse.Namespace) -> None:
     print(json.dumps(redact(result), ensure_ascii=False))
 
 
+def _decision_watcher(args: argparse.Namespace) -> None:
+    endpoint = _endpoint(args.backend)
+    report = prepare(Path(args.baseline), from_process_env(endpoint), backend_alias=args.backend)
+    if not report.ok:
+        raise SystemExit("基线预检失败: " + ", ".join(report.errors))
+    result = watcher_module.serve(
+        ready=Path(args.ready),
+        trigger=Path(args.trigger),
+        result=Path(args.result),
+        subject=args.subject,
+        domain=args.domain,
+        decide=lambda subject, domain: authz_module.decision_once(
+            next(item for item in authz_module.PRINCIPALS if item.alias == subject),
+            domain,
+            probe=authz_module.Probe(),
+        ),
+    )
+    print(json.dumps(redact(result), ensure_ascii=False))
+
+
 def _faults(args: argparse.Namespace) -> None:
     endpoint = _endpoint(args.backend)
     report = prepare(Path(args.baseline), from_process_env(endpoint), backend_alias=args.backend)
@@ -272,6 +293,18 @@ def main() -> None:
     decision.add_argument("--subject", required=True)
     decision.add_argument("--domain", choices=sorted(DOMAINS), required=True)
     decision.set_defaults(handler=_decision_cmd)
+
+    watch = commands.add_parser("decision-watcher", help="预启动就绪后按信号执行单次决策")
+    watch.add_argument("--backend", choices=sorted(BACKENDS), required=True)
+    watch.add_argument("--baseline", default=str(DEFAULT_BASELINE))
+    watch.add_argument("--run-id", required=True)
+    watch.add_argument("--output", required=True)
+    watch.add_argument("--subject", required=True)
+    watch.add_argument("--domain", choices=sorted(DOMAINS), required=True)
+    watch.add_argument("--ready", required=True)
+    watch.add_argument("--trigger", required=True)
+    watch.add_argument("--result", required=True)
+    watch.set_defaults(handler=_decision_watcher)
 
     report_cmd = commands.add_parser("report", help="汇总两轮脱敏证据")
     report_cmd.add_argument("--output", required=True)

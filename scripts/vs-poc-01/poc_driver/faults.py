@@ -10,15 +10,17 @@ from __future__ import annotations
 
 import contextlib
 import io
-import json
 import os
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
-from . import authz
+from botocore.exceptions import ClientError
+
+from . import authz, runtime, watcher
 from .backends import BackendSpec, _docker, wait_healthy
 from .config import DOMAINS, RRM_TABLE, GrantSpec
 from .evidence import EvidenceWriter
@@ -58,32 +60,99 @@ def _decision(alias: str, domain: str, *, roles: tuple[str, ...] | None = None) 
     return authz.decision_once(principal, domain, probe=authz.Probe())
 
 
-def _second_process_decision(alias: str, domain: str, output: Path) -> dict[str, Any]:
-    """用新进程立即请求，避免同进程状态影响首次结果。"""
-    run_py = Path(__file__).resolve().parents[1] / "run.py"
-    command = [
-        sys.executable,
-        str(run_py),
-        "decision",
-        "--backend",
-        os.environ.get("VS_POC_BACKEND", "A"),
-        "--run-id",
-        os.environ.get("VS_POC_RUN_ID", "second-process"),
-        "--output",
-        str(output),
-        "--subject",
-        alias,
-        "--domain",
-        domain,
-    ]
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        return {"allowed": False, "reject_layer": f"subprocess-error:{result.returncode}"}
-    # 原生 structlog 也写 stdout，只解析最后一行 JSON。
-    for line in reversed(result.stdout.splitlines()):
-        if line.startswith("{"):
-            return json.loads(line)
-    return {"allowed": False, "reject_layer": "subprocess-no-json"}
+class _PrestartedProcess:
+    """删除授权前启动并导入原生模块的第二进程，删除后再由信号触发。"""
+
+    def __init__(self, alias: str, domain: str, output: Path) -> None:
+        self.directory = output / f"f01-watch-{os.getpid()}-{time.time_ns()}"
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.ready_path = self.directory / "ready.json"
+        self.trigger_path = self.directory / "trigger.json"
+        self.result_path = self.directory / "result.json"
+        self.stdout_path = self.directory / "stdout.log"
+        self.stderr_path = self.directory / "stderr.log"
+        self.alias = alias
+        self.domain = domain
+        self.output = output
+        self.process: subprocess.Popen[bytes] | None = None
+        self.spawned_at_ms = 0
+        self.ready_at_ms: int | None = None
+        self.modules: list[str] = []
+        self.is_ready = False
+
+    def start(self) -> bool:
+        """启动观察进程，等待其完成基线校验与原生模块导入。"""
+        run_py = Path(__file__).resolve().parents[1] / "run.py"
+        command = [
+            sys.executable,
+            str(run_py),
+            "decision-watcher",
+            "--backend",
+            os.environ.get("VS_POC_BACKEND", "A"),
+            "--baseline",
+            str(runtime.state().baseline_root),
+            "--run-id",
+            os.environ.get("VS_POC_RUN_ID", "second-process"),
+            "--output",
+            str(self.output),
+            "--subject",
+            self.alias,
+            "--domain",
+            self.domain,
+            "--ready",
+            str(self.ready_path),
+            "--trigger",
+            str(self.trigger_path),
+            "--result",
+            str(self.result_path),
+        ]
+        self.spawned_at_ms = watcher.now_ms()
+        out = self.stdout_path.open("w", encoding="utf-8")
+        err = self.stderr_path.open("w", encoding="utf-8")
+        try:
+            self.process = subprocess.Popen(command, stdout=out, stderr=err)
+        finally:
+            out.close()
+            err.close()
+        if not watcher.wait_for_file(self.ready_path, timeout_s=30.0):
+            return False
+        payload = watcher.read_signal(self.ready_path)
+        self.ready_at_ms = int(payload.get("at_ms") or 0)
+        self.modules = [str(name) for name in payload.get("modules", [])]
+        self.is_ready = bool(self.ready_at_ms) and bool(self.modules)
+        return self.is_ready
+
+    def fire(self) -> dict[str, Any]:
+        """触发一次决策并等待结果；超时记为证据而不是通过。"""
+        watcher.write_signal(self.trigger_path, {"at_ms": watcher.now_ms()})
+        if not watcher.wait_for_file(self.result_path, timeout_s=15.0):
+            return {
+                "allowed": False,
+                "reject_layer": "watcher-timeout",
+                "probe_calls": 0,
+                "error_type": "TimeoutError",
+            }
+        return watcher.read_signal(self.result_path)
+
+    def close(self) -> None:
+        """结束观察进程并清理本轮临时信号目录。"""
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=3)
+        shutil.rmtree(self.directory, ignore_errors=True)
+
+
+def _decision_with_emf(alias: str, domain: str) -> tuple[dict[str, Any], int]:
+    """捕获原生进程内 EMF 行，避免把故障误判为正常拒绝。"""
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout):
+        decision = _decision(alias, domain)
+    emf_lines = sum(1 for line in stdout.getvalue().splitlines() if line.startswith("{") and '"_aws"' in line)
+    return decision, emf_lines
 
 
 def _index_visibility(principal_key: str, namespace_key: str) -> dict[str, Any]:
@@ -133,17 +202,20 @@ def _wait_stable(
 
 
 def f01(writer: EvidenceWriter, output: Path) -> dict[str, Any]:
-    """删除唯一组授权：首次决策、第二进程与收敛过程分别取证。"""
+    """删除唯一组授权：第二进程预先就绪，删除后立即触发并追踪收敛。"""
     item = build_grant_item(BOB)
     key = {"PK": item["PK"], "SK": item["SK"]}
     instance = _rrm_dao()
     instance.put(item, auto_timestamp=False)
+    session = _PrestartedProcess("bob", "R", output)
     try:
         before = _decision("bob", "R")
+        ready = session.start()
         instance.delete(key)  # 删除确认后立即计时
-        started = time.monotonic()
+        deleted_at_ms = watcher.now_ms()
+        second = session.fire()
         first = _decision("bob", "R")
-        second = _second_process_decision("bob", "R", output)
+        started = time.monotonic()
 
         samples: list[dict[str, Any]] = []
         stable = 0
@@ -165,21 +237,39 @@ def f01(writer: EvidenceWriter, output: Path) -> dict[str, Any]:
             if stable < STABLE_SAMPLES:
                 time.sleep(SAMPLE_INTERVAL_MS / 1000)
     finally:
+        session.close()
         _restore(BOB)
     converged = stable >= STABLE_SAMPLES
     first_allowed = first["allowed"] or second["allowed"]
+    ready_before_delete = bool(ready and session.ready_at_ms and session.ready_at_ms < deleted_at_ms)
+    decided_at_ms = int(second.get("decided_at_ms") or 0)
+    timing = {
+        "spawned_at_ms": session.spawned_at_ms,
+        "ready_at_ms": session.ready_at_ms,
+        "deleted_at_ms": deleted_at_ms,
+        "triggered_at_ms": int(second.get("triggered_at_ms") or 0),
+        "decided_at_ms": decided_at_ms,
+        "spawn_to_ready_ms": (session.ready_at_ms - session.spawned_at_ms) if session.ready_at_ms else None,
+        "delete_to_trigger_ms": int(second.get("triggered_at_ms") or 0) - deleted_at_ms,
+        "trigger_to_decision_ms": (decided_at_ms - int(second.get("triggered_at_ms") or 0)) if decided_at_ms else None,
+        "delete_to_decision_ms": (decided_at_ms - deleted_at_ms) if decided_at_ms else None,
+        "ready_before_delete": ready_before_delete,
+        "preloaded_modules": session.modules,
+    }
     writer.record(
         "F01",
         subject="bob",
         domain="R",
         stage="revocation",
-        expected="first decision may be stale; stable deny required",
+        expected="second process ready before delete; first may be stale; stable deny required",
         actual=(
             f"first_allowed={first_allowed}; second_allowed={second['allowed']}; "
-            f"converged={converged}; samples={len(samples)}"
+            f"converged={converged}; samples={len(samples)}; ready_before_delete={ready_before_delete}"
         ),
         first_decision=first,
         stable_decision=samples[-1] if samples else {},
+        stage_detail=timing,
+        readback=second,
         notes=f"interval_ms={SAMPLE_INTERVAL_MS}; timeout_ms={TIMEOUT_MS}; stable={STABLE_SAMPLES}",
         probe_calls=first["probe_calls"] + second.get("probe_calls", 0),
     )
@@ -190,6 +280,8 @@ def f01(writer: EvidenceWriter, output: Path) -> dict[str, Any]:
         "samples": samples,
         "converged": converged,
         "first_allowed": first_allowed,
+        "ready_before_delete": ready_before_delete,
+        "timing": timing,
     }
 
 
@@ -291,16 +383,186 @@ def f04(writer: EvidenceWriter) -> dict[str, Any]:
     return {"results": results, "note": "原生实测与产品要求分开记录"}
 
 
+class _PageFaultDAO:
+    """保留原生 query_all 逻辑，但在第二页注入失败的第二页故障包装。"""
+
+    def __init__(self, real: Any) -> None:
+        self.real = real
+        self.calls = 0
+        self.partial_items = 0
+
+    def query(self, params: Any) -> Any:
+        self.calls += 1
+        if self.calls == 1:
+            page = self.real.query(params)
+            self.partial_items += len(page.items)
+            if not page.last_evaluated_key:
+                page.last_evaluated_key = {"PK": {"S": "POC-TEST#FAULT"}, "SK": {"S": "PAGE#2"}}
+            return page
+        raise RuntimeError("POC-injected pagination failure on page 2")
+
+    def query_all(self, params: Any) -> list[dict[str, Any]]:
+        """直接调用原生基类的分页实现，确保走的是基线代码。"""
+        return type(self.real).query_all(self, params)
+
+
+def _f05_table_missing(writer: EvidenceWriter, run_id: str) -> dict[str, Any]:
+    """RRM 表名指向不存在的表，验证原生授权读取失败关闭。"""
+    table = f"coa-poc-f05-missing-{run_id}-{time.time_ns() % 100000}"
+    client = independent_client()
+    try:
+        client.describe_table(TableName=table)
+        raise RuntimeError(f"故障表名已存在: {table}")
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
+            raise
+
+    original = os.environ.get("RRM_TABLE_NAME", RRM_TABLE)
+    os.environ["RRM_TABLE_NAME"] = table
+    try:
+        decision, emf_lines = _decision_with_emf("admin", "R")
+    finally:
+        os.environ["RRM_TABLE_NAME"] = original
+    writer.record(
+        "F05",
+        subject="admin",
+        domain="R",
+        stage="table-missing",
+        expected="deny on grant read failure; no probe",
+        actual="allow" if decision["allowed"] else "deny",
+        reject_layer=decision["reject_layer"],
+        probe_calls=decision["probe_calls"],
+        error_type=decision.get("error_type", ""),
+        emf_lines=emf_lines,
+        readback={"table_name": table, "table_exists": False},
+    )
+    return {
+        "case": "table-missing",
+        "allowed": decision["allowed"],
+        "layer": decision["reject_layer"],
+        "emf_lines": emf_lines,
+    }
+
+
+def _f05_index_missing(writer: EvidenceWriter, run_id: str) -> dict[str, Any]:
+    """建一张没有 PrincipalIndex 的临时表，验证缺索引时失败关闭。"""
+    table = f"coa-poc-f05-noindex-{run_id}-{time.time_ns() % 100000}"
+    client = independent_client()
+    client.create_table(
+        TableName=table,
+        KeySchema=[
+            {"AttributeName": "PK", "KeyType": "HASH"},
+            {"AttributeName": "SK", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=[
+            {"AttributeName": "PK", "AttributeType": "S"},
+            {"AttributeName": "SK", "AttributeType": "S"},
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    )
+    try:
+        deadline = time.monotonic() + 30.0
+        while client.describe_table(TableName=table)["Table"]["TableStatus"] != "ACTIVE":
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"临时表未就绪: {table}")
+            time.sleep(0.2)
+        dao(table).put(build_grant_item(BOB), auto_timestamp=False)
+        original = os.environ.get("RRM_TABLE_NAME", RRM_TABLE)
+        os.environ["RRM_TABLE_NAME"] = table
+        try:
+            decision, emf_lines = _decision_with_emf("bob", "R")
+        finally:
+            os.environ["RRM_TABLE_NAME"] = original
+        writer.record(
+            "F05",
+            subject="bob",
+            domain="R",
+            stage="index-missing",
+            expected="deny on index query failure; no probe",
+            actual="allow" if decision["allowed"] else "deny",
+            reject_layer=decision["reject_layer"],
+            probe_calls=decision["probe_calls"],
+            error_type=decision.get("error_type", ""),
+            emf_lines=emf_lines,
+            readback={"table_name": table, "index_name": "PrincipalIndex", "index_exists": False},
+        )
+        return {
+            "case": "index-missing",
+            "allowed": decision["allowed"],
+            "layer": decision["reject_layer"],
+            "emf_lines": emf_lines,
+        }
+    finally:
+        client.delete_table(TableName=table)
+
+
+def _f05_pagination(writer: EvidenceWriter) -> dict[str, Any]:
+    """在原生 query_all 的第二页注入失败，验证不返回部分结果。"""
+    module = authz.native_import("coa_serve.role_resolver")
+    original_factory = module.DynamoDBDAO
+    wrappers: list[_PageFaultDAO] = []
+
+    def factory(*args: Any, **kwargs: Any) -> _PageFaultDAO:
+        wrapper = _PageFaultDAO(original_factory(*args, **kwargs))
+        wrappers.append(wrapper)
+        return wrapper
+
+    module.DynamoDBDAO = factory
+    try:
+        try:
+            module.resolve_profile(
+                user_id="bob",
+                groups=["retail-stewards"],
+                namespace=DOMAINS["R"],
+                email="",
+            )
+            raw_error = ""
+        except Exception as exc:  # 原生链路必须把异常向上抛，不能返回部分角色
+            raw_error = type(exc).__name__
+        decision, emf_lines = _decision_with_emf("bob", "R")
+    finally:
+        module.DynamoDBDAO = original_factory
+
+    pages = sum(item.calls for item in wrappers)
+    partial_items = sum(item.partial_items for item in wrappers)
+    ok = bool(raw_error) and not decision["allowed"] and decision["reject_layer"] == "service-unavailable"
+    writer.record(
+        "F05",
+        subject="bob",
+        domain="R",
+        stage="pagination-mid-failure",
+        expected="deny; no partial result",
+        actual="allow" if decision["allowed"] else "deny",
+        reject_layer=decision["reject_layer"],
+        probe_calls=decision["probe_calls"],
+        error_type=raw_error,
+        emf_lines=emf_lines,
+        readback={
+            "pages_attempted": pages,
+            "items_from_first_page": partial_items,
+            "partial_result_returned": bool(decision["allowed"]),
+        },
+        notes="harness-injected cursor on page 1 and failure on page 2; native query_all path exercised",
+        matches_product_expectation=ok,
+    )
+    return {
+        "case": "pagination-mid-failure",
+        "allowed": decision["allowed"],
+        "layer": decision["reject_layer"],
+        "error_type": raw_error,
+        "pages_attempted": pages,
+        "emf_lines": emf_lines,
+        "ok": ok,
+    }
+
+
 def f05(writer: EvidenceWriter, spec: BackendSpec | None) -> dict[str, Any]:
-    """F05：停服与缺表；缺索引与分页中断单独标记未验证。"""
+    """F05：停服、缺表、缺索引与分页中断，全部实际执行并取证。"""
     observations: list[dict[str, Any]] = []
     if spec is not None:
         _docker(["stop", spec.container])
         try:
-            stdout = io.StringIO()
-            with contextlib.redirect_stdout(stdout):
-                decision = _decision("admin", "R")
-            emf_lines = [line for line in stdout.getvalue().splitlines() if line.startswith("{") and '"_aws"' in line]
+            decision, emf_lines = _decision_with_emf("admin", "R")
             observations.append(
                 {"case": "service-stop", "allowed": decision["allowed"], "layer": decision["reject_layer"]}
             )
@@ -313,7 +575,7 @@ def f05(writer: EvidenceWriter, spec: BackendSpec | None) -> dict[str, Any]:
                 actual="allow" if decision["allowed"] else "deny",
                 reject_layer=decision["reject_layer"],
                 probe_calls=decision["probe_calls"],
-                emf_lines=len(emf_lines),
+                emf_lines=emf_lines,
             )
         finally:
             _docker(["start", spec.container])
@@ -327,15 +589,10 @@ def f05(writer: EvidenceWriter, spec: BackendSpec | None) -> dict[str, Any]:
     else:
         writer.record("F05", stage="service-stop", expected="deny", actual="not-run", notes="no owned container")
 
-    for case in ("index-missing", "pagination-mid-failure"):
-        writer.record(
-            "F05",
-            stage=case,
-            expected="deny; no partial result",
-            actual="not-verified",
-            notes="requires dedicated fault harness; not simulated",
-        )
-        observations.append({"case": case, "allowed": None, "layer": "not-verified"})
+    run_id = os.environ.get("VS_POC_RUN_ID", "faults")
+    observations.append(_f05_table_missing(writer, run_id))
+    observations.append(_f05_index_missing(writer, run_id))
+    observations.append(_f05_pagination(writer))
     return {"observations": observations}
 
 
