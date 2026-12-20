@@ -172,6 +172,12 @@ def build_server(
             record.code = SERVICE_UNAVAILABLE
             _AUDIT.info(json.dumps(record.as_dict()))
             return semantic_error_result("SERVICE_UNAVAILABLE", correlation_id=correlation_id)
+        if result.error is not None:
+            # A discovery-level failure (no active deployment, bad endpoint, ...)
+            # must be reflected in the audit record, not left as an allow.
+            record.code = result.error
+            _AUDIT.info(json.dumps(record.as_dict()))
+            return to_tool_result(result)
         record.code = ALLOWED
         record.probe_calls = len(probe_calls)
         _AUDIT.info(json.dumps(record.as_dict()))

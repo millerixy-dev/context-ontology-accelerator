@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -212,3 +213,32 @@ async def test_error_response_has_no_restricted_content(monkeypatch: pytest.Monk
     text = json.dumps(raw.model_dump())
     for forbidden in ("platform-admin", "data-steward", "ontologyVersion", "urn:Class", "3031"):
         assert forbidden not in text
+
+
+@pytest.mark.asyncio
+async def test_discovery_error_is_audited_not_left_as_allow(monkeypatch: pytest.MonkeyPatch):
+    """An allow that fails during discovery must be audited with the error code."""
+    from coa_mcp.local_discovery import DiscoveryResult
+
+    audit_lines: list[str] = []
+
+    class Handler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            audit_lines.append(record.getMessage())
+
+    adapter = RecordingAdapter()
+    service = FakeService(Decision("ALLOWED", True, [], []))
+    handler = Handler()
+    authorized_stdio._AUDIT.addHandler(handler)
+    try:
+
+        def failing_resolve(*args: Any, **kwargs: Any) -> DiscoveryResult:
+            return DiscoveryResult(error="NAMESPACE_UNAVAILABLE")
+
+        monkeypatch.setattr(authorized_stdio, "resolve_schema", failing_resolve)
+        server = _server(service, FakeProvider(), adapter, monkeypatch)
+        result = await _call(server)
+    finally:
+        authorized_stdio._AUDIT.removeHandler(handler)
+    assert result["code"] == "NAMESPACE_UNAVAILABLE"
+    assert audit_lines and json.loads(audit_lines[-1])["code"] == "NAMESPACE_UNAVAILABLE"
