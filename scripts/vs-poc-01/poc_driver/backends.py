@@ -134,6 +134,15 @@ def start(spec: BackendSpec, manifest: RunManifest, *, credentials: dict[str, st
             ]
         )
 
+    _run_container(spec, credentials=credentials)
+    manifest.add("container", spec.container)
+    if not wait_healthy(spec, credentials=credentials):
+        raise RuntimeError(f"后端未就绪: {spec.container}")
+    return spec
+
+
+def _run_container(spec: BackendSpec, *, credentials: dict[str, str] | None = None) -> None:
+    """复用本轮卷启动容器；凭据只进入子进程环境。"""
     args = [
         "run",
         "-d",
@@ -165,10 +174,18 @@ def start(spec: BackendSpec, manifest: RunManifest, *, credentials: dict[str, st
         env["AWS_ACCESS_KEY_ID"] = access_key
         env["AWS_SECRET_ACCESS_KEY"] = (credentials or {}).get("secret_access_key", "")
     _docker(args, env=env)
-    manifest.add("container", spec.container)
+
+
+def restart(spec: BackendSpec, manifest: RunManifest, *, credentials: dict[str, str] | None = None) -> None:
+    """只重建本轮容器，保留本轮卷；用于验证重启后数据读回。"""
+    if not manifest.owns("container", spec.container):
+        raise RuntimeError(f"拒绝重启非本轮容器: {spec.container}")
+    containers, _ = existing_resources()
+    if spec.container in containers:
+        _docker(["rm", "-f", spec.container])
+    _run_container(spec, credentials=credentials)
     if not wait_healthy(spec, credentials=credentials):
-        raise RuntimeError(f"后端未就绪: {spec.container}")
-    return spec
+        raise RuntimeError(f"重启后后端未就绪: {spec.container}")
 
 
 def wait_healthy(

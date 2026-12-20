@@ -13,16 +13,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from poc_driver import p01 as p01_module  # noqa: E402
+from poc_driver import writes as writes_module  # noqa: E402
 from poc_driver.backends import (  # noqa: E402
     assert_existing_unchanged,
     build_spec,
     existing_resources,
+    restart,
     start,
     stop,
 )
 from poc_driver.config import DEFAULT_BASELINE  # noqa: E402
 from poc_driver.environment import BACKENDS, from_process_env  # noqa: E402
-from poc_driver.evidence import EvidenceWriter, RunManifest  # noqa: E402
+from poc_driver.evidence import EvidenceWriter, RunManifest, redact  # noqa: E402
 from poc_driver.runtime import prepare  # noqa: E402
 from poc_driver.signature import probe as signature_probe  # noqa: E402
 
@@ -98,16 +101,20 @@ def _backend_up(args: argparse.Namespace) -> None:
     )
 
 
-def _backend_down(args: argparse.Namespace) -> None:
-    data = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
-    manifest = RunManifest(
+def _load_manifest(path: Path) -> RunManifest:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return RunManifest(
         run_id=data["run_id"],
         backend=data["backend"],
         created=data["created"],
         before_containers=data.get("before_containers", []),
         before_volumes=data.get("before_volumes", []),
-        path=Path(args.manifest),
+        path=path,
     )
+
+
+def _backend_down(args: argparse.Namespace) -> None:
+    manifest = _load_manifest(Path(args.manifest))
     spec = build_spec(manifest.backend, manifest.run_id)
     stop(spec, manifest)
     assert_existing_unchanged((set(manifest.before_containers), set(manifest.before_volumes)))
@@ -140,6 +147,50 @@ def _signature(args: argparse.Namespace) -> None:
     print(json.dumps(result, ensure_ascii=False))
 
 
+def _case_runner(args: argparse.Namespace, module: object, case_id: str) -> None:
+    endpoint = _endpoint(args.backend)
+    report = prepare(Path(args.baseline), from_process_env(endpoint), backend_alias=args.backend)
+    if not report.ok:
+        raise SystemExit("基线预检失败: " + ", ".join(report.errors))
+    output = Path(args.output)
+    writer = EvidenceWriter(output / f"{case_id}.jsonl", args.run_id, args.backend)
+    result = module.run(writer)  # type: ignore[attr-defined]
+    print(json.dumps(redact({"case": case_id, "backend": args.backend, "result": result}), ensure_ascii=False))
+
+
+def _p01(args: argparse.Namespace) -> None:
+    _case_runner(args, p01_module, "P01")
+
+
+def _writes(args: argparse.Namespace) -> None:
+    _case_runner(args, writes_module, "P07-P08")
+
+
+def _p01_restart(args: argparse.Namespace) -> None:
+    endpoint = _endpoint(args.backend)
+    report = prepare(Path(args.baseline), from_process_env(endpoint), backend_alias=args.backend)
+    if not report.ok:
+        raise SystemExit("基线预检失败: " + ", ".join(report.errors))
+    output = Path(args.output)
+    manifest = _load_manifest(output / f"manifest-{args.backend}.json")
+    spec = build_spec(args.backend, args.run_id)
+    restart(spec, manifest, credentials=_credentials())
+    writer = EvidenceWriter(output / "P01.jsonl", args.run_id, args.backend)
+    verified = p01_module.verify(writer)
+    paged = p01_module.pagination(writer)
+    print(
+        json.dumps(
+            redact(
+                {
+                    "case": "P01-restart",
+                    "result": {"verify": verified, "pagination": paged},
+                }
+            ),
+            ensure_ascii=False,
+        )
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="VS-POC-01 本地授权兼容性验证驱动")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -158,6 +209,18 @@ def main() -> None:
     down = commands.add_parser("backend-down", help="按清单清理本轮资源")
     down.add_argument("--manifest", required=True)
     down.set_defaults(handler=_backend_down)
+
+    for name, help_text, handler in (
+        ("p01", "建表、初始化与索引分页", _p01),
+        ("writes", "条件更新与事务原子性", _writes),
+        ("p01-restart", "重启后端后读回本轮数据", _p01_restart),
+    ):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("--backend", choices=sorted(BACKENDS), required=True)
+        command.add_argument("--baseline", default=str(DEFAULT_BASELINE))
+        command.add_argument("--run-id", required=True)
+        command.add_argument("--output", required=True)
+        command.set_defaults(handler=handler)
 
     signature = commands.add_parser("signature-probe", help="记录一次存储签名请求结果")
     signature.add_argument("--backend", choices=sorted(BACKENDS), required=True)

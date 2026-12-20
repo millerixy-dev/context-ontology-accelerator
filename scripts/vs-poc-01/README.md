@@ -55,6 +55,18 @@ B 轮的后端别名、端口与卷都不同，命令只需把 `A` 换成 `B`；
 - 驱动禁止代理、宿主凭据文件和实例元数据；端点只接受回环地址与当轮端口。配置异常在导入 boto3 前拒绝。
 - 证据按允许字段写 JSONL，自动遮蔽 AKIA、JWT、Bearer 和敏感键；不保存原始容器日志、令牌或完整声明。
 
+## 用例命令
+
+后端启动后按同一 `RUN_ID` 依次执行（每轮新进程）：
+
+```bash
+$BASE run.py p01 --backend A --run-id "$RUN_ID" --output "$OUT"
+$BASE run.py p01-restart --backend A --run-id "$RUN_ID" --output "$OUT"   # 重启容器后读回
+$BASE run.py writes --backend A --run-id "$RUN_ID" --output "$OUT"       # P07/P08
+```
+
+P01 的记录用原生 DAO 写入，独立客户端读回；另做反向写入与读回。索引按页长 2 遍历，测试键使用 `POC-TEST#` 前缀，与授权夹具隔离。P07/P08 用隔离键验证条件更新、事务取消与主键强一致读回。
+
 ## 单测
 
 ```bash

@@ -9,6 +9,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,9 @@ def redact(value: Any) -> Any:
         return result
     if isinstance(value, (list, tuple)):
         return [redact(item) for item in value]
+    if isinstance(value, Decimal):
+        # DynamoDB 数值经 boto3 读回为 Decimal，证据里转成普通数字。
+        return int(value) if value == value.to_integral_value() else float(value)
     if isinstance(value, str):
         text = AKIA_PATTERN.sub("[REDACTED]", value)
         text = JWT_PATTERN.sub("[REDACTED]", text)

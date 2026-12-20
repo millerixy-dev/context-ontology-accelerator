@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from pathlib import Path
 
 from poc_driver.evidence import EvidenceWriter, RunManifest, redact
@@ -22,6 +23,12 @@ def test_redact_masks_keys_and_sensitive_fields() -> None:
     assert "AKIAIOSFODNN7EXAMPLE" not in result["notes"]
     assert "Bearer [REDACTED]" in result["notes"]
     assert result["nested"][0]["token"] == "[REDACTED]"
+
+
+def test_decimal_readback_is_json_serializable() -> None:
+    assert redact(Decimal("2")) == 2
+    assert redact(Decimal("1.5")) == 1.5
+    json.dumps(redact({"version": Decimal("2")}))
 
 
 def test_writer_only_records_allowed_extras(tmp_path: Path) -> None:
