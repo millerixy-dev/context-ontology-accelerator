@@ -169,7 +169,7 @@ MCP 侧拟增加 `authorized_stdio.py`，装配受控身份、授权服务和 VS
 
 ### 5.1 请求级身份与授权上下文
 
-`LocalIdentityProvider` 解析受控启动配置，`OidcIdentityProvider` 解析当前 HTTP 请求，`TestIdentityProvider` 仅供自动化测试注入身份。三者输出统一的 `PrincipalIdentity`。授权核心独立于 FastMCP、FastAPI 和 Keycloak，显式接收身份与资源。
+`LocalIdentityProvider` 解析受控启动配置，`OidcIdentityProvider` 解析当前 HTTP 请求，`InMemoryIdentityProvider` 仅供自动化测试注入身份。三者输出统一的 `PrincipalIdentity`。授权核心独立于 FastMCP、FastAPI 和 Keycloak，显式接收身份与资源。
 
 ~~~python
 identity = identity_provider.resolve(context)
@@ -216,7 +216,7 @@ coa-auth revoke --grant-id <grant-id>
 
 ## 6. 验收计划
 
-A–F 组验证 VS-AUTH-01。HTTP MCP 接入后的跨入口验收见 [VS-MCP-01 G 组](./vs-mcp-01.md#g-http-mcp-兼容性验收)。本期另用 `TestIdentityProvider` 并发提交 Alice 和 David 对两个域的判权请求，交错检查 `resolve_profile`。每次只返回当前主体及目标域的角色和可见性，结果须与第 1 节一致。
+A–F 组验证 VS-AUTH-01。HTTP MCP 接入后的跨入口验收见 [VS-MCP-01 G 组](./vs-mcp-01.md#g-http-mcp-兼容性验收)。本期另用 `InMemoryIdentityProvider` 并发提交 Alice 和 David 对两个域的判权请求，交错检查 `resolve_profile`。每次只返回当前主体及目标域的角色和可见性，结果须与第 1 节一致。
 
 ### A. 身份与授权数据
 

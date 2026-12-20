@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""``coa-auth`` administrative CLI for local authorization data."""
+"""``coa-auth`` administrative CLI for local identity and authorization data."""
 
 from __future__ import annotations
 
@@ -12,8 +12,12 @@ import os
 from pathlib import Path
 from typing import Any
 
-from . import endpoint, fixtures
+from . import endpoint, fixtures, identity
+from .fixtures import GrantSpec
+from .grants import GrantAdmin, principal_key_for
 from .table_bootstrap import ensure_tables
+
+DEFAULT_TRUST_CONFIG = "coa-auth-trust.json"
 
 
 def _seed_dir() -> Path:
@@ -35,6 +39,21 @@ def _client() -> Any:
     )
 
 
+def _trust_path() -> Path:
+    return Path(os.environ.get("COA_AUTH_TRUST_CONFIG", DEFAULT_TRUST_CONFIG))
+
+
+def _load_trust() -> identity.TrustConfig:
+    path = _trust_path()
+    if not path.exists():
+        return identity.TrustConfig()
+    return identity.load_config(path)
+
+
+def _save_trust(config: identity.TrustConfig) -> None:
+    identity.atomic_save(config, _trust_path())
+
+
 def init(config: endpoint.EndpointConfig) -> dict[str, Any]:
     """Initialize tables, indexes, seven policies and eight grants; idempotent."""
     endpoint.install(config)
@@ -44,8 +63,9 @@ def init(config: endpoint.EndpointConfig) -> dict[str, Any]:
     policy_items = fixtures.build_policy_items(_seed_dir())
     for item in policy_items:
         client.put_item(TableName=config.roles_table, Item=_serialize(item))
+    grants = GrantAdmin(client, config.rrm_table, registered_domains=frozenset(fixtures.DOMAINS.values()))
     for grant in fixtures.GRANTS:
-        client.put_item(TableName=config.rrm_table, Item=_serialize(fixtures.build_grant_item(grant)))
+        grants.grant(grant)
 
     digest = hashlib.sha256(
         "\n".join(item["cedarPolicy"] for item in sorted(policy_items, key=lambda i: i["SK"])).encode("utf-8")
@@ -63,11 +83,185 @@ def _serialize(item: dict[str, str]) -> dict[str, dict[str, str]]:
     return {key: {"S": value} for key, value in item.items()}
 
 
+def _setup_admin(config: endpoint.EndpointConfig) -> GrantAdmin:
+    endpoint.install(config)
+    return GrantAdmin(_client(), config.rrm_table, registered_domains=frozenset(fixtures.DOMAINS.values()))
+
+
+def user_add(args: argparse.Namespace) -> dict[str, Any]:
+    """Add or update a principal, optionally binding a verified email."""
+    config = _load_trust()
+    email = identity.normalize_email(args.email) if args.email else ""
+    record = identity.PrincipalRecord(
+        user_id=args.user_id,
+        email=email,
+        email_verified=bool(email) and not args.unverified,
+        enabled=True,
+    )
+    updated = identity.TrustConfig(
+        principals={**config.principals, args.user_id: record},
+        groups=config.groups,
+    )
+    errors = identity.validate_config(updated)
+    if errors:
+        raise ValueError("identity binding rejected: " + ", ".join(errors))
+    _save_trust(updated)
+    return {"user_id": args.user_id, "email": email, "email_verified": record.email_verified}
+
+
+def user_set_email(args: argparse.Namespace, config: endpoint.EndpointConfig) -> dict[str, Any]:
+    """Change a principal verified email, refusing to strand a still-granted old key."""
+    current = _load_trust()
+    record = current.principals.get(args.user_id)
+    if record is None:
+        raise ValueError("unknown user")
+    old_email = identity.normalize_email(record.email) if record.email_verified and record.email else ""
+    new_email = identity.normalize_email(args.email)
+    admin = _setup_admin(config)
+    if old_email and old_email != new_email:
+        old_key = principal_key_for("User", old_email)
+        # The old key may still be granted; rebinding it to another principal is forbidden.
+        if any(g.get("principalId") == old_email for g in admin.grants(old_key)):
+            raise ValueError("old email still has direct grants; handle grants before rebinding")
+    updated_record = identity.PrincipalRecord(
+        user_id=record.user_id, email=new_email, email_verified=not args.unverified, enabled=record.enabled
+    )
+    updated = identity.TrustConfig(
+        principals={**current.principals, args.user_id: updated_record},
+        groups=current.groups,
+    )
+    errors = identity.validate_config(updated)
+    if errors:
+        raise ValueError("identity binding rejected: " + ", ".join(errors))
+    _save_trust(updated)
+    return {"user_id": args.user_id, "email": new_email, "email_verified": updated_record.email_verified}
+
+
+def user_disable(args: argparse.Namespace) -> dict[str, Any]:
+    """Disable or enable a principal without deleting its record."""
+    config = _load_trust()
+    record = config.principals.get(args.user_id)
+    if record is None:
+        raise ValueError("unknown user")
+    updated_record = identity.PrincipalRecord(
+        user_id=record.user_id, email=record.email, email_verified=record.email_verified, enabled=args.enabled
+    )
+    _save_trust(
+        identity.TrustConfig(principals={**config.principals, args.user_id: updated_record}, groups=config.groups)
+    )
+    return {"user_id": args.user_id, "enabled": args.enabled}
+
+
+def group_add(args: argparse.Namespace) -> dict[str, Any]:
+    """Create a trusted group (disabled by default until members are assigned)."""
+    config = _load_trust()
+    group = config.groups.get(args.group)
+    if group is None:
+        group = identity.GroupRecord(name=args.group, enabled=True, members=frozenset())
+    _save_trust(identity.TrustConfig(principals=config.principals, groups={**config.groups, args.group: group}))
+    return {"group": args.group, "enabled": group.enabled}
+
+
+def group_member(args: argparse.Namespace) -> dict[str, Any]:
+    """Add or remove a member from a trusted group."""
+    config = _load_trust()
+    group = config.groups.get(args.group)
+    if group is None:
+        raise ValueError("unknown group")
+    members = set(group.members)
+    if args.remove:
+        members.discard(args.user_id)
+    else:
+        members.add(args.user_id)
+    updated = identity.GroupRecord(name=group.name, enabled=group.enabled, members=frozenset(members))
+    _save_trust(identity.TrustConfig(principals=config.principals, groups={**config.groups, args.group: updated}))
+    return {"group": args.group, "members": sorted(members)}
+
+
+def group_disable(args: argparse.Namespace) -> dict[str, Any]:
+    """Disable or enable a trusted group."""
+    config = _load_trust()
+    group = config.groups.get(args.group)
+    if group is None:
+        raise ValueError("unknown group")
+    updated = identity.GroupRecord(name=group.name, enabled=args.enabled, members=group.members)
+    _save_trust(identity.TrustConfig(principals=config.principals, groups={**config.groups, args.group: updated}))
+    return {"group": args.group, "enabled": args.enabled}
+
+
+def grant(args: argparse.Namespace, admin: GrantAdmin) -> dict[str, Any]:
+    """Grant an assignable role to a principal on a namespace or the platform."""
+    spec = GrantSpec(
+        principal_type=args.principal_type,
+        principal_id=args.principal_id,
+        role=args.role,
+        resource_type=args.resource_type,
+        resource_id=args.resource_id,
+    )
+    return admin.grant(spec)
+
+
+def grants(args: argparse.Namespace, admin: GrantAdmin) -> dict[str, Any]:
+    """List grants for a principal key."""
+    key = principal_key_for(args.principal_type, args.principal_id)
+    items = admin.grants(key)
+    return {"principal_key": key, "count": len(items), "roles": [item.get("role") for item in items]}
+
+
+def revoke(args: argparse.Namespace, admin: GrantAdmin) -> dict[str, Any]:
+    """Revoke one exact grant by its full primary key."""
+    removed = admin.revoke(
+        principal_type=args.principal_type,
+        principal_id=args.principal_id,
+        role=args.role,
+        resource_type=args.resource_type,
+        resource_id=args.resource_id,
+    )
+    return {"removed": removed}
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the coa-auth argument parser."""
     parser = argparse.ArgumentParser(prog="coa-auth", description="Local authorization administration")
     sub = parser.add_subparsers(dest="command", required=True)
+
     sub.add_parser("init", help="initialize tables, policies and grants")
+
+    user = sub.add_parser("user", help="manage principals").add_subparsers(dest="user_command", required=True)
+    user_add_p = user.add_parser("add", help="add or update a principal")
+    user_add_p.add_argument("--user-id", required=True)
+    user_add_p.add_argument("--email", default="")
+    user_add_p.add_argument("--unverified", action="store_true")
+    user_email_p = user.add_parser("set-email", help="change a verified email")
+    user_email_p.add_argument("--user-id", required=True)
+    user_email_p.add_argument("--email", required=True)
+    user_email_p.add_argument("--unverified", action="store_true")
+    user_disable_p = user.add_parser("disable", help="disable or enable a principal")
+    user_disable_p.add_argument("--user-id", required=True)
+    user_disable_p.add_argument("--enabled", action="store_true")
+
+    group = sub.add_parser("group", help="manage trusted groups").add_subparsers(dest="group_command", required=True)
+    group_add_p = group.add_parser("add", help="create a group")
+    group_add_p.add_argument("--group", required=True)
+    group_member_p = group.add_parser("member", help="add or remove a member")
+    group_member_p.add_argument("--group", required=True)
+    group_member_p.add_argument("--user-id", required=True)
+    group_member_p.add_argument("--remove", action="store_true")
+    group_disable_p = group.add_parser("disable", help="disable or enable a group")
+    group_disable_p.add_argument("--group", required=True)
+    group_disable_p.add_argument("--enabled", action="store_true")
+
+    grant_p = sub.add_parser("grant", help="grant a role")
+    grants_p = sub.add_parser("grants", help="list grants")
+    revoke_p = sub.add_parser("revoke", help="revoke a grant")
+    for cmd in (grant_p, grants_p, revoke_p):
+        cmd.add_argument("--principal-type", choices=sorted({"User", "Group"}), required=True)
+        cmd.add_argument("--principal-id", required=True)
+    for cmd in (grant_p, revoke_p):
+        cmd.add_argument("--resource-type", choices=sorted({"Namespace", "Platform"}), required=True)
+        cmd.add_argument("--resource-id", required=True)
+        cmd.add_argument("--role", required=True)
+
     return parser
 
 
@@ -76,11 +270,35 @@ def main(argv: list[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(argv)
     config = endpoint.from_process_env()
+
+    result: dict[str, Any]
     if args.command == "init":
         result = init(config)
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif args.command == "user":
+        if args.user_command == "add":
+            result = user_add(args)
+        elif args.user_command == "set-email":
+            result = user_set_email(args, config)
+        else:
+            result = user_disable(args)
+    elif args.command == "group":
+        if args.group_command == "add":
+            result = group_add(args)
+        elif args.group_command == "member":
+            result = group_member(args)
+        else:
+            result = group_disable(args)
+    elif args.command in {"grant", "grants", "revoke"}:
+        admin = _setup_admin(config)
+        if args.command == "grant":
+            result = grant(args, admin)
+        elif args.command == "grants":
+            result = grants(args, admin)
+        else:
+            result = revoke(args, admin)
     else:
         parser.error(f"unknown command: {args.command}")
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
