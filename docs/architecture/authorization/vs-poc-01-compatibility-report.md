@@ -1,6 +1,6 @@
 # VS-POC-01 本地授权兼容性验证报告
 
-验收依据：[主规格](../../openspec/specs/local-authorization-compatibility/spec.md)；设计与任务记录见[归档目录](../../openspec/changes/archive/2026-12-20-vs-poc-01-local-authorization-compatibility/)。
+验收依据：[主规格](../../../openspec/specs/local-authorization-compatibility/spec.md)；设计与任务记录见[归档目录](../../../openspec/changes/archive/2026-12-20-vs-poc-01-local-authorization-compatibility/)。
 
 ## 1. 结论
 

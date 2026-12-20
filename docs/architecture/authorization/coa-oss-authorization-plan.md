@@ -1,6 +1,6 @@
 # 权限体系开发规划
 
-**决策**　方案 C（混合本地化）优先使用 **ExtendDB** 承接原生 DynamoDB API，**DynamoDB Local 只用于 VS-POC-01 对照**。两端的 COA v0.4.0 兼容性已由 VS-POC-01 完成对照验证，结论见[兼容性报告](./vs-poc-01-compatibility-report.md)与[主规格](../../openspec/specs/local-authorization-compatibility/spec.md)。设计基于[原生权限体系](./coa-native-authorization.md)与 VS01 本地本体发现流程，各切片独立维护接口和验收用例。
+**决策**　方案 C（混合本地化）优先使用 **ExtendDB** 承接原生 DynamoDB API，**DynamoDB Local 只用于 VS-POC-01 对照**。两端的 COA v0.4.0 兼容性已由 VS-POC-01 完成对照验证，结论见[兼容性报告](./vs-poc-01-compatibility-report.md)与[主规格](../../../openspec/specs/local-authorization-compatibility/spec.md)。设计基于[原生权限体系](./coa-native-authorization.md)与 VS01 本地本体发现流程，各切片独立维护接口和验收用例。
 
 ## 本地权限架构
 
@@ -232,16 +232,16 @@ flowchart TB
 |---|---|---|---|
 | 本地管理 CLI | 原生授权 API 依赖已部署的控制面。 | 需要在浏览器上线前准备和撤销测试授权。 | POC 用受控夹具。VS-AUTH-01 按需封装原生授权写入，避免重复建设用户管理。 |
 | Local API Adapter | 原生[控制面](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/packages/control-plane/README.md#L8)由 AWS API Gateway 分发给 Lambda。本地已有同一套契约，仍需运行入口和处理器绑定。 | 让控制台使用原生客户端读取本人授权、创建 Namespace，并在业务执行前完成身份验证和判权。 | VS-CONSOLE-01 起按操作接入。FastAPI 为候选实现，stdio 验收可独立运行。 |
-| stdio MCP Server | 原生 [MCP Proxy](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/packages/mcp-proxy/README.md)把 stdio 转发到远端 HTTP 服务。现有 [VS01 离线入口](../../packages/mcp-server/src/coa_mcp/vs01_stdio.py)能直读本体，但跳过用户授权。 | 要在无云端连接时验证真实 MCP 调用，必须在读图前执行域绑定检查和 Cedar 判权，拒绝请求时图查询数应为零。 | VS-AUTH-01 新增受控入口，复用 VS01 发现逻辑和工具契约。 |
+| stdio MCP Server | 原生 [MCP Proxy](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/packages/mcp-proxy/README.md)把 stdio 转发到远端 HTTP 服务。现有 [VS01 离线入口](../../../packages/mcp-server/src/coa_mcp/vs01_stdio.py)能直读本体，但跳过用户授权。 | 要在无云端连接时验证真实 MCP 调用，必须在读图前执行域绑定检查和 Cedar 判权，拒绝请求时图查询数应为零。 | VS-AUTH-01 新增受控入口，复用 VS01 发现逻辑和工具契约。 |
 | Local Identity Provider | 原生 MCP 从请求头验证 JWT。关闭认证时，[原生身份解析](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/packages/mcp-server/src/coa_mcp/server.py#L155)会拒绝要求身份的工具，无法用该模式验证不同主体的权限。 | 首期尚未接入登录服务，需要由受信操作员绑定测试主体。每次调用按主体检查启用状态，才能区分不同用户的授权结果。 | VS-AUTH-01 的受控 stdio 与管理诊断使用。HTTP 入口独立验证 OIDC 令牌。 |
 | PrincipalIdentity | 原生 [CallerIdentity](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/packages/mcp-server/src/coa_mcp/auth/claims.py#L24)包含 MCP 调用者、令牌声明和代理信息。受控本地身份只有已登记的主体 ID。 | 共享判权逻辑需要稳定的主体标识，让不同入口能查到同一组授权，并避免把令牌细节传入业务层。 | VS-AUTH-01 定义最小身份契约，VS-AUTH-02 将已验证的外部身份映射到该契约。可复用兼容类型，无须另建用户目录。 |
 | AuthorizationService | 原生[控制面授权器](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/packages/control-plane/src/coa_control_plane/authorization/handler.py#L238)与 [MCP Grant Resolver](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/packages/mcp-server/src/coa_mcp/auth/grant_resolver.py#L346)各自组织判权。[Cedar 求值器](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/libs/common/src/coa_authorization/policy_evaluator.py#L74)需要调用方提供角色、策略和资源。 | 各本地入口需要统一执行主体检查、域内角色筛选、策略加载和拒绝处理。缺少这一层时，每个入口都要自行保证这组检查完整且一致。 | VS-AUTH-01 提供进程内共享服务，调用经验证的原生解析器、策略加载器和求值器，无须单独部署授权服务器。 |
 | ExtendDB（首选） | 原生控制面和授权模块按 DynamoDB 的键、索引及事务语义读写。 | 提供本地兼容端点，尽量复用 DAO、表结构与角色逻辑。 | VS-POC-01 先验证两张授权表、两个索引、条件更新与事务写入。 |
 | DynamoDB Local（仅对照） | 原生实现依赖 DynamoDB API，单测难以区分后端差异和原生逻辑问题。 | 用相同输入对照定位兼容性缺口。 | 仅 VS-POC-01 使用独立实例和数据卷，后续运行不依赖它。 |
-| SQLite | [VS01 LocalControl](../../libs/model-runtime/src/coa_model_runtime/control.py) 已保存域键与部署指针。 | 获准后按 UUID 定位生效版本及命名图。 | VS-AUTH-01 复用模型控制库，授权仅在选定的控制面存储中维护。 |
+| SQLite | [VS01 LocalControl](../../../libs/model-runtime/src/coa_model_runtime/control.py) 已保存域键与部署指针。 | 获准后按 UUID 定位生效版本及命名图。 | VS-AUTH-01 复用模型控制库，授权仅在选定的控制面存储中维护。 |
 | S3 兼容存储 | 原生上传流程使用预签名 PUT 和对象键。 | 让原生页面沿用上传与异步导入契约。 | VS-ONTOLOGY-01 验证本地端点、签名、浏览器访问与对象归属。 |
-| Fuseki | 原生 [SPARQL 数据源配置](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/libs/common/src/coa_common/sparql_config.py#L29)面向 Neptune 和 SigV4。本地部署还要依据 VS01 的域键、活动版本和命名图清单读取本体。 | 真实发现验收要证明获准用户只读到目标域的生效图，确保其他域和未部署版本的内容不会混入。 | VS-AUTH-01 集成验收复用 [VS01 的 Jena 适配器](../../libs/model-runtime/src/coa_model_runtime/jena.py#L290)和 Fuseki。单独验证 Cedar 决策无需启动图服务。 |
-| Neo4j | 原生 [Neptune 客户端](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/packages/context-manager/src/coa_serve/clients/neptune.py)已有图访问能力。本地订单查询还需要 Neo4j 连接、已核验的图代次和受限 Cypher 执行。 | 只有要证明订单结果来自指定 Neo4j 实例时，才需要读取实际业务数据。本体发现只读取类、属性和关系定义。 | [VS02 订单查询](../../openspec/changes/vs02-neo4j-order-query/proposal.md)复用 VS01 图源。权限判定、Profile 和本体发现均可在 Neo4j 离线时验收。 |
+| Fuseki | 原生 [SPARQL 数据源配置](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/libs/common/src/coa_common/sparql_config.py#L29)面向 Neptune 和 SigV4。本地部署还要依据 VS01 的域键、活动版本和命名图清单读取本体。 | 真实发现验收要证明获准用户只读到目标域的生效图，确保其他域和未部署版本的内容不会混入。 | VS-AUTH-01 集成验收复用 [VS01 的 Jena 适配器](../../../libs/model-runtime/src/coa_model_runtime/jena.py#L290)和 Fuseki。单独验证 Cedar 决策无需启动图服务。 |
+| Neo4j | 原生 [Neptune 客户端](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/packages/context-manager/src/coa_serve/clients/neptune.py)已有图访问能力。本地订单查询还需要 Neo4j 连接、已核验的图代次和受限 Cypher 执行。 | 只有要证明订单结果来自指定 Neo4j 实例时，才需要读取实际业务数据。本体发现只读取类、属性和关系定义。 | [VS02 订单查询](../../../openspec/changes/vs02-neo4j-order-query/proposal.md)复用 VS01 图源。权限判定、Profile 和本体发现均可在 Neo4j 离线时验收。 |
 
 **分步验收**　VS-POC-01 的 F01 在删除前预先就绪的第二进程下，两轮首读均拒绝；F02 在 A 轮仍观察到索引传播导致的首读旧授权与恢复延迟。短暂的索引延迟列为适配需求。VS-AUTH-01 的 [C07](./coa-oss-local-authorization.md#c-namespace-隔离) 验证撤权确认后的下一次请求必须拒绝，且不查询 Fuseki。
 
@@ -307,4 +307,4 @@ flowchart TB
 - **REST 契约验收**　用原生生成客户端调用本地读写端点，核对 HTTP 方法、路径、参数别名、响应头、状态码、错误结构与幂等重试。覆盖无令牌、越域、未绑定操作，确认拒绝发生在业务调用之前。隔离 AWS 凭据和网络后重复测试，确认成功路径只访问本地依赖。
 - **资源与可见性**　公开 UUID 贯穿授权、Namespace 登记和读取。对同一主体、同一域和同一动作，各入口通过前置校验后应得到一致的 Cedar 决策。
 - **跨入口验收**　以零售和物流两个域验证用户权限。在控制台中查看授权，通过 HTTP MCP 发现已部署本体，撤销唯一有效授权后重试。两端均须按最新授权处理，拒绝时不读取图数据。
-- **查询边界**　VS02 查询可复用主体和域级授权。Neo4j 节点、字段与订单范围另按[查询侧细粒度授权](../../openspec/changes/vs02-neo4j-order-query/design.md)执行。
+- **查询边界**　VS02 查询可复用主体和域级授权。Neo4j 节点、字段与订单范围另按[查询侧细粒度授权](../../../openspec/changes/vs02-neo4j-order-query/design.md)执行。

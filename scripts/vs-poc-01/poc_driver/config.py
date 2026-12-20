@@ -3,7 +3,7 @@
 
 """固定配置：基线、依赖、后端、表与主体别名。
 
-所有常量与 docs/architecture/vs-poc-01.md 的验证边界一致。镜像摘要在
+所有常量与 docs/architecture/authorization/vs-poc-01.md 的验证边界一致。镜像摘要在
 backends.py 中单独固定，便于按平台更新。
 """
 

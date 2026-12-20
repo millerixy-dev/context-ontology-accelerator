@@ -48,7 +48,7 @@ flowchart TB
 | Authorization | 你能执行什么操作？ | Cedar |
 | Data Access Control | 你能访问哪些数据？ | Grant Overrides、SQL Firewall 等 |
 
-参考 [Control Plane README](../../packages/control-plane/README.md#L245)。
+参考 [Control Plane README](../../../packages/control-plane/README.md#L245)。
 
 ## 二、授权人员是怎么认定的？
 
@@ -98,7 +98,7 @@ COA 在 DynamoDB 的 `ResourceRoleMappings` 表中保存用户或用户组与角
 
 同一个用户在不同 Namespace 中可以拥有不同的角色。
 
-源码见 [authorization/handler.py — _resolve_roles](../../packages/control-plane/src/coa_control_plane/authorization/handler.py#L238)。
+源码见 [authorization/handler.py — _resolve_roles](../../../packages/control-plane/src/coa_control_plane/authorization/handler.py#L238)。
 
 ### 3. 谁有权给别人授权？
 
@@ -117,9 +117,9 @@ COA 在 DynamoDB 的 `ResourceRoleMappings` 表中保存用户或用户组与角
 
 参考源码：
 
-- [身份系统初始化](../../infra/lib/stacks/foundation/idp-authentication-stack.ts#L99)
-- [Namespace Owner 初始化](../../packages/control-plane/src/coa_control_plane/namespace/service.py#L316)
-- [授权管理 API](../../packages/control-plane/src/coa_control_plane/authorization/handler.py#L494)
+- [身份系统初始化](../../../infra/lib/stacks/foundation/idp-authentication-stack.ts#L99)
+- [Namespace Owner 初始化](../../../packages/control-plane/src/coa_control_plane/namespace/service.py#L316)
+- [授权管理 API](../../../packages/control-plane/src/coa_control_plane/authorization/handler.py#L494)
 
 ## 三、原生 COA 有哪些角色？
 
@@ -177,7 +177,7 @@ data-analyst
 
 这会直接影响我们 VS01 中“分析师发现本体”的验收身份选择。
 
-源码见 [Cedar 内置策略目录](../../libs/common/src/coa_authorization/seed)。
+源码见 [Cedar 内置策略目录](../../../libs/common/src/coa_authorization/seed)。
 
 ## 四、Cedar 授权引擎是如何工作的？
 
@@ -220,8 +220,8 @@ from cedarpy import AuthzResult, is_authorized, is_authorized_batch
 
 源码：
 
-- [namespace_data_steward.cedar](../../libs/common/src/coa_authorization/seed/namespace_data_steward.cedar)
-- [policy_evaluator.py](../../libs/common/src/coa_authorization/policy_evaluator.py#L18)
+- [namespace_data_steward.cedar](../../../libs/common/src/coa_authorization/seed/namespace_data_steward.cedar)
+- [policy_evaluator.py](../../../libs/common/src/coa_authorization/policy_evaluator.py#L18)
 
 ## 五、以 VS01 的 describe_schema 为例
 
@@ -268,8 +268,8 @@ Agent
 
 源码：
 
-- [MCP Server — describe_schema](../../packages/mcp-server/src/coa_mcp/server.py#L666)
-- [Grant Resolver](../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py#L346)
+- [MCP Server — describe_schema](../../../packages/mcp-server/src/coa_mcp/server.py#L666)
+- [Grant Resolver](../../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py#L346)
 
 ## 六、原生权限体系对 AWS 的依赖
 

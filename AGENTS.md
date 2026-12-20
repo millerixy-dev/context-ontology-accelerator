@@ -44,7 +44,7 @@ COA 按 Scan → Model → Serve 组织业务。先读 [README.md](README.md) �
 
 ### 原生 COA v0.4.0 · 权限体系与本地化
 
-先读[原生 COA 权限体系与 OSS 本地化建议](docs/architecture/coa-native-authorization.md)。原生采用身份认证 + RBAC + Cedar 策略授权 + 数据访问限制：Cognito/OIDC/SAML 签发 JWT，DynamoDB 保存 `ResourceRoleMappings` 与 `Roles`，`cedarpy` 在本地进程完成策略求值，无需调用 Amazon Verified Permissions。
+先读[原生 COA 权限体系与 OSS 本地化建议](docs/architecture/authorization/coa-native-authorization.md)。原生采用身份认证 + RBAC + Cedar 策略授权 + 数据访问限制：Cognito/OIDC/SAML 签发 JWT，DynamoDB 保存 `ResourceRoleMappings` 与 `Roles`，`cedarpy` 在本地进程完成策略求值，无需调用 Amazon Verified Permissions。
 
 区分平台级（`platform-admin`、`platform-viewer`）与 Namespace 级（`namespace-owner`、`namespace-maintainer`、`data-steward`、`data-analyst`）六类内置角色，同一用户在不同 Namespace 可有不同角色；授权入口分为平台级 `POST /grants` 与 Namespace 级 `POST /namespaces/{namespaceId}/grants`，初始平台管理员由部署配置建立，创建 Namespace 时登记 `namespace-owner`。核对策略语义时以 [Cedar 内置策略目录](libs/common/src/coa_authorization/seed)和当前源码为准，权限矩阵仅为默认策略下的整理结果。
 

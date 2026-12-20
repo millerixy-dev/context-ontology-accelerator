@@ -2,11 +2,11 @@
 
 ## Why
 
-[方案 C](../../../docs/architecture/coa-oss-authorization-plan.md)希望沿用 COA v0.4.0 的授权表、角色解析与 Cedar 策略。当前缺少真实本地端点上的读写、跨域和撤权证据。需要在 VS-AUTH-01 开始前判断哪些原生模块可以直接复用，哪些路径需要适配或暂停。
+[方案 C](../../../../docs/architecture/authorization/coa-oss-authorization-plan.md)希望沿用 COA v0.4.0 的授权表、角色解析与 Cedar 策略。当前缺少真实本地端点上的读写、跨域和撤权证据。需要在 VS-AUTH-01 开始前判断哪些原生模块可以直接复用，哪些路径需要适配或暂停。
 
 ## What Changes
 
-- 按 [VS-POC-01](../../../docs/architecture/vs-poc-01.md) 提供可重复的隔离验证。固定原生提交 `9318d98a`，先测 ExtendDB，再用相同输入独立运行 DynamoDB Local 对照。
+- 按 [VS-POC-01](../../../../docs/architecture/authorization/vs-poc-01.md) 提供可重复的隔离验证。固定原生提交 `9318d98a`，先测 ExtendDB，再用相同输入独立运行 DynamoDB Local 对照。
 - 验证原生 DAO、索引分页、条件更新和事务。用八个主体分别访问零售与物流域，在 Cedar 和 MCP 授权入口各核对 16 个组合，记录获准后传给发现探针的 UUID。
 - 覆盖 P01–P08 和 F01–F07。保留首次撤权决策、索引传播窗口和稳定结果，逐项提供可复用、需外围适配或阻断的证据。即时撤权保证由 VS-AUTH-01 C07 验收。
 

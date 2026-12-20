@@ -12,7 +12,7 @@
 
 **本体发布**　[单实例 Jena Fuseki 上的本体发布](./coa-jena-publication.md) · 原生 Neptune 暂存图、TDB2 事务边界与 VS01 多图版本切换。
 
-**本地授权**　[原生 COA 权限体系](./coa-native-authorization.md) · [方案 C 与切片规划](./coa-oss-authorization-plan.md) · [VS-POC-01 原生授权链验证](./vs-poc-01.md) · [VS-AUTH-01 本地身份与本体访问授权](./coa-oss-local-authorization.md)。
+**本地授权**　[权限体系文档目录](./authorization/README.md) · [原生 COA 权限体系](./authorization/coa-native-authorization.md) · [方案 C 与切片规划](./authorization/coa-oss-authorization-plan.md)。
 
 **第一阶段开发排期**　[Neo4j 接入 Tier 2 的八个垂直切片](./coa-oss-query-slices.md) · [VS02 首次执行图查询](./coa-oss-query-slices.md#vs02)，[VS05 完成纯图聚合](./coa-oss-query-slices.md#vs05)，[VS08 验证自动路由](./coa-oss-query-slices.md#vs08)。
 

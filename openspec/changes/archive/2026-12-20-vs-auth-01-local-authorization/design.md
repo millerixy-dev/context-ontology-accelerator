@@ -2,7 +2,7 @@
 
 ## Context
 
-[VS-POC-01 报告](../../../docs/architecture/vs-poc-01-compatibility-report.md)与[兼容性主规格](../../specs/local-authorization-compatibility/spec.md)记录了基线 `9318d98a` 的双轮验证。两轮各 96 条证据，F01 预启动复测均首次拒绝，F02 在 ExtendDB 上仍出现撤销和恢复后的首读延迟。F04 暴露策略缺失时仍可能允许，F05 覆盖了停服、缺表、缺索引和分页中断。受控入口须独立验证这些边界。
+[VS-POC-01 报告](../../../../docs/architecture/authorization/vs-poc-01-compatibility-report.md)与[兼容性主规格](../../../specs/local-authorization-compatibility/spec.md)记录了基线 `9318d98a` 的双轮验证。两轮各 96 条证据，F01 预启动复测均首次拒绝，F02 在 ExtendDB 上仍出现撤销和恢复后的首读延迟。F04 暴露策略缺失时仍可能允许，F05 覆盖了停服、缺表、缺索引和分页中断。受控入口须独立验证这些边界。
 
 ## Goals / Non-Goals
 
@@ -20,17 +20,17 @@
 
 ### 1. 用原生读取组件保留授权主键
 
-[原生 resolve_profile](../../../packages/context-manager/src/coa_serve/role_resolver.py#L106) 内部创建 DAO，读取后直接合并角色，返回值不保留授权 PK/SK。[resolve_grant](../../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py#L397) 沿用这一路径。两者作为稳定状态下的行为对照。受控入口不直接调用两者放行，也不在复核之后重新读取索引。这样可在原生框架外插入复核，避免从合并后的角色猜测授权来源。
+[原生 resolve_profile](../../../../packages/context-manager/src/coa_serve/role_resolver.py#L106) 内部创建 DAO，读取后直接合并角色，返回值不保留授权 PK/SK。[resolve_grant](../../../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py#L397) 沿用这一路径。两者作为稳定状态下的行为对照。受控入口不直接调用两者放行，也不在复核之后重新读取索引。这样可在原生框架外插入复核，避免从合并后的角色猜测授权来源。
 
 | 顺序 | 复用组件及本地职责 |
 |---|---|
 | 1 | 受控入口核对小写 UUID v4 与进程绑定，调用身份提供器。服务端固定动作，调用 `AuthorizationService.require(identity, action, namespace_id)`。 |
-| 2 | 用 [build_principal_keys](../../../libs/common/src/coa_common/principal_keys.py#L57) 生成主体、唯一绑定邮箱及有效组的键，调用 [read_principal_grants](../../../libs/common/src/coa_common/data_restrictions.py#L31) 完整读取所有键的所有页。任何页失败均丢弃本次结果。 |
-| 3 | 本地授权复核适配器按 PK/SK 去重，使用 [DAO.get](../../../libs/common/src/coa_common/dao/dynamodb.py#L50) 的 `consistent_read=True, raise_on_missing_table=True` 复核每个候选。只信任基表返回值。 |
+| 2 | 用 [build_principal_keys](../../../../libs/common/src/coa_common/principal_keys.py#L57) 生成主体、唯一绑定邮箱及有效组的键，调用 [read_principal_grants](../../../../libs/common/src/coa_common/data_restrictions.py#L31) 完整读取所有键的所有页。任何页失败均丢弃本次结果。 |
+| 3 | 本地授权复核适配器按 PK/SK 去重，使用 [DAO.get](../../../../libs/common/src/coa_common/dao/dynamodb.py#L50) 的 `consistent_read=True, raise_on_missing_table=True` 复核每个候选。只信任基表返回值。 |
 | 4 | 基表确实无此项时跳过该条。读取异常、键与主体或资源字段不一致、非法作用域或未知角色均终止本次判权。合法的其他域记录仅从本次投影中排除。 |
 | 5 | 在复核后按角色与作用域去重，保留 GLOBAL 和目标域角色。没有有效授权时拒绝。按同一份结果构造 Cedar 输入与请求内授权上下文，不向发现端传递整份 Profile。 |
 
-本地投影只处理本切片的角色和作用域。用 [POC 夹具](../../../scripts/vs-poc-01/poc_driver/config.py) 的 admin、eve、alice、bob、carol、david、frank、multi 分别请求 R、L。稳定后，对照原生 P02 的目标域角色、P04 决策、P05 可见性及拒绝层。外域角色不得进入 Cedar、响应或日志。发现探针只记录授权通过的目标 UUID 与调用次数。
+本地投影只处理本切片的角色和作用域。用 [POC 夹具](../../../../scripts/vs-poc-01/poc_driver/config.py) 的 admin、eve、alice、bob、carol、david、frank、multi 分别请求 R、L。稳定后，对照原生 P02 的目标域角色、P04 决策、P05 可见性及拒绝层。外域角色不得进入 Cedar、响应或日志。发现探针只记录授权通过的目标 UUID 与调用次数。
 
 ### 2. 撤权与恢复采用不同验收时点
 
@@ -47,9 +47,9 @@ C07 同时覆盖真实双进程与可重复构造的陈旧索引场景，分别�
 
 只允许六个可分配内置角色，`default` 为必需且不可分配的第七份策略。按原生分区约定为默认策略、有效平台角色和目标域角色确定唯一主键。每个主键只读取一次，强一致读缺表即报错。冻结本次请求实际读到的记录，校验分区、角色键、非空白文本及与基线内置策略的内容摘要。摘要由受信发布制品提供，运行时策略只取自 ExtendDB。缺失、损坏、错配或读取失败均返回 `SERVICE_UNAVAILABLE`。
 
-利用 [load_policies_for_roles](../../../libs/common/src/coa_authorization/policy_loader.py#L26) 的 `dao` 参数注入只读快照视图。原生加载器可按分区顺序查询，仅返回已验证的记录，禁止回源。核对全部必需角色已命中，再把拼接结果交给 [evaluate](../../../libs/common/src/coa_authorization/policy_evaluator.py#L74)。测试在校验之后改变存储，断言本次使用已检查的字节，下一次重新校验并识别损坏。预先核对策略摘要可避免原生求值器将语法异常折叠为普通拒绝。本快照只保证校验与使用一致，不承诺多键事务快照。
+利用 [load_policies_for_roles](../../../../libs/common/src/coa_authorization/policy_loader.py#L26) 的 `dao` 参数注入只读快照视图。原生加载器可按分区顺序查询，仅返回已验证的记录，禁止回源。核对全部必需角色已命中，再把拼接结果交给 [evaluate](../../../../libs/common/src/coa_authorization/policy_evaluator.py#L74)。测试在校验之后改变存储，断言本次使用已检查的字节，下一次重新校验并识别损坏。预先核对策略摘要可避免原生求值器将语法异常折叠为普通拒绝。本快照只保证校验与使用一致，不承诺多键事务快照。
 
-`describe_schema` 固定映射到 `viewOntology`。按[原生调用约定](../../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py#L222)，`resource_type="Namespace"`，`resource_id` 与 `resource_attrs.namespace` 均为已核对的公开 UUID，资源实体的 `id` 由求值器据此生成。只有明确允许才进入发现。
+`describe_schema` 固定映射到 `viewOntology`。按[原生调用约定](../../../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py#L222)，`resource_type="Namespace"`，`resource_id` 与 `resource_attrs.namespace` 均为已核对的公开 UUID，资源实体的 `id` 由求值器据此生成。只有明确允许才进入发现。
 
 ### 4. 启动绑定主体，逐请求刷新状态
 
