@@ -58,7 +58,7 @@ COA 按 Scan → Model → Serve 组织业务。先读 [README.md](README.md) �
 
 ## 关键约定
 
-- **OpenSpec** 统一使用仓库锁定的 2.3.0，通过 `pnpm exec openspec` 调用（`package.json` 的 `@fission-ai/openspec`）。不要用全局安装的 `openspec`，本机可能存在版本不同的旧版，校验与指令结果不代表锁定版本。`openspec` 没有 `apply` 子命令，实施阶段用 `pnpm exec openspec instructions apply --change <name> --json` 取任务清单与上下文。规格与变更位于 `openspec/`，schema 为 `spec-driven`，正文用 zh-CN 并保留英文结构标题与 SHALL/MUST。
+- **OpenSpec** Agent 侧操作优先使用 `.agents/skills/` 下的 `openspec-*` skill（主入口 `openspec` 按意图路由到探索、提案、实施、归档等）；skill 未覆盖或需直接执行时用下述命令。两条通道都遵守本条与下文的提交粒度、tag、归档时序约定；skill 步骤中的 `openspec` 命令同样以 `pnpm exec openspec` 调用。CLI 统一使用仓库锁定的 2.3.0，通过 `pnpm exec openspec` 调用（`package.json` 的 `@fission-ai/openspec`）。不要用全局安装的 `openspec`，本机可能存在版本不同的旧版，校验与指令结果不代表锁定版本。`openspec` 没有 `apply` 子命令，实施阶段用 `pnpm exec openspec instructions apply --change <name> --json` 取任务清单与上下文。规格与变更位于 `openspec/`，schema 为 `spec-driven`，正文用 zh-CN 并保留英文结构标题与 SHALL/MUST。
 - **API 合约**以 `models/src/main/smithy/` 为准。修改模型后运行 `make generate`，再检查服务端实现和调用方。不要手改 `smithy-generated/` 下的 OpenAPI、Python 接口或 TypeScript 客户端。
 - **权限**区分命名空间角色和平台角色。修改授权、检索或查询逻辑时，验证合法访问、未授权访问及跨命名空间隔离，避免扩大数据可见范围。
 - **Python** 使用 uv、Ruff 和 mypy。按 [ruff.toml](ruff.toml) 保持 120 字符行宽，服务和库代码使用 Google 风格文档字符串。
