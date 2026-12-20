@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "principals": {
+    "admin": {
+      "user_id": "admin",
+      "email": "",
+      "email_verified": false,
+      "enabled": true
+    },
+    "eve": {
+      "user_id": "eve",
+      "email": "",
+      "email_verified": false,
+      "enabled": true
+    },
+    "alice": {
+      "user_id": "alice",
+      "email": "alice@example.com",
+      "email_verified": true,
+      "enabled": true
+    },
+    "bob": {
+      "user_id": "bob",
+      "email": "",
+      "email_verified": false,
+      "enabled": true
+    },
+    "carol": {
+      "user_id": "carol",
+      "email": "",
+      "email_verified": false,
+      "enabled": true
+    },
+    "david": {
+      "user_id": "david",
+      "email": "",
+      "email_verified": false,
+      "enabled": true
+    },
+    "frank": {
+      "user_id": "frank",
+      "email": "",
+      "email_verified": false,
+      "enabled": true
+    },
+    "multi": {
+      "user_id": "multi",
+      "email": "",
+      "email_verified": false,
+      "enabled": true
+    }
+  },
+  "groups": {
+    "retail-stewards": {
+      "name": "retail-stewards",
+      "enabled": true,
+      "members": [
+        "bob"
+      ]
+    }
+  }
+}

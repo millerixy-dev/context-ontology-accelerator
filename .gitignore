@@ -266,3 +266,6 @@ coa-reviews/
 
 # VS-CONSOLE-01 local launcher config (operator-provided, not a default)
 packages/web-app/runtime-config.local.json
+
+# VS-CONSOLE-02 local runtime state (control.sqlite3, audit evidence under acceptance/out is committed deliberately)
+scripts/vs-console-02/acceptance/state/

@@ -2,10 +2,10 @@
 
 ## 1. 核对前置交付，装配本地管理入口
 
-- [ ] 1.1 实施前对照 VS-CONSOLE-01 归档、验收报告与两份主规格，逐一复查 design.md 引用的路径、符号和行号，重点核对 Web 路由、控制面分派、平台判权和数据表。记录版本、工作区差异、Profile 四项读取回归、P07/P08 证据范围和 `pnpm nx run coa-web-app:build --skip-nx-cache` 基线结果。
-- [ ] 1.2 在前置切片交付的本地控制面包接入 `coa-model-runtime` 和显式管理配置，补启动与回退说明。用子进程验证先安装本地环境再构造 DAO，模拟端点、表名或状态目录冲突，确认不会启动写入或访问 AWS。
-- [ ] 1.3 对照双 OpenAPI 和原生生成客户端登记 CreateNamespace、GetNamespace 的方法、路径、授权及处理器。验证同路径 GET 与 POST 分派、Allow 头、JSON 请求体、字段错误和重放头，缺绑定或路由冲突时拒绝启动。关闭扩展时四项 GET 可用且创建返回 405，开启后恰好增加两项操作。
-- [ ] 1.4 在 `scripts/vs-console-02/` 准备独立 Keycloak 账号、可信配置、ExtendDB 表和 SQLite 目录。检查详情所需 Owner 字段及 Roles 表的域内副本，用 GetNamespaceRole 验证实际读取路径。记录端口及资源清单，重复准备并清理，验证原有用户、绑定、卷、表与映射不变。
+- [x] 1.1 实施前对照 VS-CONSOLE-01 归档、验收报告与两份主规格，逐一复查 design.md 引用的路径、符号和行号，重点核对 Web 路由、控制面分派、平台判权和数据表。记录版本、工作区差异、Profile 四项读取回归、P07/P08 证据范围和 `pnpm nx run coa-web-app:build --skip-nx-cache` 基线结果。
+- [x] 1.2 在前置切片交付的本地控制面包接入 `coa-model-runtime` 和显式管理配置，补启动与回退说明。用子进程验证先安装本地环境再构造 DAO，模拟端点、表名或状态目录冲突，确认不会启动写入或访问 AWS。
+- [x] 1.3 对照双 OpenAPI 和原生生成客户端登记 CreateNamespace、GetNamespace 的方法、路径、授权及处理器。验证同路径 GET 与 POST 分派、Allow 头、JSON 请求体、字段错误和重放头，缺绑定或路由冲突时拒绝启动。关闭扩展时四项 GET 可用且创建返回 405，开启后恰好增加两项操作。
+- [x] 1.4 在 `scripts/vs-console-02/` 准备独立 Keycloak 账号、可信配置、ExtendDB 表和 SQLite 目录。检查详情所需 Owner 字段及 Roles 表的域内副本，用 GetNamespaceRole 验证实际读取路径。记录端口及资源清单，重复准备并清理，验证原有用户、绑定、卷、表与映射不变。
 
 ## 2. 接入平台判权、请求模型和 Owner 校验
 
