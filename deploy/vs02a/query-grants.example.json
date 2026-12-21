@@ -1,0 +1,15 @@
+[
+  {
+    "subject": "alice",
+    "domain": "retail",
+    "graph_source": "s2-neo4j",
+    "rights": ["query"],
+    "nodes": ["SalesOrder"],
+    "filter_keys": ["order_id"],
+    "readable_fields": ["order_id", "order_status"],
+    "order_keys": ["O001"],
+    "valid_from": "2026-12-21T00:00:00+08:00",
+    "valid_until": "2027-12-21T00:00:00+08:00",
+    "revision": 1
+  }
+]

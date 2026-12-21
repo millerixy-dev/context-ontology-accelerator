@@ -1,0 +1,8 @@
+{
+  "stateDir": "/var/lib/coa/state",
+  "querySources": {
+    "retail": "s2-neo4j"
+  },
+  "registryPath": "/etc/coa/local-query/graph-registry.json",
+  "grantsPath": "/etc/coa/local-query/query-grants.json"
+}
