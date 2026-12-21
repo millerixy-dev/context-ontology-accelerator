@@ -63,6 +63,11 @@ def test_graph_iri_is_derived_from_domain_and_ontology():
     assert graph_iri_for("retail", "customer") == "https://coa.local/retail/customer"
 
 
+def test_graph_iri_percent_encodes_urn_ontology_id():
+    """A URN is a valid business ID and becomes one encoded graph segment."""
+    assert graph_iri_for("retail", "urn:sales:order:live") == "https://coa.local/retail/urn%3Asales%3Aorder%3Alive"
+
+
 def test_graph_iri_carries_no_revision():
     """A new revision must not move the graph's name."""
     assert "v1" not in graph_iri_for("retail", "sales")

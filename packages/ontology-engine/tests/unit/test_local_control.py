@@ -18,6 +18,7 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
+from coa_model_runtime.control import ReleaseGraphRecord
 from coa_ontology.local import (
     CONTROL_DB_NAME,
     FIXTURE_ALT_DOMAIN_KEY,
@@ -198,6 +199,31 @@ def test_the_same_graph_iri_may_exist_in_two_domains(state_dir):
 
         assert control.ontologies(FIXTURE_DOMAIN_KEY)[0].graph_iri == shared
         assert control.ontologies(FIXTURE_ALT_DOMAIN_KEY)[0].graph_iri == shared
+
+
+def test_release_entry_accepts_urn_ontology_id(state_dir):
+    """A URN is a business ontology ID, not a namespace/domain key."""
+    ontology_id = "urn:sales:order:live"
+    graph_iri = "https://coa.local/graphs/urn%3Asales%3Aorder%3Alive"
+    initialize_state(state_dir, FIXTURE_NAMESPACE_UUID, FIXTURE_DOMAIN_KEY, operator=OPERATOR)
+    with open_control(state_dir) as control:
+        control.register_ontology(FIXTURE_DOMAIN_KEY, ontology_id, graph_iri, operator=OPERATOR)
+        control.register_release(
+            FIXTURE_DOMAIN_KEY,
+            "r-urn",
+            "a" * 64,
+            operator=OPERATOR,
+            graphs=[
+                ReleaseGraphRecord(
+                    domain_key=FIXTURE_DOMAIN_KEY,
+                    release="r-urn",
+                    ontology_id=ontology_id,
+                    graph_iri=graph_iri,
+                    revision="v1",
+                )
+            ],
+        )
+        assert [entry.ontology_id for entry in control.release_graphs(FIXTURE_DOMAIN_KEY, "r-urn")] == [ontology_id]
 
 
 def test_ontology_for_an_unregistered_domain_is_rejected(state_dir):
