@@ -104,7 +104,7 @@ class CypherStrategy:
 
             stage = "authorize"
             subject = self._subject(context.profile)
-            granted = self._authorization.authorize(
+            decision = self._authorization.decide(
                 subject,
                 model.domain,
                 model.graph_source,
@@ -119,12 +119,16 @@ class CypherStrategy:
                 StepId.T2_CYPHER_AUTHORIZE,
                 "success",
                 0,
-                detail={"revision": granted.revision, "rule": granted.rule_digest},
+                detail={"revision": decision.revision, "rule": decision.rule_digest},
                 tool_used="cedar",
             )
 
             stage = "compile"
             controlled = compile_order_query(plan)
+            # The compiler adds the business key to the returned columns; the
+            # frozen decision checks the *final* set, so an implicit column can
+            # never widen what the request was granted.
+            decision.require_readable(controlled.columns)
             context.trace.record(
                 StepId.T2_CYPHER_COMPILE,
                 "success",

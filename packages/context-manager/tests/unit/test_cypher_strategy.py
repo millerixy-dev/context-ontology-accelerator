@@ -11,7 +11,6 @@ import pytest
 from coa_serve.exceptions import QueryIncompleteError
 from coa_serve.tier2 import strategy as strategy_module
 from coa_serve.tier2.cypher import strategy as cypher_strategy_module
-from coa_serve.tier2.cypher.authorization import GrantedAuthorization
 from coa_serve.tier2.cypher.strategy import CypherStrategy
 from coa_serve.tier2.cypher.termination import CypherTerminationError, TerminationReason
 from coa_serve.tier2.strategy import StrategyContext, StrategyOption, StructuredQueryTier
@@ -29,14 +28,22 @@ class _FakeReader:
 
 
 class _FakeAuthorization:
-    def authorize(self, subject, domain, graph_source, request):
-        return GrantedAuthorization(
+    def decide(self, subject, domain, graph_source, request):
+        from coa_serve.tier2.cypher.authorization import QueryDecision
+
+        return QueryDecision(
             subject=subject or "test-subject",
             domain=domain,
             graph_source=graph_source,
             revision=1,
             rule_digest="rule-1",
+            grant_rule=SimpleNamespace(readable_fields=frozenset({"order_id", "order_amount", "order_status"})),
         )
+
+    def authorize(self, subject, domain, graph_source, request):
+        decision = self.decide(subject, domain, graph_source, request)
+        decision.require_readable(request.projection)
+        return decision.granted
 
 
 class _FakeExecutor:
@@ -145,6 +152,65 @@ async def test_termination_does_not_fall_through_to_another_strategy():
     assert "t2.cypher.failed" in steps
     assert "t2.vkg.execute" not in steps
     assert "t2.sql.execute" not in steps
+
+
+@pytest.mark.asyncio
+async def test_implicit_order_key_denies_the_whole_read_before_execution():
+    """A readable status but an unreadable order key refuses the compiled columns whole."""
+    from coa_serve.tier2.cypher.authorization import TEST_SUBJECT, TrustedQueryAuthorizationProvider, test_grant
+
+    provider = TrustedQueryAuthorizationProvider(
+        rules=lambda: (
+            test_grant(graph_source="s2", readable_fields=frozenset({"order_status"}), order_keys=frozenset({"O001"})),
+        )
+    )
+    executor = _FakeExecutor(rows=[{"order_id": "O001", "order_status": "PAID"}])
+    strategy = CypherStrategy(
+        model_reader=_FakeReader(),
+        authorization=provider,
+        executor=executor,
+        subject=lambda profile: TEST_SUBJECT,
+    )
+    tier = StructuredQueryTier(strategies=[strategy])
+    context = StrategyContext(trace=TraceCollector(), profile={}, options={})
+
+    with pytest.raises(CypherTerminationError) as caught:
+        await tier.resolve("订单 O001 的状态", "retail", context, option=StrategyOption.NL_TO_CYPHER)
+
+    assert caught.value.reason == TerminationReason.QUERY_ACCESS_DENIED
+    assert caught.value.stage == "compile"
+    assert executor.calls == 0  # the read never happened
+
+
+@pytest.mark.asyncio
+async def test_restored_order_key_reading_returns_two_columns():
+    from coa_serve.tier2.cypher.authorization import TEST_SUBJECT, TrustedQueryAuthorizationProvider, test_grant
+
+    provider = TrustedQueryAuthorizationProvider(
+        rules=lambda: (
+            test_grant(
+                graph_source="s2",
+                readable_fields=frozenset({"order_id", "order_status"}),
+                order_keys=frozenset({"O001"}),
+            ),
+        )
+    )
+    executor = _FakeExecutor(rows=[{"order_id": "O001", "order_status": "PAID"}])
+    strategy = CypherStrategy(
+        model_reader=_FakeReader(),
+        authorization=provider,
+        executor=executor,
+        subject=lambda profile: TEST_SUBJECT,
+    )
+    tier = StructuredQueryTier(strategies=[strategy])
+    context = StrategyContext(trace=TraceCollector(), profile={}, options={"maxResults": 10})
+
+    result = await tier.resolve("订单 O001 的状态", "retail", context, option=StrategyOption.NL_TO_CYPHER)
+
+    assert result is not None
+    assert result.columns == ["order_id", "order_status"]
+    assert result.rows[0] == {"order_id": "O001", "order_status": "PAID"}
+    assert executor.calls == 1
 
 
 def test_cypher_is_not_a_candidate_in_default_or_best_chains():

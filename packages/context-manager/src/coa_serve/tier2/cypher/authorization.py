@@ -28,10 +28,10 @@ file can enable them (design.md §5, "测试绑定的隔离").
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from coa_model_runtime.graph_verification import sha256
 from coa_model_runtime.lpg import Version, _Contract
@@ -110,6 +110,71 @@ class GrantedAuthorization:
         self.rule_digest = rule_digest
 
 
+class QueryDecision:
+    """One request's frozen authorization: the strategy re-checks final columns against it.
+
+    The decision is created once per query from the matched rule snapshot and
+    then reused for the compiler's final column set, so the initial check and
+    the post-compile check answer from the same rule and the same digest — a
+    rule that changes between the two checks cannot split one request into a
+    granted plan and a delivered read. The raw rule never leaves this object;
+    callers see only :meth:`require_readable` and the sanitized summary.
+    """
+
+    __slots__ = ("_grant", "_grant_rule")
+
+    def __init__(
+        self, *, subject: str, domain: str, graph_source: str, revision: int, rule_digest: str, grant_rule: Any = None
+    ):
+        """Freeze one decision; ``grant_rule`` is the private matched rule snapshot."""
+        self._grant = GrantedAuthorization(
+            subject=subject, domain=domain, graph_source=graph_source, revision=revision, rule_digest=rule_digest
+        )
+        self._grant_rule = grant_rule
+
+    @property
+    def granted(self) -> GrantedAuthorization:
+        """The sanitized grant view for audit and traces."""
+        return self._grant
+
+    @property
+    def revision(self) -> int:
+        """The matched rule's revision."""
+        return self._grant.revision
+
+    @property
+    def rule_digest(self) -> str:
+        """The matched rule's digest."""
+        return self._grant.rule_digest
+
+    def summary(self) -> dict[str, Any]:
+        """A sanitized summary for audit records — no rule contents."""
+        return {
+            "subject": self._grant.subject,
+            "domain": self._grant.domain,
+            "graph_source": self._grant.graph_source,
+            "revision": self._grant.revision,
+            "rule_digest": self._grant.rule_digest,
+        }
+
+    def require_readable(self, columns: Iterable[str]) -> None:
+        """Refuse unless every final column is readable under the frozen rule.
+
+        The compiler adds the business key to the returned columns; checking
+        the *final* set here covers that implicit addition and any later
+        projection change in one gate.
+
+        Raises:
+            QueryAccessDeniedError: Any column the frozen rule does not allow.
+        """
+        if self._grant_rule is None:
+            raise QueryAccessDeniedError("decision_without_rule")
+        readable = self._grant_rule.readable_fields
+        for column in columns:
+            if column not in readable:
+                raise QueryAccessDeniedError("column_not_readable")
+
+
 def validate_grants(grants: tuple[QueryGrant, ...]) -> None:
     """Validate an operator-supplied rule list before it is trusted.
 
@@ -171,21 +236,23 @@ class TrustedQueryAuthorizationProvider:
         self._rules = rules
         self._clock = clock or (lambda: datetime.now(UTC))
 
-    def authorize(
+    def decide(
         self,
         subject: str | None,
         domain: str,
         graph_source: str,
         request: PermissionRequest,
-    ) -> GrantedAuthorization:
-        """Check one request against the current rules for this subject and scope.
+    ) -> QueryDecision:
+        """Decide one request and freeze the matched rule for later column checks.
+
+        Same checks and same denial reasons as :meth:`authorize`; the answer
+        is the request-level decision the strategy re-checks the compiled
+        columns against. The projection on ``request`` is validated now, and
+        the compiler's final columns are validated by
+        :meth:`QueryDecision.require_readable` from the same frozen snapshot.
 
         Raises:
-            QueryAccessDeniedError: No trusted subject, no rule for this exact
-                subject/domain/source (including rules that exist only for
-                another domain), a discovery-only grant, a rule outside its
-                validity window, an unapproved node, filter key or order key,
-                or any projected field the rule does not allow.
+            QueryAccessDeniedError: The same denials :meth:`authorize` raises.
         """
         if not subject:
             raise QueryAccessDeniedError("subject_missing")
@@ -214,13 +281,37 @@ class TrustedQueryAuthorizationProvider:
             raise QueryAccessDeniedError("order_key_out_of_range")
         if not request.projection <= grant.readable_fields:
             raise QueryAccessDeniedError("field_not_readable")
-        return GrantedAuthorization(
+        return QueryDecision(
             subject=grant.subject,
             domain=grant.domain,
             graph_source=grant.graph_source,
             revision=grant.revision,
             rule_digest=grant.digest(),
+            grant_rule=grant,
         )
+
+    def authorize(
+        self,
+        subject: str | None,
+        domain: str,
+        graph_source: str,
+        request: PermissionRequest,
+    ) -> GrantedAuthorization:
+        """Check one request against the current rules for this subject and scope.
+
+        Existing callers keep this shape: decide on the current rules, then
+        require the requested projection readable under the frozen decision.
+
+        Raises:
+            QueryAccessDeniedError: No trusted subject, no rule for this exact
+                subject/domain/source (including rules that exist only for
+                another domain), a discovery-only grant, a rule outside its
+                validity window, an unapproved node, filter key or order key,
+                or any projected field the rule does not allow.
+        """
+        decision = self.decide(subject, domain, graph_source, request)
+        decision.require_readable(request.projection)
+        return decision.granted
 
 
 class TestAuthorization:
