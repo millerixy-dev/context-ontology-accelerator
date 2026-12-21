@@ -173,6 +173,10 @@ class StrategyContext:
     # user can act on (see classify_engine_error). The tier records it on the
     # all-failed path so the UI can say why no structured answer came back.
     last_failure_category: FailureCategory | None = None
+    # The caller's correlation id, threaded from the entrypoint so a strategy's
+    # execution audit can name the request. Empty when the call site predates
+    # the field — the audit then correlates on whatever the caller supplied.
+    request_id: str = ""
 
 
 def name_catalog(options: dict[str, Any]) -> bool:

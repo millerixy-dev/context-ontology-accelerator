@@ -1117,7 +1117,7 @@ class Orchestrator:
         if not cypher_capability.available():
             raise StrategyUnavailableError("The requested strategy is not available.")
         try:
-            cypher_capability.validate_serve_payload(request.model_dump())
+            cypher_capability.validate_serve_payload(request.model_dump(by_alias=True))
         except cypher_capability.ExplicitCypherRequestError as error:
             raise ValidationError(f"Invalid {error.field}.") from None
 
@@ -1140,6 +1140,7 @@ class Orchestrator:
                 tier_override=2,
                 model_id=request.options.get("modelId"),
                 deadline=self._ensure_deadline(deadline),
+                request_id=request.request_id,
                 has_unstructured_source=False,
                 structured_backends=frozenset({StructuredBackend.LPG_CYPHER}),
             )
@@ -2770,7 +2771,7 @@ class Orchestrator:
             if tier in tried or tier not in allowed:
                 continue
             try:
-                response = await self._run_one_tier(
+                tier_response: InvokeResponse | None = await self._run_one_tier(
                     tier,
                     request,
                     query,
@@ -2805,8 +2806,8 @@ class Orchestrator:
                     exc_info=True,
                 )
                 continue
-            if response is not None:
-                return response, label
+            if tier_response is not None:
+                return tier_response, label
 
         if not deep_allowed:
             raise error
@@ -3542,6 +3543,7 @@ class Orchestrator:
         declined_metric: DeclinedMetricContext | None = None,
         has_unstructured_source: bool = True,
         structured_backends: frozenset[StructuredBackend] | None = None,
+        request_id: str = "",
     ) -> tuple[InvokeResponse | None, str | None]:
         """Run Tier 2 strategies and return (response, sparql_for_tier3_grounding).
 
@@ -3560,6 +3562,7 @@ class Orchestrator:
             model_id=model_id,
             deadline=deadline,
             declined_metric=declined_metric,
+            request_id=request_id,
         )
 
         result = await self._structured_query_tier.resolve(

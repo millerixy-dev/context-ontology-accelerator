@@ -14,6 +14,7 @@ controlled reason and the stage that actually ran, so a refusal before
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -30,7 +31,7 @@ from ..strategy import (
 from . import capability
 from .authorization import PermissionRequest, QueryAccessDeniedError, TrustedQueryAuthorizationProvider
 from .compiler import compile_order_query
-from .executor import ExecutionRefusedError, ReadOnlyGraphExecutor
+from .executor import ExecutionRefusedError, ExecutionTicket, ReadOnlyGraphExecutor
 from .model_reader import ModelReader, ModelUnavailableError
 from .planner import PlanNeedsClarificationError, PlanNotExpressibleError, plan_order_question
 from .result_check import QueryIncompleteError, complete_result
@@ -63,15 +64,22 @@ class CypherStrategy:
         executor: ReadOnlyGraphExecutor,
         subject: SubjectResolver | None = None,
         column_types: Mapping[str, type] | None = None,
+        executor_factory: Callable[[Any], ReadOnlyGraphExecutor] | None = None,
     ):
         """Inject the already-assembled groups 2–5 dependencies.
 
         Nothing here opens a connection or reads a credential: the reader, the
         authorization provider and the executor own those decisions.
+
+        ``executor_factory`` optionally builds the request-level executor from
+        the verified model (the formal deployment binds the snapshot per
+        request); without it the fixed ``executor`` serves every request, which
+        keeps the pre-existing injection untouched.
         """
         self._model_reader = model_reader
         self._authorization = authorization
         self._executor = executor
+        self._executor_factory = executor_factory
         self._subject = subject or _profile_subject
         self._column_types = dict(column_types or {})
 
@@ -82,7 +90,15 @@ class CypherStrategy:
             if not capability.available():
                 raise CypherTerminationError(TerminationReason.TARGET_UNAVAILABLE, stage)
 
-            deadline = context.deadline.remaining_s() if context.deadline is not None else None
+            # The deadline travels as an absolute instant on this process's
+            # monotonic clock: the reader and the executor both compare against
+            # ``time.monotonic()``, so converting the remaining budget to an
+            # absolute instant here is the only correct cross-step hand-off
+            # (a remaining-seconds value would silently become a deadline far
+            # in the past once compared as an instant).
+            deadline = None
+            if context.deadline is not None:
+                deadline = time.monotonic() + context.deadline.remaining_s()
             stage = "bind"
             model = self._model_reader.read(namespace, deadline=deadline)
             context.trace.record(
@@ -138,7 +154,15 @@ class CypherStrategy:
             )
 
             stage = "execute"
-            raw_rows = self._executor.execute(controlled, deadline=deadline)
+            # The request-level adapter binds this model's snapshot identity and
+            # correlation id; the shared read-only protocol and ticket stay the
+            # formal contract (design.md §A4).
+            executor = self._executor_for(model)
+            ticket = ExecutionTicket(
+                request_id=context.request_id,
+                subject_digest=decision.rule_digest,
+            )
+            raw_rows = executor.execute(controlled, deadline=deadline, ticket=ticket)
             context.trace.record(
                 StepId.T2_CYPHER_EXECUTE,
                 "success",
@@ -205,6 +229,12 @@ class CypherStrategy:
             truncated=truncated,
             empty_answer=not rows,
         )
+
+    def _executor_for(self, model: Any) -> ReadOnlyGraphExecutor:
+        """The executor for this request: the factory's binding, or the fixed one."""
+        if self._executor_factory is not None:
+            return self._executor_factory(model)
+        return self._executor
 
     @staticmethod
     def _classify_unknown(error: BaseException, stage: str) -> TerminationReason:

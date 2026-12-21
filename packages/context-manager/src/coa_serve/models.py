@@ -144,6 +144,8 @@ class InvokeRequest(BaseModel):
     namespace: str = Field(..., min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")
     profile: dict = Field(default_factory=dict)
     options: dict = Field(default_factory=dict)
+    # The caller's correlation id; optional so older payload shapes stay valid.
+    request_id: str = Field(default="", alias="requestId")
 
     @field_validator("options", mode="after")
     @classmethod

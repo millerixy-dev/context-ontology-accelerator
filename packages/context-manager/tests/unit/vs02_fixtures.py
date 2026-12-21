@@ -340,14 +340,18 @@ class FakeSession:
     def __enter__(self) -> FakeSession:
         return self
 
-    def __exit__(self, *exc: object) -> bool:
-        return False
+    def __exit__(self, *exc: object) -> None:
+        return None
 
     def run(self, query: str, parameters: dict[str, Any] | None = None) -> FakeResult:
         self._driver.calls.append((self.database, query, parameters))
         return FakeResult(self._driver.rows_for(query))
 
     def execute_read(self, work: Any, *args: Any) -> Any:
+        # Record the transaction work so tests can assert the driver's own
+        # unit-of-work timeout contract (work.timeout) instead of trusting a
+        # session-level option the locked driver refuses.
+        self._driver.works.append(work)
         return work(FakeTransaction(self._driver, self.database), *args)
 
 
@@ -376,6 +380,7 @@ class FakeDriver:
         self.calls: list[tuple[str | None, str, dict[str, Any] | None]] = []
         self.sessions: list[FakeSession] = []
         self.session_kwargs: list[dict[str, Any]] = []
+        self.works: list[Any] = []
         self.closed = False
         self._access = access
         self._user = user

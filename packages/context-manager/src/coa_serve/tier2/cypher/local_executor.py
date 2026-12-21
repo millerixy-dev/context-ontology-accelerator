@@ -165,14 +165,11 @@ class LocalCommunityExecutor:
 
         stage[0] = "read"
         # 4. One read-only transaction on the business database, bounded by
-        # the remaining request budget. Driver-side failures are classified
-        # here, before any generic exception merging.
-        session_options: dict[str, Any] = {"database": self._context.database}
-        if budget is not None:
-            session_options["default_transaction_timeout"] = budget
+        # the remaining request budget through the driver's own unit-of-work
+        # timeout (the locked driver refuses a session-level default).
         try:
-            with self._driver.session(**session_options) as session:
-                rows = session.execute_read(self._run_plan, plan)
+            with self._driver.session(database=self._context.database) as session:
+                rows = session.execute_read(self._bounded_read(budget), plan)
         except ExecutionTerminatedError:
             raise
         except Exception as error:
@@ -212,6 +209,26 @@ class LocalCommunityExecutor:
                 if record["name"] == self._context.database:
                     return record["access"]
         return None
+
+    def _bounded_read(self, budget: float | None) -> Callable[[Any, ControlledPlan], list[dict[str, Any]]]:
+        """Wrap the plan submission with the driver's transaction timeout.
+
+        Same contract as the formal executor: the locked driver's
+        ``unit_of_work(timeout=...)`` bounds the real read transaction; a
+        controlled stand-in records the timeout on the callable instead.
+        """
+        if budget is None:
+            return self._run_plan
+
+        def work(tx: Any, plan: ControlledPlan) -> list[dict[str, Any]]:
+            return self._run_plan(tx, plan)
+
+        try:
+            from neo4j import unit_of_work
+        except ImportError:  # a controlled stand-in records the same contract
+            work.timeout = budget  # type: ignore[attr-defined]
+            return work
+        return unit_of_work(timeout=budget)(work)
 
     @staticmethod
     def _run_plan(tx: Any, plan: ControlledPlan) -> list[dict[str, Any]]:

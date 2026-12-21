@@ -146,7 +146,10 @@ class TestVerifiedTermination:
         executor.execute(plan(), domain=DOMAIN, graph_source=SOURCE, deadline=deadline)
         options = driver.session_kwargs[-1]
         assert options["database"] == "neo4j"
-        assert 0 < options["default_transaction_timeout"] <= 30
+        # The locked driver refuses a session-level default_transaction_timeout;
+        # the budget travels on the read work's unit-of-timeout contract.
+        work = driver.works[-1]
+        assert 0 < work.timeout <= 30
 
     def test_a_budget_exhausted_mid_read_terminates_with_timeout(self, state):
         driver = FakeDriver(user="vs02_query", roles=QUERY_ROLES, business_rows=STATUS_ROWS, slow=0.2)
@@ -202,7 +205,7 @@ class TestLocalTermination:
         driver = FakeDriver(business_rows=STATUS_ROWS)
         executor = self._executor(tmp_path, driver)
         executor.execute(plan(), deadline=time.monotonic() + 30)
-        assert 0 < driver.session_kwargs[-1]["default_transaction_timeout"] <= 30
+        assert 0 < driver.works[-1].timeout <= 30
 
     def test_a_budget_exhausted_mid_read_terminates_with_timeout(self, tmp_path):
         driver = FakeDriver(business_rows=STATUS_ROWS, slow=0.2)

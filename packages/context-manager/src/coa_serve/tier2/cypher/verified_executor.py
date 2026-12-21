@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -61,6 +62,51 @@ from .termination import ExecutionTerminatedError, TerminationReason, classify_d
 
 _IDENTITY_PROBE = "SHOW CURRENT USER"
 _DATABASE_PROBE = "CALL db.info() YIELD name RETURN name"
+
+
+@dataclass(frozen=True)
+class ExpectedBinding:
+    """The snapshot identity a planned read expects to find at execution time.
+
+    Built once per request from the verified model the plan was compiled
+    against; :meth:`VerifiedNeo4jExecutor.execute_bound` compares it with the
+    binding actually resolved for the transaction — before the statement is
+    sent and again before delivery — so a switch between planning and reading
+    ends the request before any business row is touched.
+    """
+
+    release: str
+    deployment_seq: int
+    manifest_sha256: str
+    generation: str
+    report_digest: str
+
+    @classmethod
+    def from_model(cls, model: Any) -> ExpectedBinding:
+        """Freeze the binding identity of one verified effective model."""
+        return cls(
+            release=model.release,
+            deployment_seq=model.deployment_seq,
+            manifest_sha256=model.manifest_sha256,
+            generation=model.generation,
+            report_digest=model.report_digest,
+        )
+
+    def matches(self, record: Any) -> bool:
+        """Whether the resolved active record is still this exact snapshot."""
+        return (
+            record.mapping.release,
+            record.mapping.deployment_seq,
+            record.mapping.manifest_sha256,
+            record.generation,
+            record.digest(),
+        ) == (
+            self.release,
+            self.deployment_seq,
+            self.manifest_sha256,
+            self.generation,
+            self.report_digest,
+        )
 
 
 class VerifiedNeo4jExecutor:
@@ -200,6 +246,85 @@ class VerifiedNeo4jExecutor:
         )
         return rows
 
+    def execute_bound(
+        self,
+        plan: ControlledPlan,
+        *,
+        expected: ExpectedBinding,
+        domain: str,
+        graph_source: str,
+        deadline: float | None = None,
+        ticket: ExecutionTicket | None = None,
+    ) -> list[dict[str, Any]]:
+        """Run one controlled plan after the *expected* binding still holds.
+
+        The controlled entry the request-level adapter calls: the caller froze
+        the binding it planned against, and the executor refuses before the
+        statement — and again before delivery — unless the binding it actually
+        resolves is that same snapshot. Shares the whole guarded flow with
+        :meth:`execute`; only the binding comparison differs.
+        """
+        started = time.monotonic()
+        stage = ["bind"]
+        model_digests = [""]
+        statement = plan.statement if isinstance(plan, ControlledPlan) else ""
+        try:
+            rows = self._execute(
+                plan,
+                domain=domain,
+                graph_source=graph_source,
+                deadline=deadline,
+                ticket=ticket,
+                stage=stage,
+                model_digests=model_digests,
+                expected=expected,
+            )
+        except ExecutionRefusedError as error:
+            self._emit_audit(
+                ticket,
+                started=started,
+                outcome=REFUSED,
+                model_digests=model_digests[0],
+                statement=statement,
+                stage=stage[0],
+                reason=error.reason,
+            )
+            raise
+        except ExecutionTerminatedError as error:
+            self._emit_audit(
+                ticket,
+                started=started,
+                outcome=REFUSED,
+                model_digests=model_digests[0],
+                statement=statement,
+                stage=stage[0],
+                reason=error.reason.value,
+            )
+            raise
+        except (QueryIncompleteError, QueryAccessDeniedError) as error:
+            self._emit_audit(
+                ticket,
+                started=started,
+                outcome=REFUSED,
+                model_digests=model_digests[0],
+                statement=statement,
+                stage=stage[0],
+                reason=getattr(error, "message", None) or getattr(error, "reason", None),
+            )
+            raise
+        replay_of = ticket.replay_of if ticket is not None else None
+        self._emit_audit(
+            ticket,
+            started=started,
+            outcome=REPLAYED if replay_of else EXECUTED,
+            model_digests=model_digests[0],
+            statement=statement,
+            rows=len(rows),
+            truncated=False,
+            replay_of=replay_of,
+        )
+        return rows
+
     def _execute(
         self,
         plan: ControlledPlan,
@@ -210,6 +335,7 @@ class VerifiedNeo4jExecutor:
         ticket: ExecutionTicket | None,
         stage: list[str],
         model_digests: list[str],
+        expected: ExpectedBinding | None = None,
     ) -> list[dict[str, Any]]:
         """The guarded flow; ``stage`` and ``model_digests`` are out-parameters for the audit."""
         if not isinstance(plan, ControlledPlan):
@@ -222,6 +348,10 @@ class VerifiedNeo4jExecutor:
         self._check_proofs(record)
         binding_before = self._binding_key(record)
         model_digests[0] = self._model_digests(record)
+        if expected is not None and not expected.matches(record):
+            # The plan was compiled against another snapshot: refuse before
+            # any authorization, driver or statement work happens.
+            raise ExecutionRefusedError("executor.binding_mismatch")
 
         # The latest business authorization is checked before the statement...
         stage[0] = "authorize"
@@ -254,11 +384,13 @@ class VerifiedNeo4jExecutor:
             max_transaction_retry_time=0,
         )
         try:
-            session_options: dict[str, Any] = {"database": query_target.database}
-            if budget is not None:
-                session_options["default_transaction_timeout"] = budget
-            with driver.session(**session_options) as session:
-                rows = session.execute_read(self._read, plan)
+            # The locked driver (6.4.1) refuses a session-level
+            # ``default_transaction_timeout``; the read transaction is bounded
+            # through the driver's own unit-of-work timeout instead. Retries
+            # are already disabled on the driver, so the budget cannot be
+            # silently extended.
+            with driver.session(database=query_target.database) as session:
+                rows = session.execute_read(self._bounded_read(budget), plan)
         except ExecutionTerminatedError:
             raise
         except Exception as error:
@@ -285,7 +417,10 @@ class VerifiedNeo4jExecutor:
         # generation switched mid-flight, or a revocation landed between the
         # statement and delivery, discards the result whole.
         record_after = self._resolve_record(domain, graph_source)
-        if self._binding_key(record_after) != binding_before:
+        if expected is not None:
+            if not expected.matches(record_after):
+                raise ExecutionRefusedError("executor.binding_mismatch")
+        elif self._binding_key(record_after) != binding_before:
             raise ExecutionRefusedError("executor.binding_changed")
         self._check_proofs(record_after)
         authorize_or_none(ticket)
@@ -293,6 +428,28 @@ class VerifiedNeo4jExecutor:
         # foreign keys, nulls or probe-limit exhaustion end the read whole.
         validate_probe_rows(plan, rows)
         return rows
+
+    def _bounded_read(self, budget: float | None) -> Callable[[Any, ControlledPlan], list[dict[str, Any]]]:
+        """Wrap the guarded read work with the driver's transaction timeout.
+
+        With no budget the undecorated work runs under the server default;
+        with one, the locked driver's ``unit_of_work(timeout=...)`` decorator
+        makes the database itself terminate an over-long transaction. The
+        decorated callable carries ``timeout`` so a controlled stand-in can
+        assert what the real driver would apply.
+        """
+        if budget is None:
+            return self._read
+
+        def work(tx: Any, plan: ControlledPlan) -> list[dict[str, Any]]:
+            return self._read(tx, plan)
+
+        try:
+            from neo4j import unit_of_work
+        except ImportError:  # a controlled stand-in records the same contract
+            work.timeout = budget  # type: ignore[attr-defined]
+            return work
+        return unit_of_work(timeout=budget)(work)
 
     def _emit_audit(
         self,

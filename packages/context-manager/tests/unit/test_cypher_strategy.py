@@ -51,9 +51,13 @@ class _FakeExecutor:
         self.rows = rows if rows is not None else [{"order_id": "O001", "order_amount": 10000}]
         self.error = error
         self.calls = 0
+        self.tickets = []
+        self.deadlines = []
 
-    def execute(self, plan, *, deadline=None):
+    def execute(self, plan, *, deadline=None, ticket=None):
         self.calls += 1
+        self.deadlines.append(deadline)
+        self.tickets.append(ticket)
         if self.error is not None:
             raise self.error
         return self.rows
@@ -211,6 +215,77 @@ async def test_restored_order_key_reading_returns_two_columns():
     assert result.columns == ["order_id", "order_status"]
     assert result.rows[0] == {"order_id": "O001", "order_status": "PAID"}
     assert executor.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_request_ticket_and_absolute_deadline_reach_the_executor():
+    """The strategy hands the executor a correlation ticket and a monotonic instant."""
+    import time as time_module
+
+    from coa_serve.tier2.cypher.authorization import TEST_SUBJECT
+
+    executor = _FakeExecutor(rows=[{"order_id": "O001", "order_status": "PAID"}])
+    strategy = CypherStrategy(
+        model_reader=_FakeReader(),
+        authorization=_FakeAuthorization(),
+        executor=executor,
+        subject=lambda profile: TEST_SUBJECT,
+    )
+    tier = StructuredQueryTier(strategies=[strategy])
+    context = StrategyContext(
+        trace=TraceCollector(),
+        profile={},
+        options={},
+        request_id="req-42",
+        deadline=SimpleNamespace(remaining_s=lambda: 5.0),
+    )
+
+    result = await tier.resolve("订单 O001 的状态", "retail", context, option=StrategyOption.NL_TO_CYPHER)
+
+    assert result is not None
+    ticket = executor.tickets[-1]
+    assert ticket.request_id == "req-42"
+    assert ticket.subject_digest == "rule-1"
+    deadline = executor.deadlines[-1]
+    # The remaining budget became an absolute instant on this clock, not a
+    # remaining-seconds value that would compare as a past deadline.
+    assert deadline is not None and deadline > time_module.monotonic()
+
+
+@pytest.mark.asyncio
+async def test_executor_factory_binds_the_model_per_request():
+    """With a factory, execution runs on a per-request executor built from the model."""
+    from coa_serve.tier2.cypher.authorization import TEST_SUBJECT
+
+    seen_models: list[str] = []
+    bound_reads: list[dict] = []
+
+    class _BoundExecutor:
+        def execute(self, plan, *, deadline=None, ticket=None):
+            bound_reads.append({"plan": plan, "deadline": deadline, "ticket": ticket})
+            return [{"order_id": "O001", "order_status": "PAID"}]
+
+    def factory(model):
+        seen_models.append(model.generation)
+        return _BoundExecutor()
+
+    fixed = _FakeExecutor(rows=[{"order_id": "O001", "order_status": "PAID"}])
+    strategy = CypherStrategy(
+        model_reader=_FakeReader(),
+        authorization=_FakeAuthorization(),
+        executor=fixed,
+        executor_factory=factory,
+        subject=lambda profile: TEST_SUBJECT,
+    )
+    tier = StructuredQueryTier(strategies=[strategy])
+    context = StrategyContext(trace=TraceCollector(), profile={}, options={}, request_id="req-7")
+
+    result = await tier.resolve("订单 O001 的状态", "retail", context, option=StrategyOption.NL_TO_CYPHER)
+
+    assert result is not None
+    assert seen_models == ["g1"]  # built from the verified model, once per request
+    assert fixed.calls == 0  # the fixed executor stayed idle
+    assert bound_reads[0]["ticket"].request_id == "req-7"
 
 
 def test_cypher_is_not_a_candidate_in_default_or_best_chains():
