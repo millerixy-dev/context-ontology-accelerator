@@ -4,5 +4,7 @@
     "retail": "s2-neo4j"
   },
   "registryPath": "/etc/coa/local-query/graph-registry.json",
-  "grantsPath": "/etc/coa/local-query/query-grants.json"
+  "grantsPath": "/etc/coa/local-query/query-grants.json",
+  "activationProofPath": "/etc/coa/local-query/activation-proof.json",
+  "queryProofPath": "/etc/coa/local-query/query-proof.json"
 }

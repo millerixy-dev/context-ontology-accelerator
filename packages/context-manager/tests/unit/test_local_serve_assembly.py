@@ -17,17 +17,24 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from coa_serve.exceptions import StrategyUnavailableError
 from coa_serve.local_serve import (
+    DeferredDependency,
     LocalAssemblyError,
     LocalQueryConfig,
+    bound_executor_factory,
     build_model_reader,
+    build_orchestrator,
     build_query_authorization,
+    build_query_executor,
     load_local_query_config,
 )
+from coa_serve.models import InvokeRequest
 from coa_serve.tier2.cypher import strategy as cypher_strategy_module
 from coa_serve.tier2.cypher.authorization import QueryAccessDeniedError
 from coa_serve.tier2.cypher.model_reader import ModelUnavailableError
 from coa_serve.tier2.cypher.strategy import CypherStrategy
+from coa_serve.tier2.cypher.termination import CypherTerminationError, TerminationReason
 from coa_serve.tier2.strategy import StrategyContext, StrategyOption, StructuredQueryTier
 from coa_serve.trace import TraceCollector
 
@@ -41,6 +48,7 @@ from .vs02_fixtures import (
     build_state,
     graph_target,
     probe_transport,
+    read_only_proof,
 )
 
 RETAIL_UUID = NAMESPACE_ID
@@ -446,7 +454,6 @@ class TestMinimalAuthorizationRange:
 
     @pytest.mark.asyncio
     async def test_amount_question_is_denied_with_zero_reads(self, assembled_state, _binder: None) -> None:
-        from coa_serve.tier2.cypher.termination import CypherTerminationError, TerminationReason
 
         executor = _CountingExecutor([{"order_id": "O001", "order_amount": 10000}])
         tier = _strategy_with(assembled_state, [minimal_grant()], executor)
@@ -460,7 +467,6 @@ class TestMinimalAuthorizationRange:
 
     @pytest.mark.asyncio
     async def test_out_of_range_order_is_denied_with_zero_reads(self, assembled_state, _binder: None) -> None:
-        from coa_serve.tier2.cypher.termination import CypherTerminationError, TerminationReason
 
         executor = _CountingExecutor([{"order_id": "O003", "order_status": "CANCELLED"}])
         tier = _strategy_with(assembled_state, [minimal_grant()], executor)
@@ -477,7 +483,6 @@ class TestMinimalAuthorizationRange:
         self, assembled_state, _binder: None
     ) -> None:
         """Same build, replaced rule file: the new range applies on the next request."""
-        from coa_serve.tier2.cypher.termination import CypherTerminationError, TerminationReason
 
         state, config_path = assembled_state
         config = load_local_query_config(config_path)
@@ -511,3 +516,326 @@ class TestMinimalAuthorizationRange:
         with pytest.raises(CypherTerminationError) as caught:
             await tier.resolve("订单 O003 的状态", RETAIL_UUID, context, option=StrategyOption.NL_TO_CYPHER)
         assert caught.value.reason == TerminationReason.QUERY_ACCESS_DENIED
+
+
+# ── 4.1 the local orchestrator and formal executor assembly ──────────────────
+
+
+class _ZeroReader:
+    """A model reader that fails the test the moment it is engaged."""
+
+    def __init__(self) -> None:
+        self.reads = 0
+
+    def read(self, namespace: str, deadline: Any = None) -> Any:
+        self.reads += 1
+        raise AssertionError("model read on a refused request")
+
+
+def _invoke_request(**overrides: Any) -> InvokeRequest:
+    payload: dict[str, Any] = {
+        "query": "订单 O001 的状态",
+        "namespace": RETAIL_UUID,
+        "profile": {"userId": "alice"},
+        "options": {"strategy": "nl_to_cypher", "tierOverride": 2, "maxResults": 10},
+        "requestId": "req-1",
+    }
+    payload.update(overrides)
+    return InvokeRequest(**payload)
+
+
+def _assembled_orchestrator(assembled_state, grants: list[dict[str, Any]], executor: _CountingExecutor):
+    state, config_path = assembled_state
+    config = load_local_query_config(config_path)
+    config.grants_path.write_text(json.dumps(grants), encoding="utf-8")
+    factory_calls: list[Any] = []
+
+    def factory(model: Any) -> _CountingExecutor:
+        factory_calls.append(model)
+        return executor
+
+    orchestrator = build_orchestrator(
+        config,
+        model_reader=build_model_reader(config, probe_transport=probe_transport()),
+        authorization=build_query_authorization(config),
+        executor_factory=factory,
+        column_types={"order_id": str, "order_status": str, "order_amount": int},
+    )
+    return orchestrator, factory_calls
+
+
+@pytest.mark.unit
+class TestOrchestratorAssembly:
+    @pytest.mark.asyncio
+    async def test_explicit_dispatch_runs_the_single_strategy_without_deferred_tiers(
+        self, assembled_state, _binder: None
+    ) -> None:
+        executor = _CountingExecutor([{"order_id": "O001", "order_status": "PAID"}])
+        orchestrator, factory_calls = _assembled_orchestrator(assembled_state, [minimal_grant()], executor)
+
+        response = await orchestrator.resolve(_invoke_request())
+
+        assert response is not None
+        assert response.result.tier == 2
+        assert executor.calls == 1
+        # The factory bound this request to exactly the verified snapshot.
+        assert [model.domain for model in factory_calls] == [DOMAIN]
+        assert [model.graph_source for model in factory_calls] == [SOURCE]
+        # The explicit path never touched the deferred Tier 1 / Tier 3 deps.
+        assert orchestrator._metric_resolver.touches == []  # noqa: SLF001
+        assert orchestrator._knowledge_retriever.touches == []  # noqa: SLF001
+
+    @pytest.mark.asyncio
+    async def test_unwired_execution_refuses_with_zero_reads(self, assembled_state, _binder: None) -> None:
+        state, config_path = assembled_state
+        config = load_local_query_config(config_path)
+        config.grants_path.write_text(json.dumps([minimal_grant()]), encoding="utf-8")
+        orchestrator = build_orchestrator(
+            config,
+            model_reader=build_model_reader(config, probe_transport=probe_transport()),
+            authorization=build_query_authorization(config),
+        )
+        # The orchestrator boundary maps the strategy's controlled termination
+        # (unwired execution = TARGET_UNAVAILABLE) onto the Serve error contract.
+        with pytest.raises(StrategyUnavailableError):
+            await orchestrator.resolve(_invoke_request())
+
+    @pytest.mark.asyncio
+    async def test_version_mismatch_refuses_before_any_model_read(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("COA_LPG_CYPHER_ENABLED", "1")
+        monkeypatch.setenv("COA_LPG_CYPHER_TARGET_VERSION", "0.3.0")
+        reader = _ZeroReader()
+        orchestrator = build_orchestrator(
+            LocalQueryConfig(state_dir=Path("."), query_sources={}, registry_path=Path("."), grants_path=Path(".")),
+            model_reader=reader,
+            authorization=None,  # type: ignore[arg-type]
+        )
+        with pytest.raises(StrategyUnavailableError):
+            await orchestrator.resolve(_invoke_request())
+        assert reader.reads == 0
+
+    @pytest.mark.asyncio
+    async def test_disabled_extension_refuses_before_any_model_read(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("COA_LPG_CYPHER_ENABLED", "0")
+        monkeypatch.delenv("COA_LPG_CYPHER_TARGET_VERSION", raising=False)
+        reader = _ZeroReader()
+        orchestrator = build_orchestrator(
+            LocalQueryConfig(state_dir=Path("."), query_sources={}, registry_path=Path("."), grants_path=Path(".")),
+            model_reader=reader,
+            authorization=None,  # type: ignore[arg-type]
+        )
+        with pytest.raises(StrategyUnavailableError):
+            await orchestrator.resolve(_invoke_request())
+        assert reader.reads == 0
+
+    def test_deferred_dependency_raises_and_records_every_touch(self) -> None:
+        deferred = DeferredDependency("metric_resolver")
+        with pytest.raises(RuntimeError, match="metric_resolver"):
+            deferred.list_all("ns")
+        assert deferred.touches == ["list_all"]
+
+    def test_bound_executor_factory_freezes_the_model_snapshot(self, assembled_state) -> None:
+        state, config_path = assembled_state
+        config = load_local_query_config(config_path)
+        reader = build_model_reader(config, probe_transport=probe_transport())
+        model = reader.read(RETAIL_UUID)
+        formal = object()  # the adapter only forwards; identity is what the test pins
+        adapter = bound_executor_factory(formal)(model)
+        assert adapter._executor is formal  # noqa: SLF001
+        assert adapter.request.domain == DOMAIN
+        assert adapter.request.graph_source == SOURCE
+        assert adapter.request.expected.release == RELEASE
+        assert adapter.request.expected.generation == GENERATION
+
+
+@pytest.mark.unit
+class TestQueryExecutorAssembly:
+    def _config(self, assembled_state) -> LocalQueryConfig:
+        _state, config_path = assembled_state
+        return load_local_query_config(config_path)
+
+    def _write_proof(self, tmp_path: Path, name: str) -> Path:
+        path = tmp_path / name
+        path.write_text(read_only_proof(graph_target()).model_dump_json(), encoding="utf-8")
+        return path
+
+    def test_missing_proof_paths_never_build_a_formal_executor(self, assembled_state) -> None:
+        with pytest.raises(LocalAssemblyError, match="activationProofPath"):
+            build_query_executor(self._config(assembled_state))
+
+    def test_half_configured_proofs_are_refused(self, assembled_state, tmp_path: Path) -> None:
+        config = self._config(assembled_state)
+        replaced = LocalQueryConfig(
+            state_dir=config.state_dir,
+            query_sources=config.query_sources,
+            registry_path=config.registry_path,
+            grants_path=config.grants_path,
+            activation_proof_path=self._write_proof(tmp_path, "activation-proof.json"),
+            query_proof_path=None,
+        )
+        with pytest.raises(LocalAssemblyError, match="queryProofPath"):
+            build_query_executor(replaced)
+
+    def test_damaged_proof_file_is_refused(self, assembled_state, tmp_path: Path) -> None:
+        config = self._config(assembled_state)
+        damaged = tmp_path / "broken-proof.json"
+        damaged.write_text("{not json", encoding="utf-8")
+        replaced = LocalQueryConfig(
+            state_dir=config.state_dir,
+            query_sources=config.query_sources,
+            registry_path=config.registry_path,
+            grants_path=config.grants_path,
+            activation_proof_path=damaged,
+            query_proof_path=self._write_proof(tmp_path, "query-proof.json"),
+        )
+        with pytest.raises(LocalAssemblyError, match="activationProofPath"):
+            build_query_executor(replaced)
+
+    def test_valid_proofs_assemble_the_formal_executor_over_the_state_control_db(
+        self, assembled_state, tmp_path: Path
+    ) -> None:
+        config = self._config(assembled_state)
+        replaced = LocalQueryConfig(
+            state_dir=config.state_dir,
+            query_sources=config.query_sources,
+            registry_path=config.registry_path,
+            grants_path=config.grants_path,
+            activation_proof_path=self._write_proof(tmp_path, "activation-proof.json"),
+            query_proof_path=self._write_proof(tmp_path, "query-proof.json"),
+        )
+        executor = build_query_executor(replaced, credentials=lambda name: "secret")
+        assert executor._control_db == config.state_dir / "control.sqlite3"  # noqa: SLF001
+        assert executor._activation_proof.target.username == "vs01_reader"  # noqa: SLF001
+
+
+# ── 4.4 the audited execution trail: success, domain denial, graph fault ─────
+
+
+QUERY_ROLES = ("PUBLIC", "vs02_query")
+
+
+def _audited_formal_executor(state, driver, audit: list[Any], *, driver_available: Any = None):
+    """The formal executor behind a re-bound activation report, recording audits."""
+    from coa_model_runtime import proof_digest
+    from coa_model_runtime import resolve as resolve_binding
+    from coa_serve.tier2.cypher.verified_executor import VerifiedNeo4jExecutor
+
+    # The fixture already activated the test-sentinel report: replace it with
+    # the formal one whose proof digest the executor gates on.
+    current = resolve_binding(state["database"], DOMAIN, SOURCE)
+    activation = read_only_proof(graph_target())
+    query = read_only_proof(graph_target(), username="vs02_query", roles=QUERY_ROLES)
+    bind(state, proof_sha256=proof_digest(activation), expected=current.digest())
+    return VerifiedNeo4jExecutor(
+        control_db=state["database"],
+        activation_proof=activation,
+        query_proof=query,
+        credentials=lambda name: "secret",
+        driver_factory=lambda uri, auth, **kwargs: driver,
+        driver_available=driver_available,
+        audit_sink=audit.append,
+    )
+
+
+@pytest.mark.unit
+class TestAuditSampling:
+    """4.4 spot check: one record per outcome, sanitized fields, no phantom reads."""
+
+    def _orchestrator_with(
+        self,
+        assembled_state,
+        grants: list[dict[str, Any]],
+        formal: Any,
+    ):
+        state, config_path = assembled_state
+        config = load_local_query_config(config_path)
+        config.grants_path.write_text(json.dumps(grants), encoding="utf-8")
+        return build_orchestrator(
+            config,
+            model_reader=build_model_reader(config, probe_transport=probe_transport()),
+            authorization=build_query_authorization(config),
+            executor_factory=bound_executor_factory(formal),
+            column_types={"order_id": str, "order_status": str, "order_amount": int},
+        )
+
+    @pytest.mark.asyncio
+    async def test_success_record_carries_request_stage_and_digests_only(self, assembled_state, _binder: None) -> None:
+        from .vs02_fixtures import FakeDriver
+
+        audit: list[Any] = []
+        driver = FakeDriver(
+            user="vs02_query", roles=QUERY_ROLES, business_rows=[{"order_id": "O001", "order_status": "PAID"}]
+        )
+        formal = _audited_formal_executor(assembled_state[0], driver, audit)
+        orchestrator = self._orchestrator_with(assembled_state, [minimal_grant()], formal)
+
+        response = await orchestrator.resolve(_invoke_request())
+        assert response is not None
+        assert len(audit) == 1
+        record = audit[0].to_dict() if hasattr(audit[0], "to_dict") else json.loads(audit[0].to_json())
+        assert record["request_id"] == "req-1"
+        assert record["outcome"] == "executed"
+        assert record["row_count"] == 1
+        assert record["truncated"] is False
+        # Sanitized by construction: digests and durations, never statements,
+        # parameters, credentials or connection addresses.
+        assert set(record) == {
+            "request_id",
+            "outcome",
+            "engine",
+            "model_digests",
+            "authorization_digest",
+            "statement_digest",
+            "duration_ms",
+            "row_count",
+            "truncated",
+            "stage",
+            "reason",
+            "replay_of",
+        }
+        assert "O001" not in record["statement_digest"]
+        assert "secret" not in json.dumps(record)
+
+    @pytest.mark.asyncio
+    async def test_domain_denial_leaves_no_execution_record_at_all(self, assembled_state, _binder: None) -> None:
+        """A refusal before execution must not invent a business read."""
+        from coa_serve.exceptions import QueryAccessDeniedError
+
+        from .vs02_fixtures import FakeDriver
+
+        audit: list[Any] = []
+        driver = FakeDriver(
+            user="vs02_query", roles=QUERY_ROLES, business_rows=[{"order_id": "O001", "order_amount": 10000}]
+        )
+        formal = _audited_formal_executor(assembled_state[0], driver, audit)
+        orchestrator = self._orchestrator_with(assembled_state, [minimal_grant()], formal)
+
+        with pytest.raises(QueryAccessDeniedError):
+            await orchestrator.resolve(_invoke_request(query="订单 O001 的金额"))
+        # No executor record exists: nothing was read, nothing is fabricated.
+        assert audit == []
+        assert driver.calls == []
+
+    @pytest.mark.asyncio
+    async def test_graph_source_fault_is_refused_with_stage_and_reason(self, assembled_state, _binder: None) -> None:
+        from .vs02_fixtures import FakeDriver
+
+        audit: list[Any] = []
+        driver = FakeDriver(
+            user="vs02_query", roles=QUERY_ROLES, business_rows=[{"order_id": "O001", "order_status": "PAID"}]
+        )
+        formal = _audited_formal_executor(assembled_state[0], driver, audit, driver_available=lambda: False)
+        orchestrator = self._orchestrator_with(assembled_state, [minimal_grant()], formal)
+
+        from coa_serve.exceptions import StrategyUnavailableError
+
+        with pytest.raises(StrategyUnavailableError):
+            await orchestrator.resolve(_invoke_request())
+        assert len(audit) == 1
+        record = json.loads(audit[0].to_json())
+        assert record["request_id"] == "req-1"
+        assert record["outcome"] == "refused"
+        assert record["stage"] == "read"
+        assert record["reason"] == "executor.driver_unavailable"
+        assert record["row_count"] is None  # nothing was delivered
+        assert driver.calls == []  # the sealed read never started

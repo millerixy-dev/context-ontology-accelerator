@@ -61,7 +61,7 @@ class CypherStrategy:
         *,
         model_reader: ModelReader,
         authorization: TrustedQueryAuthorizationProvider,
-        executor: ReadOnlyGraphExecutor,
+        executor: ReadOnlyGraphExecutor | None = None,
         subject: SubjectResolver | None = None,
         column_types: Mapping[str, type] | None = None,
         executor_factory: Callable[[Any], ReadOnlyGraphExecutor] | None = None,
@@ -74,7 +74,10 @@ class CypherStrategy:
         ``executor_factory`` optionally builds the request-level executor from
         the verified model (the formal deployment binds the snapshot per
         request); without it the fixed ``executor`` serves every request, which
-        keeps the pre-existing injection untouched.
+        keeps the pre-existing injection untouched. A formal assembly wires
+        only the factory — the snapshot the plan was compiled from does not
+        exist before the model is read — so the fixed ``executor`` is optional:
+        one of the two must be wired or execution refuses.
         """
         self._model_reader = model_reader
         self._authorization = authorization
@@ -234,6 +237,9 @@ class CypherStrategy:
         """The executor for this request: the factory's binding, or the fixed one."""
         if self._executor_factory is not None:
             return self._executor_factory(model)
+        if self._executor is None:
+            # Unwired assembly: a refusal, not an AttributeError mid-request.
+            raise ExecutionRefusedError("executor.unwired")
         return self._executor
 
     @staticmethod
