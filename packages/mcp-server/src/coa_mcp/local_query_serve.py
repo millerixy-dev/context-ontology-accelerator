@@ -45,15 +45,15 @@ from coa_serve.local_serve import (
     load_local_query_config,
 )
 
-from ..local_auth.cli import _binding_dao
-from ..local_auth.endpoint import EndpointConfig, from_process_env, install
-from ..local_auth.identity import IdentityUnavailableError
-from ..local_auth.oidc_binding import BindingStore
-from ..local_auth.oidc_config import load_trusted_config
-from ..local_auth.oidc_identity import IdentityDeniedError, OidcIdentityProvider, OidcIdentityUnavailableError
-from ..local_auth.oidc_token import LocalAccessTokenValidator, LocalOidcDependencyError, LocalOidcError
-from ..local_auth.runtime import build_service
-from .guard import is_loopback_host
+from .local_auth.cli import _binding_dao
+from .local_auth.endpoint import EndpointConfig, from_process_env, install
+from .local_auth.identity import IdentityUnavailableError
+from .local_auth.oidc_binding import BindingStore
+from .local_auth.oidc_config import load_trusted_config
+from .local_auth.oidc_identity import IdentityDeniedError, OidcIdentityProvider, OidcIdentityUnavailableError
+from .local_auth.oidc_token import LocalAccessTokenValidator, LocalOidcDependencyError, LocalOidcError
+from .local_auth.runtime import build_service
+from .local_http.guard import is_loopback_host
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8902
