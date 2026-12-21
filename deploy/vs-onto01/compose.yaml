@@ -1,0 +1,74 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# VS-ONTOLOGY-01 local candidate slots. Two rotatable Fuseki deployment slots
+# dedicated to this change — VS01's coa-vs01-retail slots (3031/3032) are in
+# use and must never be touched (docs/architecture/authorization/
+# vs-ontology-01-local-ops.md, "Fuseki 候选槽").
+#
+# Usage (from the repo root):
+#   ./scripts/vs-onto01-slots.sh up          # both slots, online (read-only) config
+#   ./scripts/vs-onto01-slots.sh deploy a|b  # one slot switched to the write config
+#   ./scripts/vs-onto01-slots.sh seal a|b    # back to the read-only config
+#   ./scripts/vs-onto01-slots.sh down        # stop containers, KEEP the volumes
+#
+# Do NOT run `docker compose down -v`: removing the volumes destroys deployed
+# datasets. Physical instance + dataset pairs are recorded in the slot registry
+# and must survive process restarts.
+
+name: coa-vs-onto01
+
+services:
+  fuseki-a:
+    image: openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
+    command: ["/jena-fuseki/fuseki-server", "--config=/etc/coa-fuseki/coa-online.ttl"]
+    ports:
+      - "127.0.0.1:${VS_ONTO01_SLOT_A_PORT:-3033}:3030"
+    volumes:
+      - tdb-a:/fuseki
+      - ./fuseki:/etc/coa-fuseki:ro
+    environment:
+      OPENMETADATA_EXTENSION_ENABLED: "false"
+      OPENMETADATA_REASONING_ENABLED: "false"
+      FUSEKI_UNION_DEFAULT_GRAPH: "false"
+      FUSEKI_DATASETS: ""
+      FUSEKI_MANAGE_SHIRO: "false"
+      FUSEKI_HEAP: ${VS_ONTO01_FUSEKI_HEAP:-1g}
+      COA_READER_PASSWORD: ${COA_READER_PASSWORD:?set COA_READER_PASSWORD in .env}
+      COA_DEPLOY_PASSWORD: ${COA_DEPLOY_PASSWORD:?set COA_DEPLOY_PASSWORD in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --max-time 2 --output /dev/null http://localhost:3030/\\$/ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  fuseki-b:
+    image: openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
+    command: ["/jena-fuseki/fuseki-server", "--config=/etc/coa-fuseki/coa-online.ttl"]
+    ports:
+      - "127.0.0.1:${VS_ONTO01_SLOT_B_PORT:-3034}:3030"
+    volumes:
+      - tdb-b:/fuseki
+      - ./fuseki:/etc/coa-fuseki:ro
+    environment:
+      OPENMETADATA_EXTENSION_ENABLED: "false"
+      OPENMETADATA_REASONING_ENABLED: "false"
+      FUSEKI_UNION_DEFAULT_GRAPH: "false"
+      FUSEKI_DATASETS: ""
+      FUSEKI_MANAGE_SHIRO: "false"
+      FUSEKI_HEAP: ${VS_ONTO01_FUSEKI_HEAP:-1g}
+      COA_READER_PASSWORD: ${COA_READER_PASSWORD:?set COA_READER_PASSWORD in .env}
+      COA_DEPLOY_PASSWORD: ${COA_DEPLOY_PASSWORD:?set COA_DEPLOY_PASSWORD in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --max-time 2 --output /dev/null http://localhost:3030/\\$/ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+volumes:
+  tdb-a:
+  tdb-b:
