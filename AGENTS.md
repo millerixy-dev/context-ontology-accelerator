@@ -10,6 +10,29 @@
 - 行为变更要在对应模块补充或更新测试。优先使用明确的类型和错误处理，只为不明显的设计意图添加注释。
 - 完成时列出改动文件、执行过的检查、失败或未运行的项目。排障时说明假设、验证结果和最小修复。
 
+## 新会话快速接手
+
+工作区中的 Git 仓库是 `context-ontology-accelerator/`。以下快照基于 `dev/v0.4.0` 的 `a812861` 及当时工作树，原生 COA v0.4.0 行为基线为 `9318d98a`。接手时先用 `git status -sb`、`git log -3 --oneline` 和 `git diff --stat` 查看当前进度，另读与任务相关的未跟踪文件。核对 `pnpm -v` 与 `.mise.toml` 后运行 `pnpm exec openspec list --json`。只读排查也可用 `rg -n '^- \[ \]' openspec/changes/vs*/tasks.md` 找待办。
+
+### 当前交付边界
+
+- **已归档的本地能力**　VS-AUTH-01/02 完成本地授权与 OIDC 接入，VS-CONSOLE-01/02 覆盖 Profile 和命名空间管理，VS-MCP-01 验收了 HTTP MCP 本体发现，VS-ONTOLOGY-01 已归档本体上传、修订、发布和部署。行为查 [主规格](openspec/specs/)，运行环境和实测范围查 [本地操作说明](docs/architecture/authorization/vs-ontology-01-local-ops.md)及[验收报告](docs/architecture/authorization/vs-ontology-01-acceptance-report.md)。
+- **Neo4j 已验证范围**　VS01 提供模型发现与图源核验。VS02 已用真实 Neo4j 合成图、进程内传输和固定测试主体跑通单订单查询。独立只读账号与正式部署激活仍需跨服务验收。参见 [M2 记录](openspec/changes/archive/2026-12-20-vs02-neo4j-order-query/m2-acceptance.md)和 [S2 词表、映射与图结构](deploy/vs01/s2/)。
+- **当前主线 VS02A**　先读[设计与 UML](openspec/changes/vs02a-authorized-first-order-query/design.md)，再对照[任务清单](openspec/changes/vs02a-authorized-first-order-query/tasks.md)、[验收记录](openspec/changes/vs02a-authorized-first-order-query/acceptance.md)和[首单验收矩阵](docs/architecture/authorization/first-order-query/vs02a-first-order.md)。A1–A4 已实施并按组提交打 tag（`vs02a-group1/2/3/4a/4b/5-2026-12-21`），16/19 项已勾选；剩余 1.3 双进程、5.1/5.2 真实 OIDC+Neo4j 环境验收（见 acceptance.md 未验证范围）。本地查询入口：MCP `--query-endpoint` + `coa-local-query-serve`，部署与回退见 [deploy/vs02a/README.md](deploy/vs02a/README.md)。A 归档后再推进 [VS02B 在途撤权](docs/architecture/authorization/first-order-query/vs02b-revocation.md)。
+- **并行待办 VS00**　按[移除清单](openspec/changes/vs00-local-schema-patch/tasks.md)追踪临时合成 schema 补丁，真实发现验收应停用 `SCL_VS00_SCHEMA_FILE`。
+
+### 本地开发代码地图
+
+| 要定位的问题 | 从入口沿调用链查找 |
+| --- | --- |
+| 控制台与本地 API | [GetNamespace.tsx](packages/web-app/src/pages/GetNamespace.tsx) → `components/local-ontology/` → `services/local-ontology.ts`。后端 `coa-local-api` 从 [cli.py](packages/local-control-plane/src/coa_local_control_plane/cli.py) 进入同目录的 `app.py`，域管理看 `namespace_ops.py`、`provisioning.py`，本体生命周期看 `ontology*.py`。 |
+| 身份、域与 MCP 工具 | [coa_mcp](packages/mcp-server/src/coa_mcp/) 中 `coa-local-http-mcp` 从 `local_http/main.py` 启动，`guard.py` 认证，`server.py` 注册工具，`local_auth/` 解析主体和域授权。查询跟踪 `local_http/query.py` → `tools/execution.py` → `clients/local_serve.py`。默认本地入口只提供发现。 |
+| Serve 路由 | [coa_serve](packages/context-manager/src/coa_serve/) 中 `main.py` 是原生启动入口。显式查询沿 `orchestrator.py::_run_explicit_cypher` → `tier2/strategy.py::_resolve_pinned_cypher` → `tier2/cypher/strategy.py::CypherStrategy.resolve`。本地依赖由独立入口装配，包依赖方向为 `coa-mcp → coa-serve`。 |
+| 模型从哪里来 | [coa_model_runtime](libs/model-runtime/src/coa_model_runtime/) 的 `control.py`、`artifacts.py` 管理部署指针和发布制品，`lpg.py` 核验 schema 与 mapping，`graph_binding.py` 解析图绑定。查询侧 `model_reader.py` 读取发布快照，`online_check.py` 逐请求对 Fuseki 命名图执行声明 ASK。 |
+| 从问句到订单行 | [tier2/cypher](packages/context-manager/src/coa_serve/tier2/cypher/) 中 `planner.py` 与 `terms.py` 将词表 IRI 绑定到物理字段，`authorization.py` 检查订单和字段，`compiler.py` 生成参数化语句并补入业务键。正式执行看 `verified_executor.py`，隔离演练看 `local_executor.py`，返回与终止看 `result_check.py`、`termination.py`、`audit.py`。 |
+
+**首单复核**　用获准的零售域 UUID 调用 MCP `query`，固定 `mode=standard`、`tierOverride=2`、`strategy=nl_to_cypher`。按 S2 词表提问“订单 O001 的支付状态是什么？”，期望仅一行 `order_id=O001`、`order_status=PAID`。仅授予上述两列和 O001 时，追加金额或改问 O003 应在业务读取前被拒。查看 [MCP 单测](packages/mcp-server/tests/unit/) 的 `test_local_http*.py` 和 [Serve 单测](packages/context-manager/tests/unit/) 的 `test_cypher_*.py`。涉及正式驱动的测试需要 `coa-serve` 的 `lpg-cypher` 可选依赖。
+
 ## 从哪里开始
 
 COA 按 Scan → Model → Serve 组织业务。先读 [README.md](README.md) 和相关模块的 README，再沿调用链定位改动。
@@ -54,7 +77,7 @@ COA 按 Scan → Model → Serve 组织业务。先读 [README.md](README.md) �
 
 按[系统设计 v0.7](docs/architecture/v0.7/coa-oss-system-design.md)划分职责。外部 Agent 负责整体业务任务规划，COA 通过 MCP 提供查询能力。调整工具调用或内部路由时，先核对 [Agent 与 COA 的职责边界](docs/architecture/v0.7/coa-oss-system-design.md#agent-routing)。
 
-第一阶段将 Neo4j 作为 Tier 2 的结构化查询后端。已有导入器按预设计的 LPG Schema 从关系库装载业务实例（ABox）。开发时对照[第 8 章](docs/architecture/v0.7/coa-oss-system-design.md#kg)的四个模块，覆盖 LPG Schema 管理、Ontology-LPG Mapping、本体驱动的 Cypher 生成和 Cypher Strategy。通过[现有 MCP 查询入口](docs/architecture/v0.7/coa-oss-system-design.md#mcp-neo4j)接入拟新增的 `nl_to_cypher` 策略，保持查询路径可独立于 Tier 3 运行。
+第一阶段将 Neo4j 作为 Tier 2 的结构化查询后端。已有导入器按预设计的 LPG Schema 从关系库装载业务实例（ABox）。开发时对照[第 8 章](docs/architecture/v0.7/coa-oss-system-design.md#kg)的四个模块，覆盖 LPG Schema 管理、Ontology-LPG Mapping、本体驱动的 Cypher 生成和 Cypher Strategy。[现有 MCP 查询入口](docs/architecture/v0.7/coa-oss-system-design.md#mcp-neo4j)已定义显式 `nl_to_cypher` 契约，查询路径独立于 Tier 3。
 
 ## 关键约定
 
