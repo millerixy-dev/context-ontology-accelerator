@@ -1,6 +1,0 @@
-{"case": "T1-three-table-commit", "expected": "one item per table committed and strongly read back", "actual": "all three tables carry the committed items", "ok": true}
-{"case": "T2-three-table-cancel", "expected": "transaction cancelled and zero items in all three tables", "actual": "code=TransactionCanceledException; roles/rrm/namespaces all absent", "ok": true}
-{"case": "T3-concurrent-same-name", "expected": "exactly one winner; one reservation row; loser leaves no placeholder", "actual": "outcomes=['worker-1:won', 'worker-0:TransactionCanceledException']; reservation uuid=race-uuid-1; placeholders=['race-uuid-1']", "ok": true}
-{"case": "T4-concurrent-same-intent", "expected": "exactly one winner; one intent row", "actual": "outcomes=['worker-0:won', 'worker-1:TransactionCanceledException']; intent worker=0", "ok": true}
-{"case": "T6-owner-failure-cancels", "expected": "activation cancels wholly; intent PENDING; metadata RESERVED; injected grant untouched", "actual": "activation_failed=True; intent=PENDING; metadata=RESERVED", "ok": true}
-{"case": "T5-engine-activation-commits", "expected": "ACTIVE metadata + 4 copies + grant(grantedBy=operator) + CONFIRMED name + COMPLETED intent + SQLite record", "actual": "completed=True; copies=4; grant=yes", "ok": true}

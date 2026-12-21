@@ -1,2 +1,0 @@
-{"case": "n06.lost-response-retry", "expected": "the retry returns the original 201 body with the replay marker", "actual": "{\"status\": 201, \"marker\": \"true\", \"identical\": true}", "ok": true, "at": "2026-12-21T10:02:27+0800"}
-{"case": "n06.no-duplicate-writes", "expected": "one grant with the original grantedAt, four role copies, one metadata row, CONFIRMED name", "actual": "{\"granted_by\": \"admin\", \"role_copies\": 4, \"namespace_rows\": 1, \"reservation_status\": \"CONFIRMED\"}", "ok": true, "at": "2026-12-21T10:02:27+0800"}
