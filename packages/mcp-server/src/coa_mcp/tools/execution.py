@@ -10,12 +10,27 @@ Every helper takes an optional ``runtime_session_id``, the AgentCore runtime ses
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 import structlog
 from coa_common.smithy_shapes import normalize_dimensions
 
 from ..clients.context_manager import _INVOKE_TIMEOUT_S, ContextManagerClient, ContextManagerError
+
+
+@runtime_checkable
+class QueryInvokeClient(Protocol):
+    """The minimal ``invoke`` surface ``execute_query`` needs from a client.
+
+    Both the native AgentCore client and the local loopback Serve client
+    satisfy this shape, so the query tool can forward over either transport
+    with the same payload conversion and error contract.
+    """
+
+    async def invoke(self, payload: dict, bearer_token: str, *, runtime_session_id: str | None = None) -> dict:
+        """Send one query payload with the caller's bearer token; return the response body."""
+        ...
+
 
 logger = structlog.get_logger(__name__)
 
@@ -102,7 +117,7 @@ def _raise_for_cm_error(response: dict) -> None:
 
 
 async def execute_query(
-    cm_client: ContextManagerClient,
+    cm_client: QueryInvokeClient,
     query: str,
     namespace_id: str,
     profile: dict,

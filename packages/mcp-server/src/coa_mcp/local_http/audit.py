@@ -31,6 +31,7 @@ LAYER_CEDAR_DENIED = "cedar-denied"
 LAYER_SERVICE_UNAVAILABLE = "service-unavailable"
 LAYER_INVALID_REQUEST = "invalid-request"
 LAYER_DISCOVERY_FAILED = "discovery-failed"
+LAYER_FORWARD_FAILED = "forward-failed"
 
 
 @dataclass(frozen=True)

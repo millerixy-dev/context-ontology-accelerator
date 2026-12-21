@@ -110,6 +110,22 @@ class LocalHttpCallContext:
     correlation_id: str
 
 
+def call_context(ctx: Any) -> LocalHttpCallContext | None:
+    """Read the guarded per-request context from a FastMCP ``Context``.
+
+    Shared by every registered local tool: the identity and correlation id
+    were admitted by the guard for this request only, so a tool must re-read
+    them on every dispatch rather than hold them across calls.
+    """
+    try:
+        request = ctx.request_context.request
+    except (AttributeError, ValueError):
+        return None
+    if request is None or not hasattr(request, "state"):
+        return None
+    return getattr(request.state, CALL_CONTEXT_KEY, None)
+
+
 def _header_values(scope: dict, name: str) -> list[str]:
     """Collect every raw header value for a lower-case header name."""
     return [

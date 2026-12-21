@@ -42,11 +42,10 @@ from .audit import (
     LocalHttpAudit,
 )
 from .guard import (
-    CALL_CONTEXT_KEY,
     GuardMiddleware,
-    LocalHttpCallContext,
     allowed_host_values,
     allowed_origin_values,
+    call_context,
 )
 
 DISCOVERY_TOOL_NAME = "describe_schema"
@@ -102,46 +101,41 @@ def validate_raw_arguments(arguments: Any) -> str | None:
     return None
 
 
-def _call_context(ctx: Context) -> LocalHttpCallContext | None:
-    """Read the guarded per-request context from the Starlette request state."""
-    try:
-        request = ctx.request_context.request
-    except (AttributeError, ValueError):
-        return None
-    if request is None or not hasattr(request, "state"):
-        return None
-    return getattr(request.state, CALL_CONTEXT_KEY, None)
-
-
 class LocalHttpFastMCP(FastMCP):
-    """FastMCP with the raw-argument adapter for the registered discovery tool."""
+    """FastMCP with the raw-argument adapter for the registered local tools."""
 
     def __init__(self, *args: Any, audit_sink: AuditSink | None = None, **kwargs: Any) -> None:
         """Keep the native constructor; only the audit sink is added."""
         super().__init__(*args, **kwargs)
         self._adapter_audit_sink = audit_sink
+        self._adapter_validators: dict[str, Callable[[Any], str | None]] = {}
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
-        """Validate raw arguments for the discovery tool, then delegate.
+        """Validate raw arguments for the registered local tools, then delegate.
 
         ``call_tool`` is the dispatch boundary: a legal ``tools/call`` that
-        names the registered tool has been dispatched, and its ``arguments``
+        names a registered tool has been dispatched, and its ``arguments``
         object is still raw. Validation failures answer with the semantic
         error contract (``isError=true``, string code ``INVALID_REQUEST``)
         instead of raising, so no SDK conversion text replaces the contract.
         """
-        if name == DISCOVERY_TOOL_NAME:
+        validator = self._adapter_validators.get(name)
+        if validator is not None:
             context = self.get_context()
-            call = _call_context(context)
+            call = call_context(context)
             if call is None:
                 correlation_id = uuid.uuid4().hex
                 self._record_adapter_rejection(correlation_id, LAYER_SERVICE_UNAVAILABLE, _DETAIL_MISSING_CONTEXT)
                 return semantic_error_result("SERVICE_UNAVAILABLE", correlation_id=correlation_id)
-            detail = validate_raw_arguments(arguments)
+            detail = validator(arguments)
             if detail is not None:
                 self._record_adapter_rejection(call.correlation_id, LAYER_INVALID_REQUEST, detail)
                 return semantic_error_result("INVALID_REQUEST", correlation_id=call.correlation_id)
         return await super().call_tool(name, arguments)
+
+    def register_argument_validator(self, tool_name: str, validator: Callable[[Any], str | None]) -> None:
+        """Attach a raw-argument validator to a registered tool."""
+        self._adapter_validators[tool_name] = validator
 
     def _record_adapter_rejection(self, correlation_id: str, layer: str, detail: str) -> None:
         """Persist one sanitized adapter rejection; sink failures never raise."""
@@ -172,6 +166,9 @@ class ServerDeps:
     request_timeout_s: float
     mcp_allowed_clients: frozenset[str]
     adapter_factory: JenaAdapterFactory | None = None
+    # Injected only when the startup configuration explicitly enables the
+    # local order query; ``None`` keeps the default discovery-only surface.
+    query_client: Any | None = None
 
 
 def build_server(
@@ -214,7 +211,7 @@ def build_server(
         classFilter: str | None = None,
     ) -> DescribeSchemaToolResult:
         """Describe classes from the current local ontology deployment (authorized)."""
-        call = _call_context(ctx)
+        call = call_context(ctx)
         if call is None:
             correlation_id = uuid.uuid4().hex
             _record(
@@ -421,6 +418,17 @@ def build_server(
             ),
         )
         return to_tool_result(result)
+
+    mcp.register_argument_validator(DISCOVERY_TOOL_NAME, validate_raw_arguments)
+
+    # The order query joins the surface only through an explicit startup
+    # decision; the default assembly stays discovery-only (spec: 启用本地订单
+    # 查询 lists exactly describe_schema and query when enabled).
+    if deps.query_client is not None:
+        from .query import QUERY_TOOL_NAME, register_query_tool, validate_query_arguments
+
+        register_query_tool(mcp, deps)
+        mcp.register_argument_validator(QUERY_TOOL_NAME, validate_query_arguments)
 
     app = mcp.streamable_http_app()
     guard = GuardMiddleware(

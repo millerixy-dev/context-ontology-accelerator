@@ -27,6 +27,7 @@ from urllib.parse import urlparse
 
 import uvicorn
 
+from ..clients.local_serve import LocalServeClient, validate_loopback_endpoint
 from ..local_auth.cli import _binding_dao
 from ..local_auth.endpoint import EndpointConfig, from_process_env, install
 from ..local_auth.oidc_binding import BindingStore
@@ -43,6 +44,7 @@ DEFAULT_PORT = 8901
 DEFAULT_MCP_ALLOWED_CLIENT = "coa-local-mcp"
 DEFAULT_MAX_WORKERS = 8
 DEFAULT_REQUEST_TIMEOUT_S = 10.0
+DEFAULT_QUERY_TIMEOUT_S = 120.0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -77,6 +79,19 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=DEFAULT_REQUEST_TIMEOUT_S,
         help="per-request blocking timeout in seconds",
+    )
+    parser.add_argument(
+        "--query-endpoint",
+        type=str,
+        default=None,
+        help="loopback /invoke URL of the independently started local Serve entry; "
+        "enables the explicit order query tool (default: discovery only)",
+    )
+    parser.add_argument(
+        "--query-timeout",
+        type=float,
+        default=DEFAULT_QUERY_TIMEOUT_S,
+        help="per-forward wall-clock bound for the local order query, in seconds",
     )
     return parser
 
@@ -138,6 +153,14 @@ def build_runtime(args: argparse.Namespace) -> tuple[LocalHttpFastMCP, GuardMidd
     audit_sink = FileAuditSink(args.audit_jsonl) if args.audit_jsonl else LoggerAuditSink()
     executor = ThreadPoolExecutor(max_workers=max(1, args.max_workers), thread_name_prefix="coa-local-http")
 
+    # The query tool exists only when the operator named the trusted loopback
+    # Serve entry; without it the surface stays discovery-only and no query
+    # parameter, flag or environment value can turn forwarding on.
+    query_client = None
+    if args.query_endpoint:
+        endpoint = validate_loopback_endpoint(args.query_endpoint)
+        query_client = LocalServeClient(endpoint=endpoint, timeout_s=max(1.0, args.query_timeout))
+
     def identity_provider_factory() -> OidcIdentityProvider:
         """One provider per request, each resolving through a fresh binding store."""
         return OidcIdentityProvider(
@@ -156,6 +179,7 @@ def build_runtime(args: argparse.Namespace) -> tuple[LocalHttpFastMCP, GuardMidd
         executor=executor,
         request_timeout_s=args.request_timeout,
         mcp_allowed_clients=requested_clients,
+        query_client=query_client,
     )
     mcp, guard = build_server(deps, host=host, port=args.port, extra_allowed_origins=extra_origins)
     return mcp, guard
