@@ -267,6 +267,24 @@ class IdempotencyStore:
             ExpressionAttributeValues={":mine": created_at},
         )
 
+    def set_intended_result(self, key: str, *, created_at: int, value: dict[str, Any]) -> bool:
+        """Persist the intended result id *before* the side effects run.
+
+        The local adapter (VS-ONTOLOGY-01 D4) stores the job id it is about to
+        create, so a take-over after a crash between the side effect and
+        ``complete`` can still rebuild the original receipt instead of
+        re-executing. Returns False when the record is no longer ours.
+        """
+        response = self._call(
+            self._table.update_item,
+            Key={"PK": key},
+            UpdateExpression="SET #ir = :v",
+            ConditionExpression="#ca = :mine",
+            ExpressionAttributeNames={"#ir": "intendedResult", "#ca": "created_at"},
+            ExpressionAttributeValues={":v": value, ":mine": created_at},
+        )
+        return response is not None
+
 
 def _is_conditional_failure(exc: ClientError) -> bool:
     return exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException"

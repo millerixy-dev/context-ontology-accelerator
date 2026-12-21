@@ -331,12 +331,13 @@ class LocalControl:
     def register_ontology(self, domain_key: str, ontology_id: str, graph_iri: str, *, operator: str) -> None:
         """Bind one ontology ID to its stable graph IRI inside a domain; idempotent per pair.
 
-        The ontology ID must be a single safe path segment and the graph IRI an
-        absolute http(s) IRI; both are unique per domain. Conflicts fail the
-        transaction without touching existing registrations.
+        The ontology ID is a stable business identifier (possibly a URN) and
+        the graph IRI an absolute http(s) IRI; both are unique per domain.
+        Conflicts fail the transaction without touching existing registrations.
         """
         validate_namespace_name(domain_key)
-        validate_namespace_name(ontology_id)
+        if not isinstance(ontology_id, str) or not ontology_id:
+            raise ValueError("ontologyId must be a non-empty string")
         _validate_graph_iri(graph_iri)
         self._require_admin(operator)
         self._db.execute("BEGIN IMMEDIATE")
@@ -409,7 +410,8 @@ class LocalControl:
         validate_release_name(release)
         entries = list(graphs or ())
         for entry in entries:
-            validate_namespace_name(entry.ontology_id)
+            if not isinstance(entry.ontology_id, str) or not entry.ontology_id:
+                raise ValueError("ontologyId must be a non-empty string")
             validate_revision_name(entry.revision)
             _validate_graph_iri(entry.graph_iri)
         self._require_admin(operator)

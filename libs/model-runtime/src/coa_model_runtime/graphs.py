@@ -35,13 +35,25 @@ class OntologyParseError(Exception):
     """A Turtle document could not be parsed into a single RDF graph."""
 
 
+def _validate_ontology_segment(ontology_id: str) -> None:
+    """Accept any non-empty business ID that stays one encoded path segment."""
+    if (
+        not isinstance(ontology_id, str)
+        or not ontology_id
+        or ontology_id in {".", ".."}
+        or "/" in ontology_id
+        or "\\" in ontology_id
+    ):
+        raise ValueError(f"Invalid ontology id segment {ontology_id!r}")
+
+
 def graph_iri_for(domain_key: str, ontology_id: str, *, base: str = DEFAULT_GRAPH_BASE) -> str:
     """Return the stable named-graph IRI of one ontology inside one domain.
 
     Args:
         domain_key: registered local domain key. Must be a safe single path segment.
-        ontology_id: ontology identifier inside the domain. Must be a safe single
-            path segment; it is percent-encoded so it stays one segment.
+        ontology_id: business ontology identifier inside the domain. It may be
+            a URN; it is percent-encoded so it stays one path segment.
         base: controlled graph base. Defaults to :data:`DEFAULT_GRAPH_BASE`.
 
     Returns:
@@ -52,7 +64,7 @@ def graph_iri_for(domain_key: str, ontology_id: str, *, base: str = DEFAULT_GRAP
         ValueError: either segment is not a safe single path segment.
     """
     validate_namespace_name(domain_key)
-    validate_namespace_name(ontology_id)
+    _validate_ontology_segment(ontology_id)
     return f"{base.rstrip('/')}/{domain_key}/{quote(ontology_id, safe='')}"
 
 

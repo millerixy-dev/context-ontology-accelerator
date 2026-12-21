@@ -42,7 +42,7 @@ from starlette.responses import JSONResponse, Response
 
 from .auditing import AuditLog
 from .config import LocalApiSettings
-from .contract import OperationBinding, extract_path_params
+from .contract import OperationBinding, PathEncodingError, decode_path_params, extract_path_params, split_raw_path
 from .handlers import OperationError, OperationResult
 
 _CACHE_CONTROL = "Cache-Control"
@@ -105,7 +105,22 @@ class LocalApiApp:
         request_id = uuid.uuid4().hex
         started = time.monotonic()
         method = request.method
-        raw_path = request.url.path
+        # Route on the still-encoded ASGI raw path, segment by segment, so a
+        # client that fully encodes each segment may carry %2F inside an
+        # identifier (OntologyId may contain slashes). Every segment is decoded
+        # exactly once here to refuse invalid escapes with a modeled 400
+        # before any route or credential work; parameter values share that
+        # single decode (they are decoded from their raw segment again below,
+        # which is the same pure, once-only transformation).
+        try:
+            raw_path, _raw_segments, _decoded_segments = split_raw_path(request.scope.get("raw_path"))
+        except PathEncodingError:
+            return self._error(
+                400,
+                "The request path contains invalid percent-encoding.",
+                request_id,
+                reason="invalid-request",
+            )
 
         def done(outcome: _Outcome) -> _Outcome:
             self._audit_outcome(request_id, started, method, raw_path, outcome)
@@ -228,12 +243,28 @@ class LocalApiApp:
 
         # 7) Operation processor (Cedar decision + reads) with caller-safe errors.
         try:
+            raw_params = extract_path_params(binding.raw_path, raw_path) or {}
+            # Decode each parameter from its raw segment exactly once; all
+            # segments were validated above, so this cannot raise.
+            path_params = decode_path_params(raw_params)
+        except PathEncodingError:
+            return done(
+                self._error(
+                    400,
+                    "The request path contains invalid percent-encoding.",
+                    request_id,
+                    reason="invalid-request",
+                    operation=outcome_operation,
+                    path_template=outcome_template,
+                )
+            )
+        try:
             result: OperationResult = await self._services.operation_runner(
                 binding=binding,
                 request_identity=request_identity,
                 verified=verified,
                 query_params=dict(request.query_params),
-                path_params=extract_path_params(binding.raw_path, raw_path) or {},
+                path_params=path_params,
                 body=body,
             )
             return done(

@@ -25,6 +25,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from coa_common import validate_namespace_name
 
@@ -74,6 +75,18 @@ def _validate_revision(value: str) -> None:
         raise ValueError(f"Invalid revision name {value!r}: must match ^v[0-9]+$")
 
 
+def ontology_dir_name(ontology_id: str) -> str:
+    """The stable, path-safe directory segment for a business ontology ID.
+
+    Uploaded ontology IDs may be URNs (``urn:sales:order``); percent-encoding
+    keeps them as one directory segment without changing the layout of simple
+    IDs already on disk.
+    """
+    if not ontology_id or ontology_id in {".", ".."} or "/" in ontology_id or "\\" in ontology_id:
+        raise ValueError(f"Invalid ontologyId segment {ontology_id!r}")
+    return quote(ontology_id, safe="")
+
+
 class LocalArtifacts:
     """Artifact store rooted at ``<state>/ontologies``; one instance per domain root parent."""
 
@@ -86,7 +99,7 @@ class LocalArtifacts:
     # ── revisions ─────────────────────────────────────────────────────────────
 
     def _revision_dir(self, domain_key: str, ontology_id: str, revision: str) -> Path:
-        return self._root / domain_key / "definitions" / ontology_id / revision
+        return self._root / domain_key / "definitions" / ontology_dir_name(ontology_id) / revision
 
     def save_revision(self, domain_key: str, ontology_id: str, revision: str, files: dict[str, bytes | str]) -> None:
         """Atomically create one immutable revision directory; never overwrite an existing one.
@@ -96,7 +109,7 @@ class LocalArtifacts:
         save leaves at most hidden staging garbage and never a partial revision.
         """
         validate_namespace_name(domain_key)
-        validate_namespace_name(ontology_id)
+        ontology_dir_name(ontology_id)
         _validate_revision(revision)
         if not files:
             raise ValueError("A revision must contain at least one artifact file")
@@ -168,7 +181,7 @@ class LocalArtifacts:
 
         manifest: dict[str, Any] = {"domain": domain_key, "release": release, "graphs": [], "releaseArtifacts": []}
         for entry in graphs:
-            validate_namespace_name(entry.ontology_id)
+            ontology_dir_name(entry.ontology_id)
             _validate_revision(entry.revision)
             names = self.revision_files(domain_key, entry.ontology_id, entry.revision)
             if not names:
@@ -178,7 +191,7 @@ class LocalArtifacts:
             artifacts = [
                 {
                     "name": name,
-                    "path": f"definitions/{entry.ontology_id}/{entry.revision}/{name}",
+                    "path": f"definitions/{ontology_dir_name(entry.ontology_id)}/{entry.revision}/{name}",
                     "bytes": (self._revision_dir(domain_key, entry.ontology_id, entry.revision) / name).stat().st_size,
                     "sha256": _sha256(
                         (self._revision_dir(domain_key, entry.ontology_id, entry.revision) / name).read_bytes()

@@ -8,6 +8,7 @@ dependencies = [
     "coa-common",
     "coa-mcp",
     "coa-control-plane",
+    "coa-model-runtime",
     "starlette>=1.4.1",
     "uvicorn>=0.48.0",
     "structlog>=24.0",
@@ -35,3 +36,4 @@ markers = [
 coa-common = { workspace = true }
 coa-mcp = { workspace = true }
 coa-control-plane = { workspace = true }
+coa-model-runtime = { workspace = true }

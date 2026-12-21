@@ -6,11 +6,13 @@
 The adapter reads the two Smithy-generated OpenAPI documents and binds exactly
 the four read operations of the Profile, plus the two management operations
 (``CreateNamespace`` and ``GetNamespace``) when the management extension is
-explicitly enabled. Path templates are normalized so two templates that differ
-only in parameter names count as the same path (a conflict), and every binding
-records the operation's raw parameter names for request validation. Any missing
-file, missing operation, authorization gap or conflicting template refuses
-startup before the server binds a socket.
+explicitly enabled, plus the six ontology operations when the ontology feature
+is explicitly enabled (which requires management). Path templates are
+normalized so two templates that differ only in parameter names count as the
+same path (a conflict), and every binding records the operation's raw
+parameter names for request validation. Any missing file, missing operation,
+authorization gap or conflicting template refuses startup before the server
+binds a socket.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import unquote
 
 CONTROL_PLANE_SPEC = "ControlPlaneService.openapi.json"
 DATA_LAYER_SPEC = "DataLayerService.openapi.json"
@@ -75,6 +78,58 @@ MANAGEMENT_OPERATION_BINDINGS: tuple[dict[str, str], ...] = (
         "path": "/namespaces/{namespaceId}",
         "action": "viewNamespace",
         "resource_type": "Namespace",
+    },
+)
+
+# The six ontology operations, bound only when the ontology feature is
+# explicitly enabled (it requires namespace management and the same state
+# directory). Action and resource type mirror the native control-plane
+# authorizer mapping for these routes: ontology reads are ``viewOntology`` on
+# the Ontology resource, writes that hand out upload capability or start a
+# task are ``manageOntology``. The Ontology resource id and its namespace
+# attribute resolve to the target namespace UUID at request time.
+ONTOLOGY_OPERATION_BINDINGS: tuple[dict[str, str], ...] = (
+    {
+        "operation_id": "ListOntologies",
+        "method": "GET",
+        "path": "/namespaces/{namespaceId}/ontologies",
+        "action": "viewOntology",
+        "resource_type": "Ontology",
+    },
+    {
+        "operation_id": "GetOntologyUploadUrl",
+        "method": "POST",
+        "path": "/namespaces/{namespaceId}/ontologies/upload-url",
+        "action": "manageOntology",
+        "resource_type": "Ontology",
+    },
+    {
+        "operation_id": "IngestOntologyFromS3",
+        "method": "POST",
+        "path": "/namespaces/{namespaceId}/ontologies/{ontologyId}/ingest-from-s3",
+        "action": "manageOntology",
+        "resource_type": "Ontology",
+    },
+    {
+        "operation_id": "GetIngestStatus",
+        "method": "GET",
+        "path": "/namespaces/{namespaceId}/ontologies/{ontologyId}/ingest-status/{jobId}",
+        "action": "viewOntology",
+        "resource_type": "Ontology",
+    },
+    {
+        "operation_id": "GetOntologyOverview",
+        "method": "GET",
+        "path": "/namespaces/{namespaceId}/graph/ontology-overview",
+        "action": "viewOntology",
+        "resource_type": "Ontology",
+    },
+    {
+        "operation_id": "GetGraphClass",
+        "method": "GET",
+        "path": "/namespaces/{namespaceId}/graph/class",
+        "action": "viewOntology",
+        "resource_type": "Ontology",
     },
 )
 
@@ -138,7 +193,9 @@ def load_operations(openapi_dir: Path) -> dict[str, dict]:
     return operations
 
 
-def build_route_table(openapi_dir: Path, *, management: bool = False) -> dict[str, OperationBinding]:
+def build_route_table(
+    openapi_dir: Path, *, management: bool = False, ontology: bool = False
+) -> dict[str, OperationBinding]:
     """Validate the bound operations against the generated contract and index them by method and path.
 
     Returns a mapping of ``METHOD normalized-path`` to the binding. Startup is
@@ -147,6 +204,7 @@ def build_route_table(openapi_dir: Path, *, management: bool = False) -> dict[st
     or any two operations in the contract normalize to the same method and
     path — a template that differs only in parameter names would make routing
     ambiguous. ``management=True`` adds the two management bindings.
+    ``ontology=True`` adds the six ontology bindings (requires management).
     """
     operations = load_operations(openapi_dir)
     seen_normalized: dict[str, str] = {}
@@ -157,7 +215,11 @@ def build_route_table(openapi_dir: Path, *, management: bool = False) -> dict[st
             raise ContractError(f"route conflict on {route_key}: {previous} vs {operation_id}")
         seen_normalized[route_key] = operation_id
 
-    specs = OPERATION_BINDINGS + (MANAGEMENT_OPERATION_BINDINGS if management else ())
+    specs = list(OPERATION_BINDINGS)
+    if management:
+        specs.extend(MANAGEMENT_OPERATION_BINDINGS)
+    if ontology:
+        specs.extend(ONTOLOGY_OPERATION_BINDINGS)
     table: dict[str, OperationBinding] = {}
     for spec in specs:
         operation_id = spec["operation_id"]
@@ -219,3 +281,71 @@ def extract_path_params(pattern: str, path: str) -> dict[str, str] | None:
         elif template_segment != actual:
             return None
     return values
+
+
+class PathEncodingError(ValueError):
+    """The request path contains an invalid percent-escape; answered with 400."""
+
+
+_INVALID_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
+
+
+def strict_decode_segment(segment: str) -> str:
+    """Decode one path segment exactly once, strictly (design decision 2).
+
+    ``%`` must introduce two hex digits and the unquoted bytes must be valid
+    UTF-8; anything else raises :class:`PathEncodingError` so the gate can
+    answer 400 before any route or credential work.
+    """
+    if _INVALID_PERCENT.search(segment):
+        raise PathEncodingError(f"invalid percent-encoding in path segment: {segment!r}")
+    try:
+        return unquote(segment, encoding="utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise PathEncodingError(f"invalid UTF-8 percent-escape in path segment: {segment!r}") from exc
+
+
+def split_raw_path(raw: bytes | str | None) -> tuple[str, list[str], list[str]]:
+    """Segment the ASGI raw path before any decoding, then decode each segment once.
+
+    Returns ``(raw_path, raw_segments, decoded_segments)``. ``raw_path`` is the
+    still-encoded path string starting with ``/``; route matching and parameter
+    extraction share it, and a parameter's decoded value comes from its own
+    segment's single decode — so a client that fully encodes each segment may
+    carry ``%2F`` inside an identifier without breaking segment boundaries.
+    ``bytes`` input is the ASGI ``raw_path`` scope member (no query string);
+    ``str`` input is treated as already decoded (transports without a raw path)
+    and only split.
+    """
+    if isinstance(raw, bytes):
+        text = raw.decode("latin-1")
+        pre_decoded = False
+    elif raw is None or raw == "":
+        text, pre_decoded = "/", True
+    else:
+        text, pre_decoded = str(raw), True
+    if "?" in text:
+        text = text.split("?", 1)[0]
+    segments = text.split("/")
+    if segments and segments[0] == "":
+        segments = segments[1:]
+    if segments and segments[-1] == "":
+        segments = segments[:-1]
+    raw_path = "/" + "/".join(segments)
+    if pre_decoded:
+        return raw_path, segments, list(segments)
+    decoded: list[str] = []
+    for segment in segments:
+        try:
+            decoded.append(strict_decode_segment(segment))
+        except PathEncodingError as exc:
+            raise PathEncodingError(f"{exc} (path {raw_path!r})") from exc
+    return raw_path, segments, decoded
+
+
+def decode_path_params(raw_params: dict[str, str]) -> dict[str, str]:
+    """Decode extracted path-parameter values once from their raw segments."""
+    try:
+        return {name: strict_decode_segment(value) for name, value in raw_params.items()}
+    except PathEncodingError as exc:
+        raise PathEncodingError(f"{exc} (parameter {list(raw_params)})") from exc

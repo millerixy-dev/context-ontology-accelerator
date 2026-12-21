@@ -32,6 +32,7 @@ from coa_mcp.local_auth.oidc_config import load_trusted_config
 from coa_mcp.local_auth.oidc_identity import OidcIdentityProvider
 from coa_mcp.local_auth.oidc_token import LocalAccessTokenValidator
 from coa_mcp.local_auth.runtime import build_service
+from coa_mcp.local_auth.service import DENIED, SERVICE_UNAVAILABLE
 
 from .app import GateServices, LocalApiApp
 from .auditing import AuditLog, FileAuditSink, LoggerAuditSink
@@ -47,11 +48,27 @@ from .config import (
 )
 from .contract import OperationBinding, build_route_table
 from .cursor import CursorStore
+from .domain_state import (
+    NamespaceMissing,
+    NamespaceState,
+    NamespaceStateError,
+    read_namespace_state,
+    validate_target_uuid,
+)
 from .handlers import ListingDeps, OperationError
 from .management import MANAGEMENT_OPERATOR, ManagementServices
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_ROLES_TABLE = "coa-poc-roles"
+
+
+class OntologyDeps:
+    """Wired authorization and namespace state for the ontology feature."""
+
+    def __init__(self, *, authz: Any, namespaces_dao: Any) -> None:
+        """Bind the authorization service and the Namespaces-table DAO."""
+        self.authz = authz
+        self.namespaces_dao = namespaces_dao
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -84,6 +101,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--enable-namespace-management",
         action="store_true",
         help="add CreateNamespace/GetNamespace to the four Profile reads (default off)",
+    )
+    parser.add_argument(
+        "--enable-ontology",
+        action="store_true",
+        help="add the six ontology operations on top of namespace management (requires it)",
+    )
+    parser.add_argument(
+        "--enable-ontology-runtime",
+        action="store_true",
+        help="wire the storage-backed ontology processors (requires --enable-ontology)",
     )
     parser.add_argument(
         "--control-state-dir",
@@ -193,7 +220,28 @@ def build_app(args: argparse.Namespace) -> LocalApiApp:
     if errors:
         raise ValueError("invalid local API settings: " + ", ".join(errors))
 
-    bindings = build_route_table(settings.openapi_dir, management=args.enable_namespace_management)
+    ontology_enabled = bool(getattr(args, "enable_ontology", False))
+    runtime_enabled = bool(getattr(args, "enable_ontology_runtime", False)) and ontology_enabled
+    if ontology_enabled and not args.enable_namespace_management:
+        raise ValueError("--enable-ontology requires --enable-namespace-management (same state directory)")
+    if getattr(args, "enable_ontology_runtime", False) and not ontology_enabled:
+        raise ValueError("--enable-ontology-runtime requires --enable-ontology")
+    if runtime_enabled and not os.environ.get("IDEMPOTENCY_TABLE"):
+        raise ValueError("--enable-ontology-runtime requires IDEMPOTENCY_TABLE")
+
+    bindings = build_route_table(
+        settings.openapi_dir, management=args.enable_namespace_management, ontology=ontology_enabled
+    )
+    local_model_processors: dict[str, Any] = {}
+    ontology_processors: dict[str, Any] = {}
+    if ontology_enabled:
+        # The eight local-model routes join the same gate table with their own
+        # operation identities; a route conflict, a missing authorization
+        # mapping or a missing processor refuses startup here.
+        from .local_model import build_local_model_processors, ensure_local_model_routes
+
+        local_model_processors = build_local_model_processors()
+        ensure_local_model_routes(bindings, local_model_processors)
     audit_sink = FileAuditSink(args.audit_jsonl) if args.audit_jsonl else LoggerAuditSink()
 
     # The reused native handlers emit CORS headers unconditionally and require
@@ -243,7 +291,39 @@ def build_app(args: argparse.Namespace) -> LocalApiApp:
             mappings_table=endpoint_config.rrm_table,
             handlers=ManagementHandlers(create_namespace=create_namespace, get_namespace=get_namespace),
         )
-    runner = OperationRunner(deps=deps, grants_dao=grants_dao, executor=executor, management=management)
+    if runtime_enabled:
+        # The authorization tables and the ontology tables live on separate
+        # loopback ExtendDB instances. Auth DAO clients were already built
+        # against COA_AUTH_ENDPOINT; repoint only the SDK default used by the
+        # ontology stores before any native ontology module is imported.
+        os.environ["AWS_ENDPOINT_URL_DYNAMODB"] = os.environ.get("COA_ONTOLOGY_ENDPOINT", "http://127.0.0.1:18090")
+        from .ontology_runtime import build_ontology_runtime
+
+        slots_script = Path(__file__).resolve().parents[4] / "scripts" / "vs-onto01-slots.sh"
+        from coa_common.idempotency import IdempotencyStore
+
+        ontology_processors, local_model_processors = build_ontology_runtime(
+            control_state_dir=state_dir,
+            authz=service,
+            namespaces_dao=namespaces_dao,
+            store=IdempotencyStore(os.environ["IDEMPOTENCY_TABLE"]),
+            background=executor.submit,
+            slots_script=slots_script,
+            fuseki_password=os.environ.get("COA_DEPLOY_PASSWORD", ""),
+        )
+        # Ontology clients captured the ontology endpoint when they were
+        # constructed. Restore the authorization endpoint for the gate's
+        # identity/binding stores, which are built after this block.
+        os.environ["AWS_ENDPOINT_URL_DYNAMODB"] = endpoint_config.url
+    runner = OperationRunner(
+        deps=deps,
+        grants_dao=grants_dao,
+        executor=executor,
+        management=management,
+        local_model_processors=local_model_processors,
+        ontology_processors=ontology_processors,
+        ontology_deps=OntologyDeps(authz=service, namespaces_dao=namespaces_dao) if ontology_enabled else None,
+    )
 
     gate = GateServices(
         validator=LocalAccessTokenValidator(trusted),
@@ -264,16 +344,22 @@ class OperationRunner:
     def __init__(
         self,
         *,
-        deps: ListingDeps,
+        deps: ListingDeps | None,
         grants_dao: object,
         executor: ThreadPoolExecutor,
         management: ManagementServices | None = None,
+        local_model_processors: dict[str, Any] | None = None,
+        ontology_processors: dict[str, Any] | None = None,
+        ontology_deps: OntologyDeps | None = None,
     ) -> None:
         """Bind the runner to its services, worker pool and optional management services."""
         self._deps = deps
         self._grants_dao = grants_dao
         self._executor = executor
         self._management = management
+        self._local_model_processors = local_model_processors or {}
+        self._ontology_processors = ontology_processors or {}
+        self._ontology_deps = ontology_deps
 
     async def run(
         self,
@@ -319,6 +405,66 @@ class OperationRunner:
         assert isinstance(verified, VerifiedToken)
         restrictions = request_identity.namespaces
         identity = request_identity.principal
+        is_local_model = binding.operation_id.startswith("LocalModel")
+        if is_local_model or binding.resource_type == "Ontology":
+            # The ordered pre-handler pipeline: validate the target UUID,
+            # narrow by the token's domain restrictions, strong-read the
+            # namespace state, then Cedar with the trusted status on writes.
+            # The handler only runs when every earlier stage allowed.
+            if self._ontology_deps is None:
+                # Unwired entry: local-model shape validation still answers,
+                # then everything fails closed instead of half-serving.
+                if is_local_model:
+                    processor = self._local_model_processors.get(binding.operation_id)
+                    if processor is None:
+                        raise OperationError(
+                            status=503,
+                            reason="not-provisioned",
+                            message="The local-model operations are not configured on this entry.",
+                        )
+                    return processor(
+                        binding=binding,
+                        identity=identity,
+                        restrictions=restrictions,
+                        query_params=query_params,
+                        path_params=path_params,
+                        body=body,
+                    )
+                return self._run_ontology(
+                    binding,
+                    body,
+                    identity=identity,
+                    restrictions=restrictions,
+                    path_params=path_params,
+                    query_params=query_params,
+                )
+            state = self._authorize_domain(binding, identity, restrictions, path_params)
+            if is_local_model:
+                processor = self._local_model_processors.get(binding.operation_id)
+                if processor is None:  # startup binds only registered processors; defensive fail-closed
+                    raise OperationError(
+                        status=503,
+                        reason="not-provisioned",
+                        message="The local-model operations are not configured on this entry.",
+                    )
+                return processor(
+                    binding=binding,
+                    identity=identity,
+                    restrictions=restrictions,
+                    query_params=query_params,
+                    path_params=path_params,
+                    body=body,
+                    namespace_state=state,
+                )
+            return self._run_ontology(
+                binding,
+                body,
+                identity=identity,
+                restrictions=restrictions,
+                path_params=path_params,
+                query_params=query_params,
+                namespace_state=state,
+            )
         if binding.operation_id == "ListPrincipalGrants":
             return list_principal_grants_me(
                 deps=self._deps,
@@ -344,6 +490,109 @@ class OperationRunner:
                 path_params=path_params,
             )
         return self._run_management(binding, identity, restrictions, path_params, body)
+
+    def _authorize_domain(
+        self,
+        binding: OperationBinding,
+        identity: object,
+        restrictions: tuple[str, ...] | None,
+        path_params: dict[str, str],
+    ) -> NamespaceState:
+        """The ordered pre-handler pipeline for every ontology and local-model route.
+
+        UUID validation (400), token domain restrictions (403), the strong
+        METADATA read (404 placeholder, 503 unreadable) and then the Cedar
+        decision on the Ontology resource — writes carry the trusted
+        ``namespaceStatus`` context so default.cedar forbids them outside an
+        ACTIVE domain. Nothing business-shaped runs when a stage refuses.
+        """
+        assert self._ontology_deps is not None
+        try:
+            target = validate_target_uuid(path_params.get("namespaceId", ""))
+        except ValueError as exc:
+            raise OperationError(status=400, reason="invalid-request", message=str(exc)) from exc
+        if restrictions is not None and target not in restrictions:
+            raise OperationError(
+                status=403,
+                reason="namespace-restricted",
+                message="Access denied for this namespace.",
+            )
+        try:
+            state = read_namespace_state(self._ontology_deps.namespaces_dao, target)
+        except NamespaceMissing as exc:
+            raise OperationError(status=404, reason="namespace-not-found", message="Namespace not found") from exc
+        except NamespaceStateError:
+            raise OperationError(
+                status=503,
+                reason="service-unavailable",
+                message="The namespace state is not readable right now.",
+                stage="namespace-state",
+            ) from None
+        context = state.context if binding.method == "POST" else None
+        decision = self._ontology_deps.authz.require_on_resource(
+            identity, binding.action, target, resource_type="Ontology", context=context
+        )
+        counters = {
+            "candidate_reads": decision.candidate_count,
+            "base_reads": decision.base_reads,
+            "review_skipped": decision.skipped_deleted,
+        }
+        if decision.code == SERVICE_UNAVAILABLE:
+            raise OperationError(
+                status=503,
+                reason="service-unavailable",
+                message="The authorization backend is not readable right now.",
+                stage="authorization",
+                counters=counters,
+            )
+        if not decision.allowed or decision.code == DENIED:
+            raise OperationError(
+                status=403,
+                reason="cedar-denied",
+                message="Access denied for this operation.",
+                counters=counters,
+            )
+        return state
+
+    def _run_ontology(
+        self,
+        binding: OperationBinding,
+        body: dict[str, Any] | None,
+        *,
+        identity: object,
+        restrictions: tuple[str, ...] | None = None,
+        path_params: dict[str, str] | None = None,
+        query_params: dict[str, str] | None = None,
+        namespace_state: NamespaceState | None = None,
+    ) -> object:
+        """Dispatch one ontology operation through its bound processor."""
+        if binding.method == "POST":
+            from .ontology import OntologyBodyError, canonicalize_ontology_body
+
+            try:
+                body = canonicalize_ontology_body(binding.operation_id, body)
+            except OntologyBodyError as error:
+                raise OperationError(
+                    status=400,
+                    reason="invalid-request",
+                    message=str(error),
+                ) from error
+        processor = self._ontology_processors.get(binding.operation_id)
+        if processor is None:
+            raise OperationError(
+                status=503,
+                reason="not-provisioned",
+                message="The ontology operations are not configured on this entry.",
+            )
+        return processor(
+            binding=binding,
+            identity=identity,
+            restrictions=restrictions,
+            path_params=path_params or {},
+            query_params=query_params or {},
+            body=body,
+            namespace_state=namespace_state,
+        )
 
     def _run_management(
         self,
