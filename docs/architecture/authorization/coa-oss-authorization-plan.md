@@ -241,7 +241,7 @@ flowchart TB
 | SQLite | [VS01 LocalControl](../../../libs/model-runtime/src/coa_model_runtime/control.py) 已保存域键与部署指针。 | 获准后按 UUID 定位生效版本及命名图。 | VS-AUTH-01 复用模型控制库，授权仅在选定的控制面存储中维护。 |
 | S3 兼容存储 | 原生上传流程使用预签名 PUT 和对象键。 | 让原生页面沿用上传与异步导入契约。 | VS-ONTOLOGY-01 验证本地端点、签名、浏览器访问与对象归属。 |
 | Fuseki | 原生 [SPARQL 数据源配置](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/libs/common/src/coa_common/sparql_config.py#L29)面向 Neptune 和 SigV4。本地部署还要依据 VS01 的域键、活动版本和命名图清单读取本体。 | 真实发现验收要证明获准用户只读到目标域的生效图，确保其他域和未部署版本的内容不会混入。 | VS-AUTH-01 集成验收复用 [VS01 的 Jena 适配器](../../../libs/model-runtime/src/coa_model_runtime/jena.py#L290)和 Fuseki。单独验证 Cedar 决策无需启动图服务。 |
-| Neo4j | 原生 [Neptune 客户端](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/packages/context-manager/src/coa_serve/clients/neptune.py)已有图访问能力。本地订单查询还需要 Neo4j 连接、已核验的图代次和受限 Cypher 执行。 | 只有要证明订单结果来自指定 Neo4j 实例时，才需要读取实际业务数据。本体发现只读取类、属性和关系定义。 | [VS02 订单查询](../../../openspec/changes/vs02-neo4j-order-query/proposal.md)复用 VS01 图源。权限判定、Profile 和本体发现均可在 Neo4j 离线时验收。 |
+| Neo4j | 原生 [Neptune 客户端](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/packages/context-manager/src/coa_serve/clients/neptune.py)已有图访问能力。本地订单查询还需要 Neo4j 连接、已核验的图代次和受限 Cypher 执行。 | 只有要证明订单结果来自指定 Neo4j 实例时，才需要读取实际业务数据。本体发现只读取类、属性和关系定义。 | [VS02 订单查询](../../../openspec/changes/archive/2026-12-20-vs02-neo4j-order-query/proposal.md)复用 VS01 图源。权限判定、Profile 和本体发现均可在 Neo4j 离线时验收。 |
 
 **分步验收**　VS-POC-01 的 F01 在删除前预先就绪的第二进程下，两轮首读均拒绝；F02 在 A 轮仍观察到索引传播导致的首读旧授权与恢复延迟。短暂的索引延迟列为适配需求。VS-AUTH-01 的 [C07](./coa-oss-local-authorization.md#c-namespace-隔离) 验证撤权确认后的下一次请求必须拒绝，且不查询 Fuseki。
 
@@ -307,4 +307,4 @@ flowchart TB
 - **REST 契约验收**　用原生生成客户端调用本地读写端点，核对 HTTP 方法、路径、参数别名、响应头、状态码、错误结构与幂等重试。覆盖无令牌、越域、未绑定操作，确认拒绝发生在业务调用之前。隔离 AWS 凭据和网络后重复测试，确认成功路径只访问本地依赖。
 - **资源与可见性**　公开 UUID 贯穿授权、Namespace 登记和读取。对同一主体、同一域和同一动作，各入口通过前置校验后应得到一致的 Cedar 决策。
 - **跨入口验收**　以零售和物流两个域验证用户权限。在控制台中查看授权，通过 HTTP MCP 发现已部署本体，撤销唯一有效授权后重试。两端均须按最新授权处理，拒绝时不读取图数据。
-- **查询边界**　VS02 查询可复用主体和域级授权。Neo4j 节点、字段与订单范围另按[查询侧细粒度授权](../../../openspec/changes/vs02-neo4j-order-query/design.md)执行。
+- **查询边界**　VS02 查询可复用主体和域级授权。Neo4j 节点、字段与订单范围另按[查询侧细粒度授权](../../../openspec/changes/archive/2026-12-20-vs02-neo4j-order-query/design.md)执行。

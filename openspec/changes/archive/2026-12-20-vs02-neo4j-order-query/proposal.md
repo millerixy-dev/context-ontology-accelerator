@@ -2,14 +2,14 @@
 
 ## Why
 
-VS01 已通过[本体生命周期](../../specs/ontology-lifecycle/spec.md)、[本体发现](../../specs/ontology-discovery/spec.md)和 [Neo4j 图源核验](../../specs/neo4j-graph-source/spec.md)核对销售本体、属性图映射与 S2 订单快照。现在要让分析师通过现有 MCP `query` 提问「订单 O001 的金额和支付状态是什么？」，并证明答案来自 Tier 2 对 Neo4j 的实际查询，达成 [VS02 / M2](../../../docs/architecture/coa-oss-query-slices.md#vs02)。
+VS01 已通过[本体生命周期](../../../specs/ontology-lifecycle/spec.md)、[本体发现](../../../specs/ontology-discovery/spec.md)和 [Neo4j 图源核验](../../../specs/neo4j-graph-source/spec.md)核对销售本体、属性图映射与 S2 订单快照。现在要让分析师通过现有 MCP `query` 提问「订单 O001 的金额和支付状态是什么？」，并证明答案来自 Tier 2 对 Neo4j 的实际查询，达成 [VS02 / M2](../../../../docs/architecture/coa-oss-query-slices.md#vs02)。
 
 ## What Changes
 
 - 本期仅通过 MCP `query` 开放 `nl_to_cypher`。在标准模式显式指定 Tier 2 和该策略时，先选择 `CypherStrategy`，再校验 `LPG_CYPHER` 绑定。缺少绑定时终止。保留原生默认策略和其他引擎的行为。
 - 依据当前部署的本体识别订单、唯一订单号和请求的属性，经已核验的 LPG 映射生成参数化等值查询。「支付状态」是要返回的属性，不附加已支付条件。
 - 每次请求核对授权和图代次，限定目标数据库与只读操作。S2 的 O001 应返回一行，金额为 10000 分，状态为 PAID。查无订单返回空集，拒绝、不可用和不完整均终止，不切换引擎。
-- 在同一个临时业务域部署 Fuseki、发布制品和 Neo4j Community 合成图，用真实 MCP 请求验证同一发布及图代次。临时管理员凭据由测试夹具管理，查询链只取得受限执行接口。独立只读账号与部署授权单独记录验收状态，沿用 [VS01 本地环境边界](../../../docs/local/vs01-dev-environment.md)。
+- 在同一个临时业务域部署 Fuseki、发布制品和 Neo4j Community 合成图，用真实 MCP 请求验证同一发布及图代次。临时管理员凭据由测试夹具管理，查询链只取得受限执行接口。独立只读账号与部署授权单独记录验收状态，沿用 [VS01 本地环境边界](../../../../docs/local/vs01-dev-environment.md)。
 
 ## Capabilities
 
