@@ -241,7 +241,9 @@ function AppShell() {
   const localProfile = localProfileEnabled(useContext(RuntimeConfigContext));
   // Management extension: without it the create entry is unavailable — the
   // route redirects to the list (the server would answer 405 regardless).
-  const localManagement = localNamespaceManagementEnabled(useContext(RuntimeConfigContext));
+  const localManagement = localNamespaceManagementEnabled(
+    useContext(RuntimeConfigContext),
+  );
   const namespaceScopedNavItems = [
     {
       type: "section" as const,

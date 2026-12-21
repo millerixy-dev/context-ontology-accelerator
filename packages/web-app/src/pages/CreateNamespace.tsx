@@ -19,7 +19,10 @@ import Modal from "@cloudscape-design/components/modal";
 import RadioGroup from "@cloudscape-design/components/radio-group";
 import { useCreateNamespace } from "@api-hooks";
 import { useUser } from "@auth";
-import { RuntimeConfigContext, localNamespaceManagementEnabled } from "../components/RuntimeContext";
+import {
+  RuntimeConfigContext,
+  localNamespaceManagementEnabled,
+} from "../components/RuntimeContext";
 import { useContext } from "react";
 import {
   extractErrorMessage,
@@ -110,7 +113,10 @@ export const CreateNamespace: React.FC = () => {
     }
     setNameError("");
     if (localManagement) {
-      if (!effectiveOwner || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(effectiveOwner)) {
+      if (
+        !effectiveOwner ||
+        !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(effectiveOwner)
+      ) {
         setOwnerError(t("Owner email is required."));
         return false;
       }
@@ -228,10 +234,9 @@ export const CreateNamespace: React.FC = () => {
           {localManagement && (
             <FormField
               label={t("Machine name")}
-              description={t(
-                "Machine-friendly identifier: {name}",
-                { name: machineName || "—" },
-              )}
+              description={t("Machine-friendly identifier: {name}", {
+                name: machineName || "—",
+              })}
               constraintText={t(
                 "Lowercase letters, numbers, and hyphens; 3-64 characters; starts and ends with a letter or number.",
               )}
@@ -244,7 +249,9 @@ export const CreateNamespace: React.FC = () => {
                   setMachineName(toMachineName(detail.value));
                   if (nameError) setNameError("");
                 }}
-                placeholder={toMachineName(displayName) || "e.g., insurance-prod"}
+                placeholder={
+                  toMachineName(displayName) || "e.g., insurance-prod"
+                }
               />
             </FormField>
           )}

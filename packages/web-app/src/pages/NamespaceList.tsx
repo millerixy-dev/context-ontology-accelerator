@@ -433,45 +433,47 @@ export const NamespaceList: React.FC = () => {
                   {t("Refresh")}
                 </Button>
                 {isLocal ? null : (
-                <ButtonDropdown
-                  disabled={selected.length !== 1}
-                  items={getStatusActionItems(
-                    selected[0]?.status as NamespaceStatus | undefined,
-                  ).map((item) => ({
-                    ...item,
-                    text: t(item.text),
-                    disabledReason: item.disabled
-                      ? t("This action is unavailable for the current status.")
-                      : undefined,
-                  }))}
-                  onItemClick={({ detail }) => {
-                    const ns = selected[0];
-                    if (!ns?.namespaceId) return;
-                    setDeleteError(null);
+                  <ButtonDropdown
+                    disabled={selected.length !== 1}
+                    items={getStatusActionItems(
+                      selected[0]?.status as NamespaceStatus | undefined,
+                    ).map((item) => ({
+                      ...item,
+                      text: t(item.text),
+                      disabledReason: item.disabled
+                        ? t(
+                            "This action is unavailable for the current status.",
+                          )
+                        : undefined,
+                    }))}
+                    onItemClick={({ detail }) => {
+                      const ns = selected[0];
+                      if (!ns?.namespaceId) return;
+                      setDeleteError(null);
 
-                    if (detail.id === NamespaceStatus.DELETED) {
-                      setShowDeleteConfirm(true);
-                    } else {
-                      updateStatus.mutate(
-                        {
-                          namespaceId: ns.namespaceId,
-                          status: detail.id as NamespaceStatus,
-                        },
-                        {
-                          onError: (e) => {
-                            setDeleteError(
-                              t("Status update failed: {message}", {
-                                message: e.message,
-                              }),
-                            );
+                      if (detail.id === NamespaceStatus.DELETED) {
+                        setShowDeleteConfirm(true);
+                      } else {
+                        updateStatus.mutate(
+                          {
+                            namespaceId: ns.namespaceId,
+                            status: detail.id as NamespaceStatus,
                           },
-                        },
-                      );
-                    }
-                  }}
-                >
-                  {t("Change status")}
-                </ButtonDropdown>
+                          {
+                            onError: (e) => {
+                              setDeleteError(
+                                t("Status update failed: {message}", {
+                                  message: e.message,
+                                }),
+                              );
+                            },
+                          },
+                        );
+                      }
+                    }}
+                  >
+                    {t("Change status")}
+                  </ButtonDropdown>
                 )}
                 {showCreate ? (
                   <Button

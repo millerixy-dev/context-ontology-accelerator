@@ -44,6 +44,10 @@ vi.mock("../api-hooks", () => ({
   parseBlockers: () => null,
 }));
 
+vi.mock("@api-hooks/use-is-platform-admin", () => ({
+  useIsPlatformAdmin: () => false,
+}));
+
 const wrapper = ({ children }: { children: React.ReactNode }) => (
   <QueryClientProvider client={new QueryClient()}>
     <MemoryRouter>{children}</MemoryRouter>
