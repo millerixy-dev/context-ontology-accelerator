@@ -46,6 +46,76 @@ while True:
         break
 print(f"namespaces table {table}: deleted {deleted} rows (table itself kept)")
 
+# Orphan role copies and owner bindings left by acceptance-created namespaces:
+# every non-fixture NS#<uuid> partition in Roles and every
+# Namespace::<uuid>#... binding in RRM belongs to this slice (the fixture
+# domains and the shared Platform::GLOBAL grants stay untouched).
+FIXTURE_UUIDS = {retail, logistics}
+orphans = 0
+last_key = None
+while True:
+    kwargs = {"TableName": roles_table, "ConsistentRead": True}
+    if last_key:
+        kwargs["ExclusiveStartKey"] = last_key
+    result = client.scan(**kwargs)
+    for item in result.get("Items", []):
+        pk = list(item["PK"].values())[0]
+        if pk.startswith("NS#") and pk[3:] not in FIXTURE_UUIDS:
+            client.delete_item(TableName=roles_table, Key={"PK": item["PK"], "SK": item["SK"]})
+            orphans += 1
+    last_key = result.get("LastEvaluatedKey")
+    if not last_key:
+        break
+rrm_table = "coa-poc-resource-role-mappings"
+last_key = None
+while True:
+    kwargs = {"TableName": rrm_table, "ConsistentRead": True}
+    if last_key:
+        kwargs["ExclusiveStartKey"] = last_key
+    result = client.scan(**kwargs)
+    for item in result.get("Items", []):
+        pk = list(item["PK"].values())[0]
+        if pk.startswith("Namespace::") and pk.split("#")[0].split("::", 1)[1] not in FIXTURE_UUIDS:
+            client.delete_item(TableName=rrm_table, Key={"PK": item["PK"], "SK": item["SK"]})
+            orphans += 1
+    last_key = result.get("LastEvaluatedKey")
+    if not last_key:
+        break
+# The isolated T1-T6 verification keys of verify_extenddb.py.
+last_key = None
+while True:
+    kwargs = {"TableName": rrm_table, "ConsistentRead": True}
+    if last_key:
+        kwargs["ExclusiveStartKey"] = last_key
+    result = client.scan(**kwargs)
+    for item in result.get("Items", []):
+        pk = list(item["PK"].values())[0]
+        if pk.startswith("VSCONSOLE02-VERIFY#"):
+            client.delete_item(TableName=rrm_table, Key={"PK": item["PK"], "SK": item["SK"]})
+            orphans += 1
+    last_key = result.get("LastEvaluatedKey")
+    if not last_key:
+        break
+last_key = None
+while True:
+    kwargs = {"TableName": roles_table, "ConsistentRead": True}
+    if last_key:
+        kwargs["ExclusiveStartKey"] = last_key
+    result = client.scan(**kwargs)
+    for item in result.get("Items", []):
+        pk = list(item["PK"].values())[0]
+        if pk.startswith("VSCONSOLE02-VERIFY#"):
+            client.delete_item(TableName=roles_table, Key={"PK": item["PK"], "SK": item["SK"]})
+            orphans += 1
+    last_key = result.get("LastEvaluatedKey")
+    if not last_key:
+        break
+print(
+    f"roles/rrm: deleted {orphans} orphan rows (acceptance-namespace copies, "
+    "bindings and VERIFY keys; fixture domains, templates, GLOBAL policies and "
+    "platform grants kept)"
+)
+
 removed = 0
 for ns_id in (retail, logistics):
     for role in roles:
