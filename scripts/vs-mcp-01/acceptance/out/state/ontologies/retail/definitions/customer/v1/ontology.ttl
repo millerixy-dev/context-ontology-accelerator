@@ -1,0 +1,16 @@
+@prefix ex:   <https://example.org/sales#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://coa.local/retail/customer> a owl:Ontology .
+ex:Customer a owl:Class ;
+    rdfs:label "Customer"@en .
+ex:placed a owl:ObjectProperty ;
+    rdfs:label "placed"@en ;
+    rdfs:domain ex:Customer ;
+    rdfs:range ex:Order .
+ex:tier a owl:DatatypeProperty ;
+    rdfs:label "tier"@en ;
+    rdfs:domain ex:Customer ;
+    rdfs:range xsd:string .

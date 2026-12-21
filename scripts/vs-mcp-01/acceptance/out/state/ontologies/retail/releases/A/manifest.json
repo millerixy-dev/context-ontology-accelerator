@@ -1,0 +1,46 @@
+{
+  "domain": "retail",
+  "graphs": [
+    {
+      "artifacts": [
+        {
+          "bytes": 549,
+          "name": "ontology.ttl",
+          "path": "definitions/customer/v1/ontology.ttl",
+          "sha256": "1546c4ba1d15d53e1b54e03e5fb419bd6c654fee5446bade6032808a5c561a83"
+        }
+      ],
+      "graphIri": "https://coa.local/retail/customer",
+      "ontologyId": "customer",
+      "revision": "v1"
+    },
+    {
+      "artifacts": [
+        {
+          "bytes": 720,
+          "name": "ontology.ttl",
+          "path": "definitions/sales/v1/ontology.ttl",
+          "sha256": "8282efedf0b65db9bf6d6abc06a52bfb3ad2ed09c47354a832df1f3bea58d2ea"
+        }
+      ],
+      "graphIri": "https://coa.local/retail/sales",
+      "ontologyId": "sales",
+      "revision": "v1"
+    },
+    {
+      "artifacts": [
+        {
+          "bytes": 565,
+          "name": "ontology.ttl",
+          "path": "definitions/product/v1/ontology.ttl",
+          "sha256": "a1ec036d79436e8e174b42674d5bd8b8d463dfe1dc64254a0ae0a8c57090b295"
+        }
+      ],
+      "graphIri": "https://coa.local/retail/product",
+      "ontologyId": "product",
+      "revision": "v1"
+    }
+  ],
+  "release": "A",
+  "releaseArtifacts": []
+}

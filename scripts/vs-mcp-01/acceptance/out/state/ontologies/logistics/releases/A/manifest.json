@@ -1,0 +1,33 @@
+{
+  "domain": "logistics",
+  "graphs": [
+    {
+      "artifacts": [
+        {
+          "bytes": 753,
+          "name": "ontology.ttl",
+          "path": "definitions/shipping/v1/ontology.ttl",
+          "sha256": "eea20b53966ef29b66c87ab23f92f1f14059dca2c96ed48d2d8aa47b31e07523"
+        }
+      ],
+      "graphIri": "https://coa.local/logistics/shipping",
+      "ontologyId": "shipping",
+      "revision": "v1"
+    },
+    {
+      "artifacts": [
+        {
+          "bytes": 447,
+          "name": "ontology.ttl",
+          "path": "definitions/customer/v1/ontology.ttl",
+          "sha256": "d6efb2bc4002fc9dc449d091eeff5844b69eb2e8f3ea751dc7c5ced814014813"
+        }
+      ],
+      "graphIri": "https://coa.local/logistics/customer",
+      "ontologyId": "customer",
+      "revision": "v1"
+    }
+  ],
+  "release": "A",
+  "releaseArtifacts": []
+}

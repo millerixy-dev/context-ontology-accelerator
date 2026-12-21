@@ -1,0 +1,72 @@
+# VS-MCP-01 切片隔离环境 —— 与 2026-12-20 验收运行态一致的 compose 定义。
+#
+# 数据来源：docker inspect 三个在役容器（镜像、命令、端口、挂载逐项一致）。
+#
+# 用法
+#   复用现有验收数据卷（恢复当前状态）：
+#     COA_VSAUTH02_ADMIN_PASSWORD=… COA_VSAUTH02_TEST_PASSWORD=… \
+#       docker compose -f scripts/vs-mcp-01/env/compose.yaml up -d
+#
+#   全新环境（先删卷，再跑 scripts/vs-mcp-01/prepare_env.py 装表/建号/装图）：
+#     docker compose -f scripts/vs-mcp-01/env/compose.yaml down -v
+#
+# 凭据纪律：两个 Keycloak 口令只在会话/容器环境变量中，绝不写入本文件或入库。
+#   - COA_VSAUTH02_ADMIN_PASSWORD  master realm 的 bootstrap admin 口令（prepare_env/login_user 使用）
+#   - COA_VSAUTH02_TEST_PASSWORD   coa-local-test 全部测试账号的统一口令
+# ExtendDB 使用 DynamoDB 文档示例凭据对（AKIAIOSFODNN7EXAMPLE），仅为签名占位，非真实凭据。
+
+name: vs-mcp01
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.7
+    container_name: coa-vs-auth02-keycloak
+    entrypoint: /opt/keycloak/bin/kc.sh
+    command: ["start-dev", "--import-realm", "--health-enabled=false"]
+    ports:
+      - "127.0.0.1:8081:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${COA_VSAUTH02_ADMIN_PASSWORD:?set in session shell}
+      COA_VSAUTH02_TEST_PASSWORD: ${COA_VSAUTH02_TEST_PASSWORD:?set in session shell}
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      - ../../vs-auth-02/keycloak/realm-coa-local-test.json:/opt/keycloak/data/import/realm.json:ro
+
+  extenddb:
+    image: extenddb/extenddb-dev@sha256:fb4222ea53466328c3ddb0557ad09fad8501d60a07702a7061294c20b5fd6074
+    container_name: vs-mcp01-extenddb
+    command: ["serve", "--foreground"]
+    ports:
+      - "127.0.0.1:18080:18080"
+    environment:
+      EXTENDDB__SERVER__BIND_ADDR: 0.0.0.0
+      EXTENDDB__SERVER__PORT: "18080"
+      EXTENDDB__STORAGE__SQLITE__PATH: /var/lib/extenddb/extenddb.sqlite
+      # dev 镜像要求显式开放绑定校验（仅隔离环境使用）
+      EXTENDDB_DEV_ALLOW_ANY_BIND: "1"
+    volumes:
+      - vs-mcp01-extenddb-data:/var/lib/extenddb
+
+  fuseki:
+    image: openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
+    container_name: vs-auth01-g5-fuseki-online
+    command: ["--", "/jena-fuseki/fuseki-server", "--config=/etc/coa-fuseki/coa-online.ttl"]
+    ports:
+      - "127.0.0.1:13033:3030"
+    environment:
+      # 镜像约定：shiro.ini 由挂载配置提供，容器内不再自行管理
+      FUSEKI_MANAGE_SHIRO: "false"
+    volumes:
+      # prepare_env.py 生成的只读配置（shiro.ini / coa-online.ttl / coa-deploy.ttl）
+      - ../acceptance/out/fuseki:/etc/coa-fuseki:ro
+      # TDB2 数据卷：含双域已装载图集（retail=3 / logistics=2）
+      - vs-auth01-g5-fuseki-load-data:/fuseki
+
+# 卷名与在役卷一致：compose up 会直接复用现有数据（表 + 图集原样恢复）。
+# 若首次创建空卷，需要按 ENVIRONMENT.md「全新环境」一节执行装载步骤。
+volumes:
+  vs-mcp01-extenddb-data:
+    name: vs-mcp01-extenddb-data
+  vs-auth01-g5-fuseki-load-data:
+    name: vs-auth01-g5-fuseki-load-data

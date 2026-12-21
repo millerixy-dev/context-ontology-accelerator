@@ -126,15 +126,22 @@ class AuthorizationService:
         domain: str,
         *,
         resource_type: str,
+        probe: Any | None = None,
+        context: dict[str, str] | None = None,
     ) -> Decision:
         """Authorize ``action`` on a specific resource type inside ``domain``.
 
         Same fail-closed path as :meth:`require` (no roles deny early) with the
-        resource type parameterized — e.g. ``viewSource`` on ``Source`` for the
-        caller's own grant listing. Domain roles participate only in their own
-        domain's decision.
+        resource type parameterized — e.g. ``viewOntology`` on ``Ontology`` for
+        the ontology routes. ``probe`` is invoked exactly once with the target
+        UUID on an allowed decision, mirroring :meth:`require`. ``context``
+        supplies server-side Cedar facts (e.g. the trusted
+        ``namespaceStatus``); it is computed by the entry, never taken from
+        the request, so the caller cannot widen its own authority. Domain
+        roles participate only in their own domain's decision, and the MCP
+        Namespace judgment is untouched.
         """
-        return self._decide_domain(identity, action, domain, resource_type=resource_type)
+        return self._decide_domain(identity, action, domain, resource_type=resource_type, probe=probe, context=context)
 
     def authorize_listing(
         self,

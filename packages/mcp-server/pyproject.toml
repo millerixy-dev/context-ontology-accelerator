@@ -27,6 +27,7 @@ build-backend = "hatchling.build"
 [project.scripts]
 coa-auth = "coa_mcp.local_auth.cli:main"
 coa-authorized-stdio = "coa_mcp.authorized_stdio:main"
+coa-local-http-mcp = "coa_mcp.local_http.main:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/coa_mcp"]

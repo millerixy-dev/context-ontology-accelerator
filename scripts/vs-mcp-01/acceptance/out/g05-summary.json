@@ -1,0 +1,137 @@
+{
+  "g": "G05",
+  "combos": 2,
+  "all_agree": true,
+  "evidence": [
+    {
+      "case": "alice->retail",
+      "stdio": {
+        "state": "OK",
+        "ontology_version": "A",
+        "classes": [
+          [
+            "https://example.org/sales#Customer",
+            [
+              "https://example.org/sales#placed",
+              "https://example.org/sales#tier"
+            ]
+          ],
+          [
+            "https://example.org/sales#Line",
+            []
+          ],
+          [
+            "https://example.org/sales#Order",
+            [
+              "https://example.org/sales#amount",
+              "https://example.org/sales#hasLine",
+              "https://example.org/sales#orderId"
+            ]
+          ],
+          [
+            "https://example.org/sales#Product",
+            [
+              "https://example.org/sales#productId",
+              "https://example.org/sales#suppliedBy"
+            ]
+          ]
+        ]
+      },
+      "http": {
+        "state": "OK",
+        "ontology_version": "A",
+        "classes": [
+          [
+            "https://example.org/sales#Customer",
+            [
+              "https://example.org/sales#placed",
+              "https://example.org/sales#tier"
+            ]
+          ],
+          [
+            "https://example.org/sales#Line",
+            []
+          ],
+          [
+            "https://example.org/sales#Order",
+            [
+              "https://example.org/sales#amount",
+              "https://example.org/sales#hasLine",
+              "https://example.org/sales#orderId"
+            ]
+          ],
+          [
+            "https://example.org/sales#Product",
+            [
+              "https://example.org/sales#productId",
+              "https://example.org/sales#suppliedBy"
+            ]
+          ]
+        ]
+      },
+      "agrees": true,
+      "order_properties": [
+        "amount",
+        "hasLine",
+        "orderId"
+      ]
+    },
+    {
+      "case": "david->logistics",
+      "stdio": {
+        "state": "OK",
+        "ontology_version": "A",
+        "classes": [
+          [
+            "https://example.org/sales#Customer",
+            [
+              "https://example.org/sales#region"
+            ]
+          ],
+          [
+            "https://example.org/sales#Order",
+            [
+              "https://example.org/sales#hasConsignment",
+              "https://example.org/sales#route",
+              "https://example.org/sales#shipmentId"
+            ]
+          ],
+          [
+            "https://example.org/sales#Shipment",
+            []
+          ]
+        ]
+      },
+      "http": {
+        "state": "OK",
+        "ontology_version": "A",
+        "classes": [
+          [
+            "https://example.org/sales#Customer",
+            [
+              "https://example.org/sales#region"
+            ]
+          ],
+          [
+            "https://example.org/sales#Order",
+            [
+              "https://example.org/sales#hasConsignment",
+              "https://example.org/sales#route",
+              "https://example.org/sales#shipmentId"
+            ]
+          ],
+          [
+            "https://example.org/sales#Shipment",
+            []
+          ]
+        ]
+      },
+      "agrees": true,
+      "order_properties": [
+        "hasConsignment",
+        "route",
+        "shipmentId"
+      ]
+    }
+  ]
+}

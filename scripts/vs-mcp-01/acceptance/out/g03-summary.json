@@ -1,0 +1,204 @@
+{
+  "g": "G03",
+  "calls": 9,
+  "successes": 6,
+  "cedar_denials": 2,
+  "token_restricted_denials": 1,
+  "correlation_ids_unique": true,
+  "subjects": {
+    "alice": "cd4cdd73",
+    "david": "6dddd87f",
+    "bob": "a568930a",
+    "admin": "cf3145cb",
+    "multi": "0386859e"
+  },
+  "evidence": [
+    {
+      "case": "alice->retail(then)",
+      "source": "real keycloak issuance",
+      "http_status": 200,
+      "is_error": false,
+      "code": null,
+      "state": "OK",
+      "order_properties": [
+        "amount",
+        "hasLine",
+        "orderId"
+      ],
+      "correlation_id": "3046bbef584e45458e3aea0645425c21",
+      "audit": {
+        "principal_alias": "alice",
+        "namespace_id": "11111111-1111-4111-8111-111111111111",
+        "decision_code": "ALLOWED",
+        "reject_layer": "",
+        "base_reads": 1,
+        "probe_calls": 1
+      }
+    },
+    {
+      "case": "alice->logistics(then)",
+      "source": "real keycloak issuance",
+      "http_status": 200,
+      "is_error": true,
+      "code": "NAMESPACE_UNAVAILABLE",
+      "state": null,
+      "order_properties": [],
+      "correlation_id": "612cf668c6744122aabcbe7bb042b482",
+      "audit": {
+        "principal_alias": "alice",
+        "namespace_id": "22222222-2222-4222-8222-222222222222",
+        "decision_code": "NAMESPACE_UNAVAILABLE",
+        "reject_layer": "cedar-denied",
+        "base_reads": 1,
+        "probe_calls": 0
+      }
+    },
+    {
+      "case": "multi->retail",
+      "source": "real keycloak issuance",
+      "http_status": 200,
+      "is_error": false,
+      "code": null,
+      "state": "OK",
+      "order_properties": [
+        "amount",
+        "hasLine",
+        "orderId"
+      ],
+      "correlation_id": "bf1f9f31c31344748b354a5be89b52dd",
+      "audit": {
+        "principal_alias": "multi",
+        "namespace_id": "11111111-1111-4111-8111-111111111111",
+        "decision_code": "ALLOWED",
+        "reject_layer": "",
+        "base_reads": 2,
+        "probe_calls": 1
+      }
+    },
+    {
+      "case": "multi->logistics",
+      "source": "real keycloak issuance",
+      "http_status": 200,
+      "is_error": true,
+      "code": "NAMESPACE_UNAVAILABLE",
+      "state": null,
+      "order_properties": [],
+      "correlation_id": "b0d9ad1785904a7ead736b19d9867795",
+      "audit": {
+        "principal_alias": "multi",
+        "namespace_id": "22222222-2222-4222-8222-222222222222",
+        "decision_code": "NAMESPACE_UNAVAILABLE",
+        "reject_layer": "cedar-denied",
+        "base_reads": 2,
+        "probe_calls": 0
+      }
+    },
+    {
+      "case": "admin->retail",
+      "source": "real keycloak issuance",
+      "http_status": 200,
+      "is_error": false,
+      "code": null,
+      "state": "OK",
+      "order_properties": [
+        "amount",
+        "hasLine",
+        "orderId"
+      ],
+      "correlation_id": "2e4000f257994c179cc6c94c0a312036",
+      "audit": {
+        "principal_alias": "admin",
+        "namespace_id": "11111111-1111-4111-8111-111111111111",
+        "decision_code": "ALLOWED",
+        "reject_layer": "",
+        "base_reads": 1,
+        "probe_calls": 1
+      }
+    },
+    {
+      "case": "admin->logistics",
+      "source": "real keycloak issuance",
+      "http_status": 200,
+      "is_error": false,
+      "code": null,
+      "state": "OK",
+      "order_properties": [
+        "hasConsignment",
+        "route",
+        "shipmentId"
+      ],
+      "correlation_id": "a37c23caf97045399db578abe5aac40b",
+      "audit": {
+        "principal_alias": "admin",
+        "namespace_id": "22222222-2222-4222-8222-222222222222",
+        "decision_code": "ALLOWED",
+        "reject_layer": "",
+        "base_reads": 1,
+        "probe_calls": 1
+      }
+    },
+    {
+      "case": "restricted-admin->logistics",
+      "source": "injection: temporary realm group + group-membership claim mapper (removed in phase 5)",
+      "http_status": 200,
+      "is_error": true,
+      "code": "NAMESPACE_UNAVAILABLE",
+      "state": null,
+      "order_properties": [],
+      "correlation_id": "8d9d410f356c4125a62b69d4d2c0d1a1",
+      "fuseki_posts_during_call": 0,
+      "audit": {
+        "principal_alias": "admin",
+        "namespace_id": "22222222-2222-4222-8222-222222222222",
+        "decision_code": "NAMESPACE_UNAVAILABLE",
+        "reject_layer": "namespace-restricted",
+        "base_reads": 0,
+        "probe_calls": 0
+      }
+    },
+    {
+      "case": "restricted-admin->retail(narrowed ok)",
+      "source": "injection: temporary realm group + group-membership claim mapper (removed in phase 5)",
+      "http_status": 200,
+      "is_error": false,
+      "code": null,
+      "state": "OK",
+      "order_properties": [
+        "amount",
+        "hasLine",
+        "orderId"
+      ],
+      "correlation_id": "61c2554c32d44d6b9b9e664eaaa36874",
+      "audit": {
+        "principal_alias": "admin",
+        "namespace_id": "11111111-1111-4111-8111-111111111111",
+        "decision_code": "ALLOWED",
+        "reject_layer": "",
+        "base_reads": 1,
+        "probe_calls": 1
+      }
+    },
+    {
+      "case": "admin->logistics(restored)",
+      "source": "real keycloak issuance",
+      "http_status": 200,
+      "is_error": false,
+      "code": null,
+      "state": "OK",
+      "order_properties": [
+        "hasConsignment",
+        "route",
+        "shipmentId"
+      ],
+      "correlation_id": "cde0811f4aea4eb29e7583b347c79f6b",
+      "audit": {
+        "principal_alias": "admin",
+        "namespace_id": "22222222-2222-4222-8222-222222222222",
+        "decision_code": "ALLOWED",
+        "reject_layer": "",
+        "base_reads": 1,
+        "probe_calls": 1
+      }
+    }
+  ]
+}

@@ -160,6 +160,52 @@ backend behavior. Authentication takes precedence when enabled. To disable the
 patch, unset `SCL_VS00_SCHEMA_FILE` and restart. See the
 [VS00 removal checklist](../../openspec/changes/vs00-local-schema-patch/tasks.md).
 
+### Local HTTP MCP entry (`coa-local-http-mcp`, VS-MCP-01)
+
+`coa-local-http-mcp` starts a dedicated loopback-only Streamable HTTP MCP process
+for multiple pre-registered local users. It is independent from the native entry
+above: a fresh FastMCP instance registers exactly one read-only tool
+(`describe_schema`), every request re-verifies a Bearer access token against the
+trusted local OIDC configuration and re-resolves the local principal, and tool
+calls are gated by the same Cedar service as `coa-authorized-stdio`.
+
+Dependencies: `coa-auth`-managed tables on one loopback ExtendDB endpoint
+(`COA_AUTH_*`, see `coa_mcp.local_auth.endpoint`), a trusted OIDC issuer config,
+a trusted principal config, an existing model state directory (VS-AUTH-01
+fixture), and read-only Fuseki credentials.
+
+```bash
+export COA_VS01_READER_USER=... COA_VS01_READER_PASSWORD=...
+uv run coa-local-http-mcp \
+  --port 8901 \
+  --oidc-config <trusted-oidc-config.json> \
+  --trust-config <trusted-principal-config.json> \
+  --state <model-state-dir> \
+  --audit-jsonl /tmp/local-mcp-audit.jsonl
+```
+
+Entry differences at a glance:
+
+| | native (`python -m coa_mcp`) | `coa-authorized-stdio` | `coa-local-http-mcp` |
+|---|---|---|---|
+| Transport | Streamable HTTP on AgentCore | stdio | Streamable HTTP, loopback only |
+| Identity | per-request JWT (cloud authorizer) | one subject fixed at startup | per-request Bearer + local OIDC binding |
+| Target namespace | per tool call | one namespace fixed at startup | per tool call (`namespaceId`), token restrictions may narrow |
+| Tools | all registered tools | `describe_schema` only | `describe_schema` only |
+| Auth-off switch | `SCL_AUTH_ENABLED=false` | none | none |
+
+Transport failures answer with HTTP status plus a safe code
+(`421 HOST_FORBIDDEN` for a mismatched Host, `403 ORIGIN_FORBIDDEN` for an
+unapproved Origin, `401 AUTHENTICATION_REQUIRED` with a Bearer challenge, `403
+NAMESPACE_UNAVAILABLE` for an unbound or disabled principal, `503
+SERVICE_UNAVAILABLE` for identity dependencies). Tool failures use the shared
+semantic error contract (`isError=true` with `INVALID_REQUEST`,
+`NAMESPACE_UNAVAILABLE` or `SERVICE_UNAVAILABLE`); malformed JSON-RPC is
+answered by the SDK with numeric JSON-RPC error codes. Every response carries
+an `X-COA-Correlation-Id` header that matches the audit record. The client-side
+login and token-refresh example lives in
+[`scripts/vs-mcp-01/local_client.py`](../../scripts/vs-mcp-01/local_client.py).
+
 ## IDE Integration (Kiro / Claude Desktop)
 
 Connect your IDE to the deployed MCP server using `mcp-proxy` as a stdio-to-streamable-http bridge.

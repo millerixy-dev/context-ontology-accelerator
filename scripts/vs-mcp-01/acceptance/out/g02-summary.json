@@ -1,0 +1,72 @@
+{
+  "g": "G02",
+  "cases": [
+    {
+      "case": "missing-header",
+      "http_status": 401,
+      "www_authenticate": "Bearer",
+      "code": "AUTHENTICATION_REQUIRED",
+      "correlation_id": "7ae71f60faeb49238ece23b5b867cf5e",
+      "source": "no credential presented"
+    },
+    {
+      "case": "duplicate-headers",
+      "http_status": 401,
+      "www_authenticate": "Bearer",
+      "code": "AUTHENTICATION_REQUIRED",
+      "correlation_id": "bd51b2ab88a14cb59d83787f6153d20b",
+      "source": "two Authorization headers on one request"
+    },
+    {
+      "case": "expired-token",
+      "http_status": 401,
+      "www_authenticate": "Bearer",
+      "code": "AUTHENTICATION_REQUIRED",
+      "correlation_id": "0cb5986122164d18b159cf479b580df1",
+      "source": "real keycloak issuance, admin-set 1s lifespan"
+    },
+    {
+      "case": "wrong-issuer",
+      "http_status": 401,
+      "www_authenticate": "Bearer",
+      "code": "AUTHENTICATION_REQUIRED",
+      "correlation_id": "c51201ca86c34efaa7b57f03331c10cd",
+      "source": "locally-signed injection (self-generated RSA key, real issuer/kid headers)"
+    },
+    {
+      "case": "wrong-audience",
+      "http_status": 401,
+      "www_authenticate": "Bearer",
+      "code": "AUTHENTICATION_REQUIRED",
+      "correlation_id": "f2c7fa559c03403dadbbbf1c60d6f642",
+      "source": "real keycloak issuance (web client, no API audience mapper)"
+    },
+    {
+      "case": "tampered-signature",
+      "http_status": 401,
+      "www_authenticate": "Bearer",
+      "code": "AUTHENTICATION_REQUIRED",
+      "correlation_id": "ae144c60dd0c4e8ca13b1620d04c3613",
+      "source": "tampered valid token (signature segment flipped)"
+    },
+    {
+      "case": "id-token-as-bearer",
+      "http_status": 401,
+      "www_authenticate": "Bearer",
+      "code": "AUTHENTICATION_REQUIRED",
+      "correlation_id": "e2aeb8f7d632481883e978de184b4996",
+      "source": "real keycloak issuance (ID token replayed as Bearer)"
+    },
+    {
+      "case": "web-credentials-azp",
+      "http_status": 401,
+      "www_authenticate": "Bearer",
+      "code": "AUTHENTICATION_REQUIRED",
+      "correlation_id": "c5178779600f4db08aeff4900c2cdb65",
+      "source": "real keycloak issuance (temporary API audience mapper, removed after run)"
+    }
+  ],
+  "restore_ok": true,
+  "fuseki_posts": 2,
+  "audit_correlations_matched": 8
+}

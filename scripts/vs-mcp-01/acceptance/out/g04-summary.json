@@ -1,0 +1,89 @@
+{
+  "g": "G04",
+  "token_kept_valid": true,
+  "revoke_write_confirmed": true,
+  "first_retry_denied": true,
+  "fuseki_posts_during_denied_read": 0,
+  "convergence_upper_bound_s": 0.068,
+  "grants_before": {
+    "principal_key": "Group::retail-stewards",
+    "count": 1,
+    "roles": [
+      "data-steward"
+    ]
+  },
+  "grants_after": {
+    "principal_key": "Group::retail-stewards",
+    "count": 1,
+    "roles": [
+      "data-steward"
+    ]
+  },
+  "evidence": [
+    {
+      "case": "baseline-ok",
+      "http_status": 200,
+      "is_error": false,
+      "code": null,
+      "state": "OK",
+      "order_properties": [
+        "amount",
+        "hasLine",
+        "orderId"
+      ],
+      "ontology_version": "A",
+      "correlation_id": "6ce36f8b5f8d4c4ab3d9a5b3e71b5f63",
+      "audit": {
+        "principal_alias": "bob",
+        "namespace_id": "11111111-1111-4111-8111-111111111111",
+        "decision_code": "ALLOWED",
+        "reject_layer": "",
+        "base_reads": 1,
+        "probe_calls": 1
+      }
+    },
+    {
+      "case": "first-retry-denied",
+      "http_status": 200,
+      "is_error": true,
+      "code": "NAMESPACE_UNAVAILABLE",
+      "state": null,
+      "order_properties": [],
+      "ontology_version": null,
+      "correlation_id": "429654fceada481387e7388acd0a813c",
+      "convergence_upper_bound_s": 0.068,
+      "fuseki_posts_during_call": 0,
+      "audit": {
+        "principal_alias": "bob",
+        "namespace_id": "11111111-1111-4111-8111-111111111111",
+        "decision_code": "NAMESPACE_UNAVAILABLE",
+        "reject_layer": "cedar-denied",
+        "base_reads": 0,
+        "probe_calls": 0
+      }
+    },
+    {
+      "case": "restored-after-re-grant",
+      "http_status": 200,
+      "is_error": false,
+      "code": null,
+      "state": "OK",
+      "order_properties": [
+        "amount",
+        "hasLine",
+        "orderId"
+      ],
+      "ontology_version": "A",
+      "correlation_id": "64e3765a07ac4eaa8320f707b01c1956",
+      "fuseki_posts_delta": 1,
+      "audit": {
+        "principal_alias": "bob",
+        "namespace_id": "11111111-1111-4111-8111-111111111111",
+        "decision_code": "ALLOWED",
+        "reject_layer": "",
+        "base_reads": 1,
+        "probe_calls": 1
+      }
+    }
+  ]
+}
