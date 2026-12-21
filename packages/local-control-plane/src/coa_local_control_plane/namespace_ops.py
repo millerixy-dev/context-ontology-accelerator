@@ -255,9 +255,18 @@ def _detail_from_record(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _replay_result(saved_response: dict[str, Any], counters: dict[str, int]) -> OperationResult:
-    """The saved 201 with the idempotent replay marker."""
+    """The saved 201 with the idempotent replay marker.
+
+    The saved response is normalized once more on the way out: the intent was
+    written JSON-clean, but ExtendDB hands every stored number back as a
+    ``Decimal`` and the JSON response layer must never see one.
+    """
     return OperationResult(
-        status=201, body=saved_response, reason="idempotent-replay", counters=counters, headers={REPLAY_HEADER: "true"}
+        status=201,
+        body=_jsonable(saved_response),
+        reason="idempotent-replay",
+        counters=counters,
+        headers={REPLAY_HEADER: "true"},
     )
 
 

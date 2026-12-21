@@ -7,7 +7,7 @@
 
 ## 结论
 
-N01 全流程浏览器验收通过（管理员代建 → 指定 Owner 重登 → 列表/详情/Profile 一致）；管理模式 UI 契约冒烟 2/2；ExtendDB 跨三表事务与并发语义 T1–T6 全过（任务 4.2 门槛）；Python 回归 1233 + 959 + 31 全绿、目标 Web 回归 140 全绿；`coa-web-app:build` 失败仅含预存 `step-labels.ts` 错误（§4）。**N02–N07 的专项浏览器/驱动轮次尚未执行**（§5），其判定矩阵已由单测与真库验证覆盖，实施进度 28/33。
+N01 全流程浏览器验收通过（管理员代建 → 指定 Owner 重登 → 列表/详情/Profile 一致）；管理模式 UI 契约冒烟 2/2；ExtendDB 跨三表事务与并发语义 T1–T6 全过（任务 4.2 门槛）；**N02–N07 专项实况轮次全部执行并通过**（§2.4：非管理员拒绝、Owner 条件注入、重放矩阵、进程终止演练、双浏览器并发、模板缺失/校验后改写），实施中发现并修复重放路径 Decimal 缺陷（§3.7）；Python 回归 1233 + 959 + 31 全绿、目标 Web 回归 140 全绿；`coa-web-app:build` 失败仅含预存 `step-labels.ts` 错误（§4）。实施进度 33/33。
 
 ## 1. 交付组件与复用矩阵
 
@@ -29,6 +29,8 @@ N01 全流程浏览器验收通过（管理员代建 → 指定 Owner 重登 →
 | 管理模式 UI 契约 | ✅ | admin 见创建入口与 Machine name/Owner email 字段；无 Change status/删除入口 |
 | profile-only 重定向 | ✅ | `/namespaces/create` → `/namespaces`；创建按钮零 |
 | **N01 代建全流程** | ✅ | admin 代建 sales → 201 → 列表即现；自任 Owner 二次同名 → 409 `already exists`（名称保护）；frank 重登 → 列表/详情（Owner 行、无 VKG 字段）/Profile `namespace-owner` 全部一致 |
+| **N02 非管理员拒绝（浏览器）** | ✅ | eve 列表零创建入口；直进 `/namespaces/create` 提交 → 表单级 `Access denied`；alice 同；尝试名未入列表（`n02.pw.ts`） |
+| **N06 双浏览器并发同名（浏览器）** | ✅ | 两个独立 admin 会话同时确认同名创建：恰好一方 201 跳转列表，另一方看到冲突提示；获胜方列表恰一条（`n06.pw.ts`） |
 
 审计：`scripts/vs-console-02/acceptance/out/audit.jsonl`（请求号、操作、状态、原因、阶段、主体别名、读取计数；无令牌、邮箱、请求体）。
 
@@ -52,6 +54,20 @@ N01 全流程浏览器验收通过（管理员代建 → 指定 Owner 重登 →
 - Web 目标回归：pages/api-hooks/components **140 passed**；`tsc --noEmit` 与 eslint 对本次文件零错误
 - Ruff / `ruff format --check` / mypy：全部通过（含 pre-commit 钩子同参 mypy）
 
+### 2.4 服务端驱动实况轮次（N02–N07，任务 6.2–6.7 与 4.5）
+
+全部经实况适配器（8912）+ 真实 Keycloak code+PKCE 登录 + 真实 ExtendDB；注入轮（N03/N07 改写）走与 `cli.py` 相同的进程内装配（真实 DAO/SQLite/Cedar，仅包裹 `transact_write` 注入故障）。证据：`acceptance/out/n02-api-evidence.jsonl`、`n03-evidence.jsonl`、`n04-evidence.jsonl`、`n05-evidence.jsonl`、`n06-evidence.jsonl`、`n07-evidence.jsonl`、`n45-sanitization.jsonl`。
+
+| 轮次 | 判定 | 关键证据 |
+|---|---|---|
+| N02 服务端负例（14/14） | ✅ | eve/alice/david 创建 403（审计 `cedar-denied`，判权先于任何读取）；alice/david 越权详情 403 无泄漏；未知 UUID 404；撤权后 frank 详情 403/列表除名/创建 403（绑定逐字恢复 200）；错误 Owner 400 `/owner` 指针；未登录 401×2；两库行数零新增 |
+| N03 Owner 条件注入（4/4） | ✅ | 激活事务 Owner 条件置必假 → 409 `request-in-progress`；强读：意图 PENDING、占位 RESERVED、零副本、零授权、SQLite 登记在；解除后同请求 201 同 UUID、恰一授权、四副本；完结重放 201 |
+| N04 重放矩阵（8/8） | ✅ | 同令牌重放 201 同体+标记头；同令牌改字段 409 `token-content-conflict`（审计）；异令牌/省令牌同名 409 name-conflict；frank 临时平台授权后同令牌复用 → 409 name-conflict 且不泄漏原响应；撤 Owner 后重放仍 201 但授权不复建；绑定恢复 |
+| N05 进程终止演练（A 3/3 + B 4/4） | ✅ | 预留落库瞬间 SIGKILL：预留+意图 PENDING+占位 RESERVED 存活、零激活；SQLite 双向映射冲突；重启后预留空间 404 且不在列表；同请求 201 复用同 UUID/域键；信任配置改绑 → 409 owner-reassigned；操作员失权 → 403；终局一授权+四副本 |
+| N06 丢弃响应重试（2/2） | ✅ | 提交后丢失 201，重试返回原体+标记头；授权 grantedAt 不变、四副本、元数据单行、CONFIRMED |
+| N07 副本核实+Owner 边界+模板（6/6 + 注入 4/4） | ✅ | 四副本逐字段等于模板（name/description/scope/cedarPolicy）；frank 可见目标 200、跨域 403 无泄漏、创建 403；删模板 → 503 template 阶段、整笔未激活、空间 404，恢复后同请求 201 同 UUID；快照后改写模板 cedarPolicy → 事务自带 ConditionCheck 取消 → 409，恢复后 201 |
+| 4.5 脱敏与审计字段 | ✅ | 8 个证据文件 597 行：零凭据/原始令牌/完整邮箱/堆栈；审计 514 条全部携带脱敏关联号 `request_id` |
+
 ## 3. 实施中发现并修正的问题
 
 1. **ExtendDB 事务条件失败抛 `TransactionCanceledException`**（非单项 `ConditionalCheckFailedException`）：引擎分类器已同时识别两类；强读分类据此给出重放/409/503。
@@ -60,6 +76,8 @@ N01 全流程浏览器验收通过（管理员代建 → 指定 Owner 重登 →
 4. **信任配置邮箱**：共享夹具主体多无邮箱 → 准备脚本为矩阵账号补核验邮箱（走 `atomic_save` 校验；服务端逐请求重读，无需重启）。
 5. **pre-commit mypy 单次全 staged 扫描**：同名 `prepare_env.py` 冲突 → 本切片脚本更名 `prepare_local_env.py`。
 6. **沙箱 pytest 临时目录竞态**：本环境运行需 `--basetemp` 指定独立目录（环境性，非代码问题）。
+7. **重放路径 Decimal 缺陷（实况 N04 发现）**：保存响应写入 ExtendDB 后数值回读为 `Decimal`，HTTP 层 `JSONResponse` 序列化失败 → 实况重放 503；单测 FakeStore 无 Decimal 故未暴露。修复：`_replay_result` 出口统一 `_jsonable` 规范化，新增回归单测 `test_replay_normalizes_extenddb_decimals`。
+8. **ExtendDB GSI 最终一致（运维注意）**：手工经 boto3 `put_item` 直写 `PrincipalIndex` 索引的授权行后，索引短暂不可见/错挂（秒级）；引擎经 DAO 事务写入的行未观察到此现象。实况脚本对索引直写后显式等待 2s。
 
 ## 4. 预存失败对照
 
@@ -67,9 +85,9 @@ N01 全流程浏览器验收通过（管理员代建 → 指定 Owner 重登 →
 
 ## 5. 未验证项（下一轮验收的范围）
 
-- **N02–N07 的专项实况轮次**：非管理员/域 Owner 的浏览器创建拒绝（N02）、Owner 授权写入的实况注入（N03，单测+T6 已覆盖语义）、窗口边界的 API 级实况（N04）、SQLite 提交后激活前进程终止演练（N05，单测覆盖恢复语义）、双浏览器并发同名（N06，T3/T4 已验证存储层）、实况删除/改写模板（N07，单测覆盖校验与取消）。判定矩阵均已由单测与 T1–T6 真库验证覆盖；缺的是各自的实况证据文件与时间线。
-- **Profile 四项只读回归的浏览器轮**（VS-CONSOLE-01 的 P01–P04 本轮未复跑；其 1161+959 单测基线全绿）。
-- **N01 服务重启后复查**：本轮以单测覆盖持久化（LocalControl 重开连接、重启读回）；浏览器级重启演练留待 N05 轮。
+- **Profile 四项只读回归的浏览器轮**：VS-CONSOLE-01 的 P01–P04 本轮未复跑（其 1161+959 单测基线全绿，非本切片范围）。
+- **24h 重放窗口的时钟边界**：以单测覆盖窗口判定语义；实况等待一天自然过期不在本轮范围（过期键条件接管语义有单测）。
+- N02–N07 与 4.5 已全部实况执行并归档（§2.4）。
 
 ## 6. 资源清单
 

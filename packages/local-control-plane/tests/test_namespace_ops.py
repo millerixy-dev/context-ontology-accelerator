@@ -360,6 +360,38 @@ def test_same_token_same_content_replays_saved_result(deps, identity_factory):
     assert [key for key in store.items if key[0] == "mappings"] == grants_before
 
 
+def test_replay_normalizes_extenddb_decimals(deps, identity_factory):
+    """A replayed saved response must be JSON-clean even with Decimal members.
+
+    ExtendDB hands every stored number back as a ``Decimal``; the intent's
+    saved 201 travels through the store, so the replay body must normalize it
+    again before the JSON response layer (regression: live N04 surfaced a 503
+    from ``json.dumps`` seeing ``Decimal('0')``).
+    """
+    import json as _json
+    from decimal import Decimal
+
+    management, store = deps
+    first = create_namespace(
+        deps=management, identity=_identity(identity_factory, "admin"), restrictions=None, body=_body()
+    )
+    namespace_id = first.body["namespace"]["namespaceId"]
+    # Rewrite the stored intent exactly as ExtendDB returns numbers.
+    for key, item in list(store.items.items()):
+        if (
+            key[0] == "namespaces"
+            and key[1].startswith("CREATE#")
+            and item.get("response", {}).get("namespace", {}).get("namespaceId") == namespace_id
+        ):
+            item["response"]["namespace"]["sourceCount"] = Decimal("0")
+    replay = create_namespace(
+        deps=management, identity=_identity(identity_factory, "admin"), restrictions=None, body=_body()
+    )
+    assert replay.status == 201
+    assert isinstance(replay.body["namespace"]["sourceCount"], int)
+    _json.dumps(replay.body)  # the JSON layer must never raise on a replay body
+
+
 def test_same_token_different_content_conflicts(deps, identity_factory):
     management, _store = deps
     create_namespace(deps=management, identity=_identity(identity_factory, "admin"), restrictions=None, body=_body())

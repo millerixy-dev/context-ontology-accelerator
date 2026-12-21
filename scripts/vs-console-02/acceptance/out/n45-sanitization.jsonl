@@ -1,0 +1,1 @@
+{"case": "n45.sanitization-and-audit-fields", "expected": "no credentials/tokens/emails/stacks in evidence; every audit entry has request_id", "actual": "{\"files\": 8, \"lines\": 597, \"audit_entries\": 514, \"audit_with_request_id\": 514, \"issues\": []}", "ok": true}
