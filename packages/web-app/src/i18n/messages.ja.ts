@@ -3169,6 +3169,25 @@ export const MESSAGES_JA = {
   "Assemble graph ontology context": "グラフのオントロジーコンテキストを構築",
   "SPARQL Firewall": "SPARQL ファイアウォール",
   "Execute SPARQL on graph": "グラフで SPARQL を実行",
+  "Verifying the graph binding": "グラフバインディングを検証中",
+  "Binding business terms": "ビジネス用語をバインド中",
+  "Authorizing graph fields": "グラフフィールドを認可中",
+  "Generating Cypher": "Cypher を生成中",
+  "Checking graph results": "グラフ結果を確認中",
+  "Cypher query stopped": "Cypher クエリを停止しました",
+  "Verify graph binding": "グラフバインディングを検証",
+  "Bind business terms": "ビジネス用語をバインド",
+  "Authorize graph fields": "グラフフィールドを認可",
+  "Generate Cypher": "Cypher を生成",
+  "Execute Cypher on graph": "グラフで Cypher を実行",
+  "Check graph results": "グラフ結果を確認",
+  "Cypher Bind": "Cypher バインド",
+  "Cypher Plan": "Cypher プラン",
+  "Cypher Authorize": "Cypher 認可",
+  "Cypher Compile": "Cypher コンパイル",
+  "Cypher Execute": "Cypher 実行",
+  "Cypher Validate": "Cypher 検証",
+  "Cypher Failed": "Cypher 失敗",
   "NL→SPARQL strategy failed": "NL→SPARQL 戦略に失敗",
   "Graph database (SPARQL)": "グラフデータベース（SPARQL）",
   decimal: "decimal",
@@ -4858,7 +4877,8 @@ export const MESSAGES_JA = {
   "Every mapped table and column is in the source catalog.":
     "マッピングされたテーブルと列はすべてソースカタログにあります。",
   "a column the query reads is not in the source":
-    "クエリが読み取る列がソースにありません",  "Machine name": "マシン名",
+    "クエリが読み取る列がソースにありません",
+  "Machine name": "マシン名",
   "Owner email": "所有者のメールアドレス",
   "Owner email is required.": "所有者のメールアドレスは必須です。",
   "The owner receives the namespace-owner role for this namespace.":
@@ -4868,4 +4888,36 @@ export const MESSAGES_JA = {
   "Lowercase letters, numbers, and hyphens; 3-64 characters; starts and ends with a letter or number.":
     "小文字・数字・ハイフンのみ。3〜64 文字。先頭と末尾は英数字です。",
 
+  // VS-ONTOLOGY-01 local ontology console
+  "Upload a Turtle file to register a reference ontology.":
+    "Turtle ファイルをアップロードして参照オントロジーを登録します。",
+  "Upload ontology": "オントロジーをアップロード",
+  "Ontology ID": "オントロジー ID",
+  "Drop files here": "ここにファイルをドロップ",
+  "Upload and import": "アップロードしてインポート",
+  "Job {jobId}: {status}": "ジョブ {jobId}: {status}",
+  "Classes: {count}": "クラス: {count}",
+  "Object properties: {count}": "オブジェクトプロパティ: {count}",
+  "Data properties: {count}": "データプロパティ: {count}",
+  "Class details": "クラスの詳細",
+  "This class is mapped.": "このクラスはマッピングされています。",
+  "Created revision {revisionId}.": "リビジョン {revisionId} を作成しました。",
+  "Select at least one revision to publish.":
+    "公開するリビジョンを 1 つ以上選択してください。",
+  "Published release {releaseId}. Active version unchanged.":
+    "リリース {releaseId} を公開しました。アクティブバージョンは変更されていません。",
+  "Publish a release before deploying.":
+    "デプロイする前にリリースを公開してください。",
+  "Deployment failed. The active version is unchanged.":
+    "デプロイに失敗しました。アクティブバージョンは変更されていません。",
+  "Deployed release {releaseId}.": "リリース {releaseId} をデプロイしました。",
+  "Active release: {id} · sequence {seq}":
+    "アクティブリリース: {id} · シーケンス {seq}",
+  "Import new revision": "新しいリビジョンをインポート",
+  "No revisions yet. Import one from a registration or upload a new revision.":
+    "リビジョンはまだありません。登録から作成するか、新しいリビジョンをアップロードしてください。",
+  "Publish selected revisions": "選択したリビジョンを公開",
+  Catalog: "カタログ",
+  "Turtle file": "Turtle ファイル",
+  "Remove file": "ファイルを削除",
 } as const;

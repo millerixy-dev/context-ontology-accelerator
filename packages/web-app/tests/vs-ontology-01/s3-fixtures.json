@@ -1,0 +1,10 @@
+{
+ "endpoint": "http://127.0.0.1:18333",
+ "origin": "http://127.0.0.1:15173",
+ "generated_at": "1797824729250",
+ "fresh_url": "http://127.0.0.1:18333/ontology-uploads-local/ontology-uploads-local/ns-uuid-browser/1797824729250/browser.ttl?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=onto01-upload%2F20261221%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261221T034529Z&X-Amz-Expires=600&X-Amz-SignedHeaders=host%3Bif-none-match&X-Amz-Signature=f3ee91592b4414657777e57e48e737b2b7056a2d5b93344f52a396942007a31e",
+ "fresh_key": "ontology-uploads-local/ns-uuid-browser/1797824729250/browser.ttl",
+ "plain_url": "http://127.0.0.1:18333/ontology-uploads-local/ontology-uploads-local/ns-uuid-browser/1797824729250/plain.ttl?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=onto01-upload%2F20261221%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261221T034529Z&X-Amz-Expires=600&X-Amz-SignedHeaders=host&X-Amz-Signature=b914b10e87fa2c14507a0553e0341a1a4d2dc30e2267b7ba45b7046122f0656a",
+ "plain_key": "ontology-uploads-local/ns-uuid-browser/1797824729250/plain.ttl",
+ "stale_url": "http://127.0.0.1:18333/ontology-uploads-local/ontology-uploads-local/ns-uuid-browser/1797824729250/stale.ttl?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=onto01-upload%2F20261221%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261221T034529Z&X-Amz-Expires=1&X-Amz-SignedHeaders=host%3Bif-none-match&X-Amz-Signature=bd36255e77143a909c7c88264348e38f448ccdfe54ff3a96f43f70fb95d1b1c4"
+}

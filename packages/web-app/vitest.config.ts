@@ -70,6 +70,10 @@ export default defineConfig({
       "**/.{idea,git,cache,output,temp}/**",
       "**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*",
       "tests/e2e/**",
+      // VS-ONTOLOGY-01 browser acceptance specs have their own Playwright
+      // config (tests/vs-ontology-01/playwright.config.ts); they call
+      // `test.describe` from @playwright/test and throw under Vitest.
+      "tests/vs-ontology-01/**",
       // A node:test smoke script that runs against the live local preview
       // (see README: `node --test preview-local.test.mjs`); Node built-ins
       // cannot be bundled for the happy-dom client environment.

@@ -34,6 +34,14 @@ export interface RuntimeContext {
    * only shapes the UI affordances, the decision stays server-side.
    */
   readonly localNamespaceManagement?: boolean;
+  /**
+   * Local ontology-management extension (VS-ONTOLOGY-01): with
+   * `"localProfile": true` AND `"localOntology": true` the console shows the
+   * local ontology entry on the Namespace detail page (upload, catalog,
+   * revisions, releases and deployment). Default off; the AWS branch keeps its
+   * existing ontology pages unconditionally.
+   */
+  readonly localOntology?: boolean;
   /** AgentCore Runtime ARN. Frontend builds the invocations URL from this + region. */
   readonly serveRuntimeArn?: string;
   /** MCP Server AgentCore Runtime ARN. Frontend builds the MCP endpoint URL from this + region. */
@@ -57,6 +65,14 @@ export const localProfileEnabled = (config: RuntimeContext | undefined) =>
 export const localNamespaceManagementEnabled = (
   config: RuntimeContext | undefined,
 ) => config?.localProfile === true && config?.localNamespaceManagement === true;
+
+/**
+ * Whether the local ontology-management UI is on: local profile AND the
+ * explicit feature flag. The server owns the decision; this flag only shapes
+ * which affordances the console offers.
+ */
+export const localOntologyEnabled = (config: RuntimeContext | undefined) =>
+  config?.localProfile === true && config?.localOntology === true;
 
 /** Whether the Evaluate page is turned on (only by `"evaluatePanel": true`). */
 export const evaluatePanelEnabled = (config: RuntimeContext | undefined) =>

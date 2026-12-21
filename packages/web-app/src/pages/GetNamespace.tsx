@@ -9,7 +9,12 @@
  * Route: /namespaces/:namespaceId
  */
 import React, { useContext, useEffect, useMemo, useState } from "react";
-import { RuntimeConfigContext, localProfileEnabled } from "../components/RuntimeContext";
+import {
+  RuntimeConfigContext,
+  localProfileEnabled,
+  localOntologyEnabled,
+} from "../components/RuntimeContext";
+import { LocalOntologyWorkbench } from "../components/local-ontology/LocalOntologyWorkbench";
 import { useNavigate, useParams } from "react-router-dom";
 import { useBreadcrumbTrail } from "@api-hooks/use-breadcrumb-trail";
 import Box from "@cloudscape-design/components/box";
@@ -101,7 +106,8 @@ export const GetNamespace: React.FC = () => {
   const isLocal = localProfileEnabled(useContext(RuntimeConfigContext));
   // Local management offers creation and reads only; the native edit flow
   // (and its DataZone-backed mutation) stays cloud-only.
-  const mayEdit = useMayAuthor(namespaceId ?? "", "manageNamespace") && !isLocal;
+  const mayEdit =
+    useMayAuthor(namespaceId ?? "", "manageNamespace") && !isLocal;
 
   const nsName =
     data?.namespace?.displayName ?? data?.namespace?.name ?? namespaceId ?? "";
@@ -215,7 +221,8 @@ export const GetNamespace: React.FC = () => {
                     value: (() => {
                       const vkgHealth = ns.vkgHealth ?? VkgHealthStatus.UNKNOWN;
                       const vkgHealthContent =
-                        ns.vkgHealthReason ?? t(VKG_HEALTH_DESCRIPTIONS[vkgHealth]);
+                        ns.vkgHealthReason ??
+                        t(VKG_HEALTH_DESCRIPTIONS[vkgHealth]);
                       return (
                         <Popover
                           dismissButton={false}
@@ -275,11 +282,14 @@ export const GetNamespace: React.FC = () => {
 
 const NamespaceTabs: React.FC<{ namespaceId: string }> = ({ namespaceId }) => {
   const { t } = useAppI18n();
-  const isLocal = localProfileEnabled(useContext(RuntimeConfigContext));
+  const runtime = useContext(RuntimeConfigContext);
+  const isLocal = localProfileEnabled(runtime);
   if (isLocal) {
-    // The local entry exposes the summary and permissions views only; the
-    // cloud-derived source, ontology and metric subpages stay cloud-only.
-    return null;
+    // VS-ONTOLOGY-01: only the explicitly enabled local ontology extension
+    // adds a tab. The cloud-derived source, ontology and metric subpages stay
+    // cloud-only, and with the flag off the local entry remains summary-only.
+    if (!localOntologyEnabled(runtime)) return null;
+    return <LocalOntologyWorkbench namespaceId={namespaceId} />;
   }
   return (
     <Tabs

@@ -7,7 +7,7 @@ import React, {
   useContext,
   useMemo,
 } from "react";
-import { RuntimeConfigContext } from "../RuntimeContext";
+import { RuntimeConfigContext, localProfileEnabled } from "../RuntimeContext";
 import { OIDCProvider } from "@auth";
 import { exactJsonParse, exactJsonStringify } from "../../utils/exact-json";
 import { isRecord } from "@utils/type-guards";
@@ -111,12 +111,21 @@ export const ApiClientProvider: React.FC<PropsWithChildren> = ({
       return undefined;
     const baseUrl = runtimeContext.apiEndpoint.replace(/\/$/, "");
     const provider = OIDCProvider.build(runtimeContext.oidcConfig);
+    // Local console mode talks to the same-origin /local-api adapter, which
+    // accepts only the Web access token (validated against issuer + audience
+    // + client binding). Never fall back to the ID token here: the cloud
+    // branch keeps its original behavior; a local request carrying an ID
+    // token would be rejected, and silently retrying with it would mask the
+    // misconfiguration. `getAccessToken` renews on its own expiry clock.
+    const isLocalProfile = localProfileEnabled(runtimeContext);
+    const bearer = async (): Promise<string> =>
+      isLocalProfile ? provider.getAccessToken() : provider.getIdToken();
     const request = async <T,>(
       method: string,
       path: string,
       body?: unknown,
     ): Promise<T> => {
-      const token = await provider.getIdToken();
+      const token = await bearer();
       const headers: Record<string, string> = {
         Authorization: `Bearer ${token}`,
       };
@@ -197,7 +206,7 @@ export const ApiClientProvider: React.FC<PropsWithChildren> = ({
       put: <T,>(path: string, body: unknown) => request<T>("PUT", path, body),
       del: <T,>(path: string) => request<T>("DELETE", path),
       getText: async (path: string): Promise<string> => {
-        const token = await provider.getIdToken();
+        const token = await bearer();
         const res = await fetch(`${baseUrl}${path}`, {
           method: "GET",
           headers: { Authorization: `Bearer ${token}` },

@@ -6,5 +6,6 @@
   "scope": "openid email profile",
   "apiEndpoint": "/local-api",
   "evaluatePanel": false,
-  "localNamespaceManagement": true
+  "localNamespaceManagement": true,
+  "localOntology": true
 }
