@@ -3,8 +3,10 @@
 # Pin to digest to prevent supply-chain attacks via tag mutation. The pin is for
 # supply-chain integrity only, NOT patch currency — see the dnf upgrade below.
 # amazonlinux:2023-minimal (not Debian python:3.12-slim, whose OS findings are
-# mostly unfixed upstream), digest resolved from the tag on 2026-10-13.
-FROM --platform=linux/amd64 public.ecr.aws/amazonlinux/amazonlinux:2023-minimal@sha256:fe18d1ee02440b6480eb4a045be052e9aeaf9bf5029368f09d3425ddab2bfa0a
+# mostly unfixed upstream), manifest-list digest resolved from the tag on
+# 2026-10-13. The list carries linux/amd64 and linux/arm64, so the build follows
+# the host arch: the CI x86 executor gets amd64, Apple Silicon devs get arm64.
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023-minimal@sha256:fe18d1ee02440b6480eb4a045be052e9aeaf9bf5029368f09d3425ddab2bfa0a
 
 WORKDIR /app
 

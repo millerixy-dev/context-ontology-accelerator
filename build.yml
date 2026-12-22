@@ -1,0 +1,83 @@
+# CodeArts Build 代码化构建编排（xhsceis 私有云 CodeArts Build）
+#
+# 两种用法：
+#   1) 控制台任务切「代码化构建」，导入本文件（或整段粘贴）。
+#   2) 若控制台 YAML 校验器对字段名有差异（不同模板版本），把下面每个
+#      execute_command 的脚本原样粘进图形化编排的「执行 Shell」步骤即可，
+#      脚本本身与编排模式无关。
+#
+# 控制台任务级参数（首次使用前在任务「参数设置」里配置；SWR_PWD 勾选私密）：
+#   SWR_ADDR  例 swr.cn-east-221.xhsceis.com            （SWR 域名）
+#   SWR_ORG   例 coa                                    （SWR 组织名）
+#   SWR_USER  例 cn-east-221@COA                        （SWR 登录名）
+#   SWR_PWD   SWR 登录密码 / 访问令牌（私密参数）
+#
+# 系统变量（CodeArts Build 注入）：WORKSPACE、BRANCH_NAME、COMMIT_ID_SHORT、BUILD_NUMBER
+#
+# 构建产物（按执行机架构构建，本地 mac=arm64、CI x86=amd64）：
+#   {SWR_ADDR}/{SWR_ORG}/coa-serve            <- packages/context-manager
+#   {SWR_ADDR}/{SWR_ORG}/coa-ontology-engine  <- packages/ontology-engine
+#   {SWR_ADDR}/{SWR_ORG}/coa-vkg              <- packages/vkg
+#   tag = {分支名去掉斜杠}-{COMMIT_ID_SHORT}，如 dev-v0.4.0-7dd2806
+
+version: 2.0
+
+env:
+  resource:
+    type: docker
+    # 执行环境镜像：需含 docker CLI、python3+pip、git。若私有云镜像名不同，
+    # 在控制台「构建环境」下拉里选择含 Docker 的通用镜像替换本行。
+    image: cloudbuild@centos7.6-generic
+
+steps:
+  BUILD:
+    # ---- 步骤 1：锁定依赖同步 ----
+    - execute_command: |
+        set -euxo pipefail
+        cd "${WORKSPACE}"
+        python3 -m pip install --user "uv==0.13.4" \
+          -i https://mirrors.huaweicloud.com/repository/pypi/simple --quiet
+        export PATH="$HOME/.local/bin:$PATH"
+        uv --version
+        uv sync --locked
+        uv run python --version
+
+    # ---- 步骤 2：质量门禁（lint + 四个包的测试；任一失败即中断）----
+    - execute_command: |
+        set -euxo pipefail
+        cd "${WORKSPACE}"
+        export PATH="$HOME/.local/bin:$PATH"
+        uv run ruff format --check .
+        uv run ruff check .
+        export COA_LPG_CYPHER_ENABLED=1
+        export COA_LPG_CYPHER_TARGET_VERSION=0.4.0
+        uv run --with neo4j==6.4.1 pytest libs/common/tests -q
+        uv run --with neo4j==6.4.1 pytest packages/ontology-engine/tests -q
+        uv run --with neo4j==6.4.1 pytest packages/mcp-server/tests -q
+        uv run --with neo4j==6.4.1 pytest packages/context-manager/tests -q
+
+    # ---- 步骤 3：构建三个服务镜像 ----
+    - execute_command: |
+        set -euxo pipefail
+        cd "${WORKSPACE}"
+        TAG="$(echo "${BRANCH_NAME}" | tr '/' '-')-${COMMIT_ID_SHORT:-${BUILD_NUMBER}}"
+        export TAG
+        echo "image tag: ${TAG}"
+        docker build -f packages/context-manager/Dockerfile \
+          -t "${SWR_ADDR}/${SWR_ORG}/coa-serve:${TAG}" .
+        docker build -f packages/ontology-engine/Dockerfile \
+          -t "${SWR_ADDR}/${SWR_ORG}/coa-ontology-engine:${TAG}" .
+        docker build packages/vkg \
+          -t "${SWR_ADDR}/${SWR_ORG}/coa-vkg:${TAG}" .
+        docker images | grep "${SWR_ORG}"
+
+    # ---- 步骤 4：登录 SWR 并推送 ----
+    - execute_command: |
+        set -euxo pipefail
+        TAG="$(echo "${BRANCH_NAME}" | tr '/' '-')-${COMMIT_ID_SHORT:-${BUILD_NUMBER}}"
+        export TAG
+        echo "${SWR_PWD}" | docker login "${SWR_ADDR}" -u "${SWR_USER}" --password-stdin
+        docker push "${SWR_ADDR}/${SWR_ORG}/coa-serve:${TAG}"
+        docker push "${SWR_ADDR}/${SWR_ORG}/coa-ontology-engine:${TAG}"
+        docker push "${SWR_ADDR}/${SWR_ORG}/coa-vkg:${TAG}"
+        docker logout "${SWR_ADDR}"
