@@ -91,7 +91,7 @@ coa-local-http-mcp \
 
 抽查基线（任务 4.4）：成功（`executed`，`row_count` 为实际行数）、域内拒绝（执行审计为空 + 准入审计 `error/dispatch`，零业务读取）、图源故障（`refused`，`stage=read`，`reason=executor.driver_unavailable`）。任何记录都不含凭据、完整声明、原始参数、授权清单或连接地址。
 
-## 已知未验证范围
+## 验收状态
 
-- 5.1/5.2 双进程真实 OIDC + Neo4j 验收需要已部署的 S2、独立只读查询账号与真实 IdP——受控测试已覆盖行为，真实环境验收待资源就绪后按验收矩阵执行。
+- 5.1 已在本机真实 OIDC、独立进程及已激活的 S2 上通过。5.2 已重放字段、订单、跨域及规则拒绝，仍缺仅有发现权主体在 MCP 准入处被拒的证据。请求号、业务读取计数及角色限制见[验收记录](../../openspec/changes/vs02a-authorized-first-order-query/acceptance.md)。
 - 在途业务撤权（revocation mid-flight）属 VS02B，不在本改动范围。

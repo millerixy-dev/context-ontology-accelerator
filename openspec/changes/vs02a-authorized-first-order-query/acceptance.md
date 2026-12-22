@@ -38,8 +38,34 @@
 - **S1/S2/S3**　两段独立验证、受控错误零模型读取、模型读取与在线 ASK、绑定→规划→两次授权→快照比对→限时只读→交付复核，均有对应测试。
 - **F1**　终止分支映射与 `_cypher_termination_to_serve_error` / 执行器拒绝分类一致。
 
-## 未验证范围（不虚构）
+## 5.1–5.2 本机跨服务重放（2026-12-22）
 
-- **1.3 双进程用例**　真实 OIDC 登录、双进程主体一致、切换用户、伪造 profile 等需已部署 IdP 与两个真实进程；受控测试已覆盖同等行为（独立验证、错误受众 401、重建 profile、重绑定拒绝路径由 `OidcIdentityProvider` 既有测试覆盖）。
-- **5.1/5.2 真实环境验收**　需已部署 S2、独立只读查询账号（`vs02_query`）、激活报告与真实 token，按[验收矩阵](../../../docs/architecture/authorization/first-order-query/vs02a-first-order.md)执行；环境就绪前不签收。
+验收构建为 COA 0.4.0、`cfad2ec` 加当时工作树中已有的三处运行时修改（Serve 令牌校验适配、图源核验与查询执行器的 Neo4j 分事务探测）。这三个文件的合并 `git diff` SHA-256 为 `18a0a1ad76449a4fb4c322e80eb757c8ff5462e3eaa7beb6e88157376c3d7794`。两个独立进程从该工作树启动，使用隔离的规则副本与审计文件。两位用户分别通过 Keycloak 26.4.7 的授权码 + S256 PKCE 登录，使用标准 MCP 客户端调用工具。
+
+**5.1 通过。** 活动部署为 retail / B（deployment_seq=1），图源为 s2-neo4j，代次为 s2-batch-001，激活报告摘要前缀为 `f77034a36a98`。Neo4j 5.26.35 Enterprise，驱动 6.4.1。核验账号 `vs01_reader` 和查询账号 `vs02_query` 各自持有只读证明，角色为 PUBLIC、reader。在 standard / Tier 2 / nl_to_cypher 下调用 `query` 提问“订单 O001 的支付状态是什么？”，完整业务结果为 `[{"order_id":"O001","order_status":"PAID"}]`。
+
+MCP 查询关联号 `33c916b6569b4cc6954d72ee9d559812` 与 Serve 准入的 requestId、执行审计的 request_id 一致。MCP 判权 ALLOWED，Serve 准入为 admitted/dispatch（correlationId `e438f8c25d4a4667bb602befe0bae427`）。执行审计为 executed、nl_to_cypher、1 行、未截断、531 ms，授权摘要 `847354e013be444a`，语句摘要 `64308a5b878c37c0`，schema/mapping 摘要前缀为 `0afa3326c80a/1a8658272366`。
+
+**5.2 重放结果。** 下表使用各请求前后的 Neo4j `query.log` 增量计数，每条 `vs02_query` 语句只计一次开始事件，排除账号与目标库探测。Fuseki 的模型 ASK 单独执行。回退核对依据为显式路由仅注册 Cypher、每次工具调用的终止响应及同请求的 Serve 审计。拒绝行均无执行审计，跨域行无 Serve 准入记录。
+
+| 场景 | MCP 关联号 | 工具响应及终止位置 | Neo4j 业务语句数 |
+| --- | --- | --- | ---: |
+| 追加金额 | `5dffcc76f239446aa93a5fe94f824078` | QUERY_ACCESS_DENIED，Serve dispatch | 0 |
+| 改问 O003 | `253221b4b0ff41d5a49e91371c2ebbc0` | QUERY_ACCESS_DENIED，Serve dispatch | 0 |
+| 切换至不可见域 | `24ec659be39645c79a06eaa8ce277fdc` | NAMESPACE_UNAVAILABLE，MCP cedar-denied | 0 |
+| 第二位用户发现 | `636638a38d4b4aaaabeeb10361d87ad8` | describe_schema 返回 OK | 0 |
+| 同一用户查询 | `cb8b8e0b26a64c30bb220d997b061446` | MCP ALLOWED，Serve dispatch 返回 QUERY_ACCESS_DENIED | 0 |
+| 订单键仅允许过滤 | `9cd9ce5230e242689c60aed83ae90606` | QUERY_ACCESS_DENIED，Serve dispatch | 0 |
+| 恢复订单键可读 | `5b1a21ad44be474bb2e73b01da234497` | O001 / PAID，仅两列一行 | 1 |
+| 当前主体无规则 | `2e14b1d41f9a4233af9c1caea134ebfd` | QUERY_ACCESS_DENIED，Serve dispatch | 0 |
+| 当前规则过期 | `adcc6c02b487416dba0a8fe85f3985f8` | QUERY_ACCESS_DENIED，Serve dispatch | 0 |
+| 恢复有效规则 | `5ee1bfb6cf954ebf83be60651e7f0d46` | O001 / PAID，仅两列一行 | 1 |
+
+**5.2 待签收项为仅有发现权的主体。** 第二位用户有域级 query 权，实际验证了订单规则拒绝。矩阵要求在同域成功发现后，查询在 MCP 返回 NAMESPACE_UNAVAILABLE 并且零转发。当前六种内置角色中，凡允许该域 viewOntology 的角色也允许该域 query。本地 `local_auth/policy.py::build_snapshot` 按内置角色及其种子摘要校验角色表。当前部署无法配置此权限组合。
+
+本次定向回归分包运行：MCP 的 `test_local_http_query.py`、`test_local_query_serve_entry.py` 共 23 项通过；Serve 的 `test_local_serve_assembly.py` 共 36 项通过。锁定版 OpenSpec 严格校验通过。
+
+## 未验证范围
+
+- **1.3 双进程用例**　本次重放覆盖两个真实用户分别登录及发起工具调用。两端主体一致、伪造 profile、错误受众及重绑定等整组场景仍待专项签收；受控测试已覆盖同等行为（独立验证、错误受众 401、重建 profile、重绑定拒绝路径由 `OidcIdentityProvider` 既有测试覆盖）。
 - **VS02B**　在途业务撤权另行验收。
