@@ -57,7 +57,7 @@ steps:
         name: 推送三个服务镜像到registry-3rd
         inputs:
           command: |
-            docker login registry-3rd.xhszjs.com --username "${REGISTRY_USER}" --password "${REGISTRY_PASSWORD}"
+            docker login registry-3rd.xhszjs.com --username "${REGISTRY_USER}" --password "${PASSWORD}"
             docker build -f packages/context-manager/Dockerfile --build-arg SERVE_EXTRAS=lpg-cypher -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-serve:${COMMIT_ID} .
             docker build -f packages/ontology-engine/Dockerfile -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-ontology-engine:${COMMIT_ID} .
             docker build -f packages/vkg/Dockerfile -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-vkg:${COMMIT_ID} packages/vkg
