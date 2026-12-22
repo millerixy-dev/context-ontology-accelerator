@@ -16,7 +16,7 @@ from typing import Any
 from coa_common.authnz_types import NON_ASSIGNABLE_ROLE_IDS, ResourceRoleMapping
 from coa_common.principal_keys import sanitize_principal_key
 
-from .fixtures import ASSIGNABLE_ROLES, GrantSpec, build_grant_item
+from .fixtures import ASSIGNABLE_ROLES, DISCOVERY_ROLE, GrantSpec, build_grant_item, discovery_role_enabled
 
 RESOURCE_TYPES = frozenset({"Namespace", "Platform"})
 PRINCIPAL_TYPES = frozenset({"User", "Group"})
@@ -33,7 +33,10 @@ def validate_grant_spec(
         errors.append("invalid_principal_type")
     if spec.resource_type not in RESOURCE_TYPES:
         errors.append("invalid_resource_type")
-    if spec.role in NON_ASSIGNABLE_ROLE_IDS or spec.role not in ASSIGNABLE_ROLES:
+    if spec.role == DISCOVERY_ROLE:
+        if not discovery_role_enabled() or spec.resource_type != "Namespace":
+            errors.append("invalid_role")
+    elif spec.role in NON_ASSIGNABLE_ROLE_IDS or spec.role not in ASSIGNABLE_ROLES:
         errors.append("invalid_role")
     if not spec.principal_id or not spec.principal_id.strip():
         errors.append("missing_principal_id")

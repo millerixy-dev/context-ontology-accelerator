@@ -26,6 +26,21 @@ export COA_LPG_CYPHER_ENABLED=1
 export COA_LPG_CYPHER_TARGET_VERSION=0.4.0
 ```
 
+## 可选的本地只发现角色
+
+`ontology-viewer` 只授予指定 Namespace 的 `viewOntology`。在本地授权 CLI、HTTP MCP 与 Serve 的环境中设置 `COA_LOCAL_DISCOVERY_ROLE_ENABLED=1` 并用该环境启动进程。在已有本地角色表上单独安装策略，再按稳定用户 ID 和域 UUID 授权：
+
+```bash
+export COA_LOCAL_DISCOVERY_ROLE_ENABLED=1
+coa-auth install-discovery-role
+coa-auth grant --principal-type User --principal-id "$VIEWER_USER_ID" \
+  --role ontology-viewer --resource-type Namespace --resource-id "$NAMESPACE_UUID"
+```
+
+开启该开关的 `coa-auth init` 也会在初始化演示表时安装此策略。验收应选择在目标域仅获此角色的主体，同时核对直接、邮箱、组和平台授权。Cedar 合并多项授权，其他角色仍可授予 `query`。
+
+回退时先用相同的主体、角色与域参数执行 `coa-auth revoke`，再移除开关并重启相关进程。关闭开关后，仍需加载此角色策略的请求将收到 `SERVICE_UNAVAILABLE`。
+
 ## 配置文件
 
 `cp deploy/vs02a/*.example.json /etc/coa/local-query/` 后按实际环境修改：
@@ -93,5 +108,5 @@ coa-local-http-mcp \
 
 ## 验收状态
 
-- 5.1 已在本机真实 OIDC、独立进程及已激活的 S2 上通过。5.2 已重放字段、订单、跨域及规则拒绝，仍缺仅有发现权主体在 MCP 准入处被拒的证据。请求号、业务读取计数及角色限制见[验收记录](../../openspec/changes/vs02a-authorized-first-order-query/acceptance.md)。
+- 5.1 和 5.2 已在本机真实 OIDC、独立进程及已激活的 S2 上通过。仅有发现权的用户成功发现后查单，在 MCP 被拒，Serve 转发数和业务语句数均为零。逐例请求号与计数见[验收记录](../../openspec/changes/vs02a-authorized-first-order-query/acceptance.md)。
 - 在途业务撤权（revocation mid-flight）属 VS02B，不在本改动范围。

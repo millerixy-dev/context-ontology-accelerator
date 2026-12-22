@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from coa_authorization.policy_evaluator import load_seed_policy
 from coa_mcp.local_auth import fixtures
 from coa_mcp.local_auth.identity import GroupRecord, InMemoryIdentityProvider, PrincipalRecord, TrustConfig
@@ -199,3 +200,25 @@ def test_malformed_policy_is_service_unavailable_not_plain_deny():
     admin = InMemoryIdentityProvider(_trusted_config(), "admin").resolve()
     decision = service.require(admin, "viewOntology", R)
     assert decision.code == SERVICE_UNAVAILABLE and not decision.allowed
+
+
+def test_opt_in_ontology_viewer_is_scoped_and_integrity_checked(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("COA_LOCAL_DISCOVERY_ROLE_ENABLED", "1")
+    backend = Backend()
+    policy = fixtures.discovery_policy_item()
+    key = (policy["PK"], policy["SK"])
+    backend.policies[key] = policy["cedarPolicy"]
+    grant = fixtures.build_grant_item(fixtures.GrantSpec("User", "frank", fixtures.DISCOVERY_ROLE, "Namespace", R))
+    backend.grants[(grant["PK"], grant["SK"])] = grant
+    service = _service(backend)
+    viewer = InMemoryIdentityProvider(_trusted_config(), "frank").resolve()
+
+    assert service.require(viewer, "viewOntology", R).code == ALLOWED
+    assert service.require(viewer, "query", R).code == DENIED
+    assert service.require(viewer, "viewOntology", L).code == DENIED
+
+    monkeypatch.delenv("COA_LOCAL_DISCOVERY_ROLE_ENABLED")
+    assert service.require(viewer, "viewOntology", R).code == SERVICE_UNAVAILABLE
+    monkeypatch.setenv("COA_LOCAL_DISCOVERY_ROLE_ENABLED", "1")
+    backend.policies[key] += "permit(principal, action, resource);"
+    assert service.require(viewer, "query", R).code == SERVICE_UNAVAILABLE

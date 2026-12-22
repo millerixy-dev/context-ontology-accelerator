@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from coa_mcp.local_auth.fixtures import RETAIL_UUID, GrantSpec
+import pytest
+from coa_mcp.local_auth.fixtures import DISCOVERY_ROLE, RETAIL_UUID, GrantSpec
 from coa_mcp.local_auth.grants import GrantAdmin, principal_key_for, validate_grant_spec
 
 
@@ -104,3 +105,18 @@ def test_grants_all_pages_and_principal_key_encoding():
     key = principal_key_for("User", "multi")
     assert key == "User::multi"
     assert {item["role"] for item in admin.grants(key)} == {"namespace-maintainer", "data-analyst"}
+
+
+def test_ontology_viewer_grant_requires_opt_in_and_namespace(monkeypatch: pytest.MonkeyPatch):
+    table = FakeTable()
+    admin = _admin(table)
+    grant = GrantSpec("User", "viewer", DISCOVERY_ROLE, "Namespace", RETAIL_UUID)
+    monkeypatch.delenv("COA_LOCAL_DISCOVERY_ROLE_ENABLED", raising=False)
+    with pytest.raises(ValueError, match="invalid_role"):
+        admin.grant(grant)
+    monkeypatch.setenv("COA_LOCAL_DISCOVERY_ROLE_ENABLED", "1")
+    with pytest.raises(ValueError, match="invalid_role"):
+        admin.grant(GrantSpec("User", "viewer", DISCOVERY_ROLE, "Platform", "GLOBAL"))
+    assert table.put_calls == 0
+    admin.grant(grant)
+    assert table.put_calls == 1

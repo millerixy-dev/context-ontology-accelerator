@@ -36,6 +36,12 @@
 - **WHEN** 用户直接调用合法的显式订单查询
 - **THEN** 通过域级准入，无需先调用 `describe_schema`，后续仍须检查订单与字段范围
 
+#### Scenario: 显式启用本地只发现角色
+- **GIVEN** 操作员在本地启用并安装 `ontology-viewer` 策略
+- **WHEN** 已绑定主体仅在目标 Namespace 获授该角色
+- **THEN** 本地权限服务校验策略摘要，允许该域的 `viewOntology`，拒绝该域的 `query` 和其他域的发现
+- **AND** 开关关闭时，管理端拒绝新增该角色授权，运行时对仍需加载该策略的请求返回 SERVICE_UNAVAILABLE
+
 #### Scenario: 仅有发现权或域不可见
 - **WHEN** 仅有发现权的主体成功发现本体后查单，或用户切换至无权访问或令牌排除的域
 - **THEN** 已分派的工具调用返回 `isError=true`、`NAMESPACE_UNAVAILABLE` 及关联号，查询不转发至 Serve，模型与业务读取次数为零

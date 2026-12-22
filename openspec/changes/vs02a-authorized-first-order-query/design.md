@@ -290,6 +290,7 @@ flowchart TD
 - [原生查询工具](../../../packages/mcp-server/src/coa_mcp/tools/execution.py)已接受客户端依赖，但[原生客户端](../../../packages/mcp-server/src/coa_mcp/clients/context_manager.py)根据 ARN 构造 AgentCore URL。复用 `execute_query` 的参数转换和错误契约，按其所需的 `invoke` 接口注入本地 HTTP 客户端。若具体客户端类型阻碍静态检查，将该参数的类型收窄为只含现有 invoke 签名的结构协议，用原生及本地客户端做兼容测试。保留调用参数、返回信封及原生客户端构造方式。
 - 在本地 HTTP 启动配置中显式开启订单工具，默认仅发现。启用后仅接受标准模式、固定 Tier 2、`nl_to_cypher` 且执行的请求。通过已有开关和目标版本核对能力，关闭或版本不符时返回 STRATEGY_UNAVAILABLE。工具参数不得指定身份、角色、目标图或请求号。
 - 复用 guard 对访问令牌、主体绑定和域限制的判断。授权组件按公开 UUID 检查 Cedar query；发现使用 viewOntology。[本地调用上下文](../../../packages/mcp-server/src/coa_mcp/local_http/guard.py)只携带身份与关联号。通过限于本次请求的转发适配器从受保护请求获取认证头，仅发往受信回环 Serve 端点，禁用重定向。保持令牌与 profile、工具参数、日志及缓存隔离。
+- 六种原生角色无法单独表达目标域的发现权限。本地授权模块按显式开关加载随包分发的 `ontology-viewer` Cedar 策略，复用角色表、授权表、策略摘要核验及现有求值器。管理员通过本地 CLI 安装模板并按域授权。
 - 两端独立验证同一受保护 API 的签发方、令牌用途、受众、客户端和有效期，按相同绑定源将 issuer 和 sub 解析为稳定 user_id。Serve 复核域准入并重建可信 profile。两端比较受信主体绑定标识，发生重绑定或不一致时停止。请求体中的身份不授予权限。
 - `coa-mcp` 已依赖 `coa-serve`。由独立本地启动模块装配共享身份与授权服务，并向 Serve 注入已验证的上下文。若需共享实现，提取最小公共依赖、保留已有导入路径，禁止 Serve 反向导入 MCP。审查包依赖图和两端独立启动结果。[入口规格](specs/local-http-mcp/spec.md)
 

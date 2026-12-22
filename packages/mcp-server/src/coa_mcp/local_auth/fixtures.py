@@ -11,6 +11,7 @@ be verified against the recorded native decisions.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,6 +32,8 @@ BUILT_IN_ROLES: tuple[tuple[str, str, str], ...] = (
     ("namespace-maintainer", "NAMESPACE_TEMPLATE", "namespace_maintainer.cedar"),
 )
 ASSIGNABLE_ROLES = frozenset(role for role, _, _ in BUILT_IN_ROLES if role != "default")
+DISCOVERY_ROLE = "ontology-viewer"
+DISCOVERY_POLICY = Path(__file__).with_name("ontology_viewer.cedar")
 DEFAULT_ROLE = "default"
 GRANTED_AT = "2026-12-20T00:00:00Z"
 GRANTED_BY = "coa-auth"
@@ -123,28 +126,41 @@ def build_grant_item(grant: GrantSpec) -> dict[str, str]:
     }
 
 
-def build_policy_items(seed_dir: Path) -> list[dict[str, str]]:
-    """Read the seven seed policy texts and build Roles items.
+def discovery_role_enabled() -> bool:
+    """Whether this local process enables the optional discovery role."""
+    return os.environ.get("COA_LOCAL_DISCOVERY_ROLE_ENABLED") == "1"
 
-    Raises ``FileNotFoundError`` when a seed policy is missing so initialization
-    never installs an incomplete policy set.
-    """
-    items: list[dict[str, str]] = []
-    for role_id, partition, filename in BUILT_IN_ROLES:
-        policy = (seed_dir / filename).read_text(encoding="utf-8")
-        if not policy.strip():
-            raise ValueError(f"seed policy is empty: {filename}")
-        items.append(
-            {
-                "PK": partition,
-                "SK": f"ROLE#{role_id}",
-                "name": role_id,
-                "description": f"seed {filename}",
-                "isBuiltIn": "true",
-                "cedarPolicy": policy,
-                "scope": "GLOBAL" if partition == "GLOBAL" else "NAMESPACE",
-                "createdAt": GRANTED_AT,
-                "updatedAt": GRANTED_AT,
-            }
-        )
+
+def _policy_item(role_id: str, partition: str, path: Path, *, built_in: bool) -> dict[str, str]:
+    policy = path.read_text(encoding="utf-8")
+    if not policy.strip():
+        raise ValueError(f"seed policy is empty: {path.name}")
+    return {
+        "PK": partition,
+        "SK": f"ROLE#{role_id}",
+        "name": role_id,
+        "description": f"seed {path.name}",
+        "isBuiltIn": "true" if built_in else "false",
+        "cedarPolicy": policy,
+        "scope": "GLOBAL" if partition == "GLOBAL" else "NAMESPACE",
+        "createdAt": GRANTED_AT,
+        "updatedAt": GRANTED_AT,
+    }
+
+
+def discovery_policy_item() -> dict[str, str]:
+    """Build the namespace role template from the packaged local policy."""
+    if not discovery_role_enabled():
+        raise ValueError("COA_LOCAL_DISCOVERY_ROLE_ENABLED=1 is required")
+    return _policy_item(DISCOVERY_ROLE, "NAMESPACE_TEMPLATE", DISCOVERY_POLICY, built_in=False)
+
+
+def build_policy_items(seed_dir: Path) -> list[dict[str, str]]:
+    """Build role templates for local initialization, including enabled extensions."""
+    items = [
+        _policy_item(role, partition, seed_dir / filename, built_in=True)
+        for role, partition, filename in BUILT_IN_ROLES
+    ]
+    if discovery_role_enabled():
+        items.append(discovery_policy_item())
     return items

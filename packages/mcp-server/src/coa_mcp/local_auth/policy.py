@@ -20,7 +20,7 @@ from typing import Any, Protocol
 
 from coa_authorization.policy_evaluator import load_seed_policy
 
-from .fixtures import BUILT_IN_ROLES, DEFAULT_ROLE
+from .fixtures import BUILT_IN_ROLES, DEFAULT_ROLE, DISCOVERY_POLICY, DISCOVERY_ROLE, discovery_role_enabled
 
 _ROLE_PARTITIONS = ("GLOBAL", "NAMESPACE_TEMPLATE")
 _CEDAR_POLICY_ATTR = "cedarPolicy"
@@ -48,11 +48,14 @@ def policy_digest(text: str) -> str:
 
 
 def trusted_digests() -> dict[str, str]:
-    """Digests of the seven built-in seed policies, keyed by role id."""
-    return {
+    """Digests of the packaged policies trusted by this local process."""
+    digests = {
         role_id: policy_digest(load_seed_policy(filename.removesuffix(".cedar")))
         for role_id, _, filename in BUILT_IN_ROLES
     }
+    if discovery_role_enabled():
+        digests[DISCOVERY_ROLE] = policy_digest(DISCOVERY_POLICY.read_text(encoding="utf-8"))
+    return digests
 
 
 class SnapshotDAO:

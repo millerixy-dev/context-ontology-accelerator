@@ -58,7 +58,7 @@ def _save_trust(config: identity.TrustConfig) -> None:
 
 
 def init(config: endpoint.EndpointConfig) -> dict[str, Any]:
-    """Initialize tables, indexes, seven policies and eight grants; idempotent."""
+    """Initialize tables, indexes, enabled policies and fixture grants; idempotent."""
     endpoint.install(config)
     client = _client()
     statuses = ensure_tables(client, config.roles_table, config.rrm_table)
@@ -311,6 +311,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("init", help="initialize tables, policies and grants")
 
+    sub.add_parser("install-discovery-role", help="install only the optional local ontology-viewer policy")
+
     oidc = sub.add_parser("oidc", help="manage external OIDC identity bindings").add_subparsers(
         dest="oidc_command", required=True
     )
@@ -375,6 +377,11 @@ def main(argv: list[str] | None = None) -> None:
     result: dict[str, Any]
     if args.command == "init":
         result = init(config)
+    elif args.command == "install-discovery-role":
+        item = fixtures.discovery_policy_item()
+        endpoint.install(config)
+        _client().put_item(TableName=config.roles_table, Item=_serialize(item))
+        result = {"installed": fixtures.DISCOVERY_ROLE}
     elif args.command == "oidc":
         result = oidc_init(config) if args.oidc_command == "init" else oidc_bind(args, config)
     elif args.command == "user":

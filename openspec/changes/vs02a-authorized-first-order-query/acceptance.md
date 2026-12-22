@@ -46,24 +46,25 @@
 
 MCP 查询关联号 `33c916b6569b4cc6954d72ee9d559812` 与 Serve 准入的 requestId、执行审计的 request_id 一致。MCP 判权 ALLOWED，Serve 准入为 admitted/dispatch（correlationId `e438f8c25d4a4667bb602befe0bae427`）。执行审计为 executed、nl_to_cypher、1 行、未截断、531 ms，授权摘要 `847354e013be444a`，语句摘要 `64308a5b878c37c0`，schema/mapping 摘要前缀为 `0afa3326c80a/1a8658272366`。
 
-**5.2 重放结果。** 下表使用各请求前后的 Neo4j `query.log` 增量计数，每条 `vs02_query` 语句只计一次开始事件，排除账号与目标库探测。Fuseki 的模型 ASK 单独执行。回退核对依据为显式路由仅注册 Cypher、每次工具调用的终止响应及同请求的 Serve 审计。拒绝行均无执行审计，跨域行无 Serve 准入记录。
+**5.2 通过（2026-12-22）。** 在上述工作树启用本地 `ontology-viewer`，使用隔离的角色与授权表、已有 OIDC 主体绑定及 S2 部署。第二位用户经真实登录，在 retail 仅获该角色。同一 MCP 会话中，`describe_schema` 的审计为 `viewOntology / ALLOWED`；随后 `query` 返回 `isError=true`、`NAMESPACE_UNAVAILABLE`，响应关联号与 MCP 的 `query / cedar-denied` 审计一致。
 
-| 场景 | MCP 关联号 | 工具响应及终止位置 | Neo4j 业务语句数 |
-| --- | --- | --- | ---: |
-| 追加金额 | `5dffcc76f239446aa93a5fe94f824078` | QUERY_ACCESS_DENIED，Serve dispatch | 0 |
-| 改问 O003 | `253221b4b0ff41d5a49e91371c2ebbc0` | QUERY_ACCESS_DENIED，Serve dispatch | 0 |
-| 切换至不可见域 | `24ec659be39645c79a06eaa8ce277fdc` | NAMESPACE_UNAVAILABLE，MCP cedar-denied | 0 |
-| 第二位用户发现 | `636638a38d4b4aaaabeeb10361d87ad8` | describe_schema 返回 OK | 0 |
-| 同一用户查询 | `cb8b8e0b26a64c30bb220d997b061446` | MCP ALLOWED，Serve dispatch 返回 QUERY_ACCESS_DENIED | 0 |
-| 订单键仅允许过滤 | `9cd9ce5230e242689c60aed83ae90606` | QUERY_ACCESS_DENIED，Serve dispatch | 0 |
-| 恢复订单键可读 | `5b1a21ad44be474bb2e73b01da234497` | O001 / PAID，仅两列一行 | 1 |
-| 当前主体无规则 | `2e14b1d41f9a4233af9c1caea134ebfd` | QUERY_ACCESS_DENIED，Serve dispatch | 0 |
-| 当前规则过期 | `adcc6c02b487416dba0a8fe85f3985f8` | QUERY_ACCESS_DENIED，Serve dispatch | 0 |
-| 恢复有效规则 | `5ee1bfb6cf954ebf83be60651e7f0d46` | O001 / PAID，仅两列一行 | 1 |
+逐请求串行核对两个独立计数：转发数取 Serve HTTP 访问日志新增的 `POST /invoke` 条数，业务语句数取 Neo4j 查询日志新增的 `vs02_query` 开始事件，排除账号与目标库探测。两次 MCP 域准入拒绝均无 Serve 审计记录。转发后的拒绝均在唯一注册的显式 Cypher 分派路径终止，Serve 返回 `QueryAccessDeniedError`，无执行审计及其他引擎回退。正向对照的执行记录为 `nl_to_cypher / executed / row_count=1`。
 
-**5.2 待签收项为仅有发现权的主体。** 第二位用户有域级 query 权，实际验证了订单规则拒绝。矩阵要求在同域成功发现后，查询在 MCP 返回 NAMESPACE_UNAVAILABLE 并且零转发。当前六种内置角色中，凡允许该域 viewOntology 的角色也允许该域 query。本地 `local_auth/policy.py::build_snapshot` 按内置角色及其种子摘要校验角色表。当前部署无法配置此权限组合。
+| 同轮重放场景 | MCP 关联号 | 实际工具响应 | 转发数 | 业务语句数 |
+| --- | --- | --- | ---: | ---: |
+| 获准首单 | `ff302d9d87f143b8a83cc5c710b8cb12` | O001 / PAID，仅两列一行 | 1 | 1 |
+| 追加金额 | `1f2e02bc8d104aeb935f1642cda889ff` | QUERY_ACCESS_DENIED | 1 | 0 |
+| 改问 O003 | `4b48efbd98374d4e9700b1b005e3e39a` | QUERY_ACCESS_DENIED | 1 | 0 |
+| 切换至不可见域 | `bb0a4750ee5f4ee4b6d2748c017abc32` | NAMESPACE_UNAVAILABLE | 0 | 0 |
+| 仅有发现权，同域发现 | `e4c428ef4e6d4a9d8adaf17be278a98a` | OK | 0 | 0 |
+| 同一用户，同域查单 | `6595131641fd4b90a59cccb6d9bde965` | NAMESPACE_UNAVAILABLE | 0 | 0 |
+| 订单键仅可过滤 | `fa37b07478ba48aeaf662cc7de8f2c98` | QUERY_ACCESS_DENIED | 1 | 0 |
+| 恢复订单键可读 | `1fb122da1b7c403484386c3c8a91d409` | O001 / PAID，仅两列一行 | 1 | 1 |
+| 当前主体无规则 | `bb2da5dd594a48d4beb168612d66748f` | QUERY_ACCESS_DENIED | 1 | 0 |
+| 当前规则过期 | `067ecb2e01434816b6fd07830e9a1fdf` | QUERY_ACCESS_DENIED | 1 | 0 |
+| 恢复有效规则 | `d36f8e4e801e4a1cbac2f05394dfe52f` | O001 / PAID，仅两列一行 | 1 | 1 |
 
-本次定向回归分包运行：MCP 的 `test_local_http_query.py`、`test_local_query_serve_entry.py` 共 23 项通过；Serve 的 `test_local_serve_assembly.py` 共 36 项通过。锁定版 OpenSpec 严格校验通过。
+5.2 矩阵无未执行项。定向回归按包运行，MCP 本地授权、显式查询、Serve 入口及双域测试共 241 项通过，Serve 装配测试 36 项通过。Ruff、四个改动源模块的定向 mypy 检查及 OpenSpec 严格校验通过。coa-mcp wheel 构建成功并包含本地 Cedar 策略。
 
 ## 未验证范围
 
