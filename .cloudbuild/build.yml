@@ -12,6 +12,8 @@ steps:
     - checkout:
         name: 下载任务绑定的代码仓
         inputs:
+          scm: codehub
+          url: git@codehub.roma-factory.cn-east-221.xhsceis.com:6a033c3984ef4e6d9f7ce42dbfb0cff3/ontologyMetadataService.git
           branch: ${codeBranch}
 
     - sh:
