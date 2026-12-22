@@ -32,6 +32,10 @@ RUN useradd --no-create-home --shell /bin/false appuser
 COPY libs/common/ /tmp/common/
 RUN pip install --no-cache-dir /tmp/common/ && rm -rf /tmp/common/
 
+# The local ontology readers import the shared workspace package.
+COPY libs/model-runtime/ /tmp/model-runtime/
+RUN pip install --no-cache-dir /tmp/model-runtime/ && rm -rf /tmp/model-runtime/
+
 # Install Smithy-generated control-plane server package
 # (provides shared API enums/models — single source of truth for control-plane contracts)
 COPY smithy-generated/control-plane-python-server/ /tmp/control-plane-server/

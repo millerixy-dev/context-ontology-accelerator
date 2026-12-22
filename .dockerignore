@@ -9,6 +9,7 @@
 
 # Allow shared library (both Dockerfiles need this)
 !libs/common/
+!libs/model-runtime/
 
 # Allow the lock and the script that turns it into install constraints (context-manager and workflow-agents images)
 !uv.lock

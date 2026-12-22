@@ -79,7 +79,7 @@ RUN pip install --no-cache-dir uv==0.13.4 && \
     sed -i '/\[tool.uv.sources\]/,$ d' pyproject.toml && \
     sed -i '/\[tool.uv.sources\]/,$ d' /tmp/mcp-server/pyproject.toml && \
     uv pip install --system --python /usr/bin/python3.12 --no-cache --constraint /tmp/constraints.txt \
-        ${SERVE_EXTRAS:+--extra "$SERVE_EXTRAS"} . /tmp/mcp-server/ && \
+        ".${SERVE_EXTRAS:+[$SERVE_EXTRAS]}" /tmp/mcp-server/ && \
     rm -rf /tmp/mcp-server/ && \
     pip install --no-cache-dir -c /tmp/constraints.txt --upgrade "setuptools>=84.2.1" && \
     pip uninstall -y msgpack && \
@@ -99,7 +99,10 @@ USER appuser
 
 # Fail the build if the code this image runs imports anything the image cannot (scripts/image_import_check.py).
 COPY scripts/image_import_check.py /tmp/
-RUN python /tmp/image_import_check.py coa_serve.main coa_mcp.__main__
+RUN python /tmp/image_import_check.py coa_serve.main coa_mcp.__main__ && \
+    if [ "$SERVE_EXTRAS" = "lpg-cypher" ]; then \
+        python -c "from neo4j import GraphDatabase; import coa_mcp.local_query_serve"; \
+    fi
 
 # Fail the build if the image's python can import a pip with a vendored SBOM (scripts/pip_sbom_check.py).
 COPY scripts/pip_sbom_check.py /tmp/
