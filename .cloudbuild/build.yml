@@ -1,18 +1,60 @@
-# This YAML is the default template and can be modified based on this 
----
+# CodeArts Repo 默认构建路径 .cloudbuild/build.yml；任务参数 SWR_ORG 为当前区域的目标组织。
+# CICD 池的 Shell 步骤环境需要仓库锁定的工具链（.mise.toml）、make 与 uv >= 0.13.4。
 version: 2.0
+env:
+  resource:
+    type: custom
+    arch: X86
+    pool: CICD
+
 steps:
   PRE_BUILD:
-  - checkout:
-      name: "checkout"
-      inputs:
-        scm: "codehub"
-        url: "git@codehub.roma-factory.cn-east-221.xhsceis.com:6a033c3984ef4e6d9f7ce42dbfb0cff3/ontologyMetadataService.git"
-        branch: "master"
-        lfs: false
-        submodule: false
+    - checkout:
+        name: 下载任务绑定的代码仓
+        inputs:
+          branch: ${codeBranch}
+
+    - sh:
+        name: 生成Smithy模型并验证
+        inputs:
+          command: |
+            set -eu
+            cd "$WORKSPACE"
+            make generate
+            uv sync --locked --all-packages --extra lpg-cypher --python 3.12
+            .venv/bin/ruff format --check .
+            .venv/bin/ruff check .
+            for suite in libs/common packages/ontology-engine packages/mcp-server packages/context-manager; do
+              .venv/bin/python -m pytest "$suite/tests/unit" -q
+            done
+
   BUILD:
-  - sh:
-      name: "sh"
-      inputs:
-        command: "echo hello"
+    - build_image:
+        name: 构建并推送-coa-serve
+        inputs:
+          organization: ${SWR_ORG}
+          image_name: coa-serve
+          image_tag: ${COMMIT_ID}
+          context_path: .
+          dockerfile_path: packages/context-manager/Dockerfile
+          build_args:
+            - name: SERVE_EXTRAS
+              value: lpg-cypher
+
+    - build_image:
+        name: 构建并推送-coa-ontology-engine
+        inputs:
+          organization: ${SWR_ORG}
+          image_name: coa-ontology-engine
+          image_tag: ${COMMIT_ID}
+          context_path: .
+          dockerfile_path: packages/ontology-engine/Dockerfile
+
+    - build_image:
+        name: 构建并推送-coa-vkg
+        inputs:
+          organization: ${SWR_ORG}
+          image_name: coa-vkg
+          image_tag: ${COMMIT_ID}
+          context_path: packages/vkg
+          dockerfile_path: Dockerfile
