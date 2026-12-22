@@ -23,6 +23,11 @@ steps:
           command: |
             set -eu
             cd "$WORKSPACE"
+            echo "--- CI env diagnostics ---"
+            python3 --version && python3 -m pip --version
+            python3 -m pip config list || true
+            env | grep -iE 'proxy|pip_|uv_|index' || true
+            echo "--- end diagnostics ---"
             command -v uv >/dev/null 2>&1 || \
               python3 -m pip install --user "uv==0.13.4" || \
               python3 -m pip install --user "uv==0.13.4" \
