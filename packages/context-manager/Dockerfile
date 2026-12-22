@@ -6,7 +6,10 @@
 # mostly unfixed upstream), manifest-list digest resolved from the tag on
 # 2026-10-13. The list carries linux/amd64 and linux/arm64, so the build follows
 # the host arch: Apple Silicon devs get arm64, the CI x86 executor gets amd64.
-FROM public.ecr.aws/amazonlinux/amazonlinux:2023-minimal@sha256:fe18d1ee02440b6480eb4a045be052e9aeaf9bf5029368f09d3425ddab2bfa0a
+# Egress-controlled CI pools override AMAZONLINUX_IMAGE with the mirrored copy
+# in the tenant SWR (same manifest list, retagged); dev keeps the upstream pin.
+ARG AMAZONLINUX_IMAGE=public.ecr.aws/amazonlinux/amazonlinux:2023-minimal@sha256:fe18d1ee02440b6480eb4a045be052e9aeaf9bf5029368f09d3425ddab2bfa0a
+FROM ${AMAZONLINUX_IMAGE}
 
 WORKDIR /app
 
