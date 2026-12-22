@@ -390,6 +390,7 @@ class VerifiedNeo4jExecutor:
             # are already disabled on the driver, so the budget cannot be
             # silently extended.
             with driver.session(database=query_target.database) as session:
+                self._verify_live_account(session, budget)
                 rows = session.execute_read(self._bounded_read(budget), plan)
         except ExecutionTerminatedError:
             raise
@@ -438,18 +439,7 @@ class VerifiedNeo4jExecutor:
         decorated callable carries ``timeout`` so a controlled stand-in can
         assert what the real driver would apply.
         """
-        if budget is None:
-            return self._read
-
-        def work(tx: Any, plan: ControlledPlan) -> list[dict[str, Any]]:
-            return self._read(tx, plan)
-
-        try:
-            from neo4j import unit_of_work
-        except ImportError:  # a controlled stand-in records the same contract
-            work.timeout = budget  # type: ignore[attr-defined]
-            return work
-        return unit_of_work(timeout=budget)(work)
+        return self._bounded(budget, self._read)
 
     def _emit_audit(
         self,
@@ -534,13 +524,41 @@ class VerifiedNeo4jExecutor:
             raise ExecutionRefusedError("executor.registrations_inconsistent")
 
     def _read(self, tx: Any, plan: ControlledPlan) -> list[dict[str, Any]]:
-        """Check the live identity, roles and database, then submit the plan."""
-        user = tx.run(_IDENTITY_PROBE).single(strict=True)
+        """Submit the controlled plan inside one explicitly read transaction."""
+        return tx.run(plan.statement, plan.parameters).data()
+
+    def _verify_live_account(self, session: Any, budget: float | None) -> None:
+        """Check the live identity, roles and database before the business read.
+
+        The identity probe is an administration statement and the database
+        probe a read query; the current server refuses to mix statement types
+        in one explicit transaction, so each check runs in its own read
+        transaction ahead of the bounded plan transaction.
+        """
+        user = session.execute_read(self._bounded_probe(budget, _IDENTITY_PROBE))
         if user["user"] != self._query_proof.target.username:
             raise ExecutionRefusedError("executor.identity_mismatch")
         if frozenset(user.get("roles") or ()) != self._query_proof.roles:
             raise ExecutionRefusedError("executor.roles_mismatch")
-        database = tx.run(_DATABASE_PROBE).single(strict=True)
+        database = session.execute_read(self._bounded_probe(budget, _DATABASE_PROBE))
         if database["name"] != self._query_proof.target.database:
             raise ExecutionRefusedError("executor.database_mismatch")
-        return tx.run(plan.statement, plan.parameters).data()
+
+    def _bounded_probe(self, budget: float | None, probe: str) -> Callable[[Any], dict[str, Any]]:
+        """Bind one probe statement to its own read transaction under the budget."""
+
+        def work(tx: Any) -> dict[str, Any]:
+            return tx.run(probe).single(strict=True)
+
+        return self._bounded(budget, work)
+
+    def _bounded(self, budget: float | None, work: Callable[..., Any]) -> Callable[..., Any]:
+        """Apply the driver's own unit-of-work timeout to one transaction work."""
+        if budget is None:
+            return work
+        try:
+            from neo4j import unit_of_work
+        except ImportError:  # a controlled stand-in records the same contract
+            work.timeout = budget  # type: ignore[attr-defined]
+            return work
+        return unit_of_work(timeout=budget)(work)

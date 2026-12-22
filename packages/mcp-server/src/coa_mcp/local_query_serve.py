@@ -131,20 +131,22 @@ def _endpoint_config() -> EndpointConfig:
     return config
 
 
-def _admitted_validator(validator: Any) -> Any:
+class _AdmittedValidator:
     """Wrap the shared validator onto the Serve app's admission error contract."""
 
-    def validate(header: str) -> Any:
+    def __init__(self, validator: Any):
+        """Adopt the shared token validator built at startup."""
+        self._validator = validator
+
+    def validate(self, header: str) -> Any:
         try:
-            return validator.validate(header)
+            return self._validator.validate(header)
         except LocalOidcError as error:
             raise AuthenticationRequired(str(error)) from None
         except LocalOidcDependencyError as error:
             raise AdmissionUnavailable(str(error)) from None
         except Exception as error:  # noqa: BLE001 - any unexpected failure fails closed
             raise AdmissionUnavailable(f"unexpected:{type(error).__name__}") from None
-
-    return validate
 
 
 class _AdmittedIdentityProvider:
@@ -202,7 +204,7 @@ def build_runtime(args: argparse.Namespace) -> LocalQueryServeApp:
 
     requested_clients = frozenset(args.allowed_clients or [DEFAULT_ALLOWED_CLIENT])
     deps = LocalQueryServeDeps(
-        validator=_admitted_validator(LocalAccessTokenValidator(trusted)),
+        validator=_AdmittedValidator(LocalAccessTokenValidator(trusted)),
         identity_provider_factory=identity_provider_factory,
         authorization_service_factory=build_service,
         orchestrator=orchestrator,

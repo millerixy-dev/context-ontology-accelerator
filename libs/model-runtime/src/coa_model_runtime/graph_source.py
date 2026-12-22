@@ -123,15 +123,15 @@ def read_graph[T](
     except ImportError:
         raise GraphSourceError("graph_source.driver_unavailable") from None
 
-    def checked_read(tx: Any) -> T:
-        user = tx.run("SHOW CURRENT USER").single(strict=True)
-        if user["user"] != target.username or frozenset(user["roles"] or ()) != proof.roles:
-            raise GraphSourceError("graph_source.identity_mismatch")
-        database = tx.run("CALL db.info() YIELD name RETURN name").single(strict=True)
-        if database["name"] != target.database:
-            raise GraphSourceError("graph_source.database_mismatch")
-        verify_read_only_proof(target, proof)
-        return operation(tx)
+    # The identity probe is an administration statement and the database probe
+    # a read query; the current server refuses to mix statement types in one
+    # explicit transaction, so each check (and the operation itself) runs in
+    # its own read transaction, in that order.
+    def probe_user(tx: Any) -> Any:
+        return tx.run("SHOW CURRENT USER").single(strict=True)
+
+    def probe_database(tx: Any) -> Any:
+        return tx.run("CALL db.info() YIELD name RETURN name").single(strict=True)
 
     try:
         with (
@@ -144,7 +144,14 @@ def read_graph[T](
             ) as driver,
             driver.session(database=target.database, default_access_mode=neo4j.READ_ACCESS) as session,
         ):
-            return session.execute_read(neo4j.unit_of_work(timeout=target.timeout)(checked_read))
+            user = session.execute_read(neo4j.unit_of_work(timeout=target.timeout)(probe_user))
+            if user["user"] != target.username or frozenset(user["roles"] or ()) != proof.roles:
+                raise GraphSourceError("graph_source.identity_mismatch")
+            database = session.execute_read(neo4j.unit_of_work(timeout=target.timeout)(probe_database))
+            if database["name"] != target.database:
+                raise GraphSourceError("graph_source.database_mismatch")
+            verify_read_only_proof(target, proof)
+            return session.execute_read(neo4j.unit_of_work(timeout=target.timeout)(operation))
     except (
         neo4j.exceptions.Neo4jError,
         neo4j.exceptions.DriverError,
