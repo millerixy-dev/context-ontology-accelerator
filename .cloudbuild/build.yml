@@ -24,8 +24,11 @@ steps:
             set -eu
             cd "$WORKSPACE"
             command -v uv >/dev/null 2>&1 || \
+              python3 -m pip install --user "uv==0.13.4" || \
               python3 -m pip install --user "uv==0.13.4" \
-                -i https://mirrors.huaweicloud.com/repository/pypi/simple
+                --index-url https://mirrors.huaweicloud.com/repository/pypi/simple || \
+              python3 -m pip install --user "uv==0.13.4" \
+                --index-url https://pypi.org/simple
             export PATH="$HOME/.local/bin:$PATH"
             uv sync --locked --all-packages --extra lpg-cypher --python 3.12
             .venv/bin/ruff format --check .
