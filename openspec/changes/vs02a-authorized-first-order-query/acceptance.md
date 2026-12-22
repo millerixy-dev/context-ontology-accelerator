@@ -64,7 +64,9 @@ MCP 查询关联号 `33c916b6569b4cc6954d72ee9d559812` 与 Serve 准入的 reque
 | 当前规则过期 | `067ecb2e01434816b6fd07830e9a1fdf` | QUERY_ACCESS_DENIED | 1 | 0 |
 | 恢复有效规则 | `d36f8e4e801e4a1cbac2f05394dfe52f` | O001 / PAID，仅两列一行 | 1 | 1 |
 
-5.2 矩阵无未执行项。定向回归按包运行，MCP 本地授权、显式查询、Serve 入口及双域测试共 241 项通过，Serve 装配测试 36 项通过。Ruff、四个改动源模块的定向 mypy 检查及 OpenSpec 严格校验通过。coa-mcp wheel 构建成功并包含本地 Cedar 策略。
+**同构建复核（2026-12-22 下午）。** 复核运行时工作树三处运行时修改的合并 diff SHA-256 为 `18a0a1ad76449a4fb4c322e80eb757c8ff5462e3eaa7beb6e88157376c3d7794`；提交前对该差异补了两处非行为修正（`Callable` 参数类型放宽与一处冗余包装的格式化），最终提交构建的三文件合并摘要为 `c08f0885d838aff0`。复核执行 `coa-auth install-discovery-role` 安装可选 `ontology-viewer` 策略并授予第二主体（撤销其 data-analyst 后仅保留该角色），Serve 与 MCP 以 `COA_LOCAL_DISCOVERY_ROLE_ENABLED=1` 启动后整组重放，结果与上表口径完全一致：仅有发现权的查单在 MCP 域准入即以 `NAMESPACE_UNAVAILABLE` 终止（Serve 审计零新增，无转发、无业务读取）；其余拒绝用例均为受控错误且零业务读取；正向对照为 `nl_to_cypher / executed / row_count=1`。本轮 5.1 首单 MCP 关联号 `32487712267745ad9be5b14130dc6cff`（Serve 执行审计 request_id 一致，correlationId `f2b5a313b91940a5a6e955f6cbf06770`）；仅有发现权查单 `e7a23b38237b443cb5bb51573047931b`、跨域查单 `be0f0a27700e410b8b7075184b3b5e1d`、订单键隐藏 `f0e8ce9d36474db0b944f9004552b279` 与恢复执行 `dde58a080175484d8fd11ba3fe509185`、规则损坏 `7b3ee726728f496db9250fc95d2b108b` 与恢复执行 `1d67b6e73cbe4d7f9386613b631460f1`。跨进程重启后整组用例可重复；新增启动装配契约回归 `test_local_query_serve_entry.py`（3 项）通过。LPG 图源在 Neo4j 5.26.35 Community 上无法成立独立只读账号（Community 无角色子系统，`SHOW CURRENT USER` 角色为空），已换用同版本 Enterprise 容器承载 `vs01_reader` 与 `vs02_query`。
+
+5.2 矩阵无未执行项。定向回归按包运行，MCP 本地授权、显式查询、Serve 入口及双域测试共 241 项通过，Serve 装配测试 36 项通过；复核轮另含启动装配契约回归 3 项与新增探测分事务改动后的执行器/图源定向回归。Ruff、改动源模块的定向 mypy 检查及 OpenSpec 严格校验通过。coa-mcp wheel 构建成功并包含本地 Cedar 策略。
 
 ## 未验证范围
 
