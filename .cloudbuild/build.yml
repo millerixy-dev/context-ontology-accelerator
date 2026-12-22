@@ -1,4 +1,7 @@
-# CodeArts Repo 默认构建路径 .cloudbuild/build.yml；任务参数 SWR_ORG 为当前区域的目标组织。
+# CodeArts Repo 默认构建路径 .cloudbuild/build.yml；产物镜像推 registry-3rd。
+# 任务参数（参数设置里配置，REGISTRY_PASSWORD 勾选私密）：
+#   REGISTRY_USER / REGISTRY_PASSWORD  registry-3rd 服务账号
+#   REGISTRY_NS                        registry-3rd 目标命名空间（如 azcx_yppt）
 # Smithy 生成物已提交入库（smithy-generated/），CI 不再执行 make generate；
 # CICD 池的 Shell 步骤需要 uv（缺失时经华为云 PyPI 镜像自举）。
 version: 2.0
@@ -52,34 +55,25 @@ steps:
             fi
 
   BUILD:
-    - build_image:
-        name: 构建并推送-coa-serve
+    - sh:
+        name: 构建并推送三个服务镜像到 registry-3rd
         inputs:
-          organization: ${SWR_ORG}
-          image_name: coa-serve
-          image_tag: ${COMMIT_ID}
-          context_path: .
-          dockerfile_path: packages/context-manager/Dockerfile
-          build_args:
-            - name: SERVE_EXTRAS
-              value: lpg-cypher
-            # 基础镜像暂用 Dockerfile 默认值（public.ecr.aws），用于验证池内
-            # dockerd 出口；若被白名单拦截，改回内部仓副本地址并恢复 build_args
-
-    - build_image:
-        name: 构建并推送-coa-ontology-engine
-        inputs:
-          organization: ${SWR_ORG}
-          image_name: coa-ontology-engine
-          image_tag: ${COMMIT_ID}
-          context_path: .
-          dockerfile_path: packages/ontology-engine/Dockerfile
-
-    - build_image:
-        name: 构建并推送-coa-vkg
-        inputs:
-          organization: ${SWR_ORG}
-          image_name: coa-vkg
-          image_tag: ${COMMIT_ID}
-          context_path: packages/vkg
-          dockerfile_path: Dockerfile
+          command: |
+            set -eu
+            cd "$WORKSPACE"
+            REG="registry-3rd.xhszjs.com/${REGISTRY_NS}"
+            TAG="${COMMIT_ID}"
+            echo "${REGISTRY_PASSWORD}" | docker login registry-3rd.xhszjs.com \
+              -u "${REGISTRY_USER}" --password-stdin
+            docker build -f packages/context-manager/Dockerfile \
+              --build-arg SERVE_EXTRAS=lpg-cypher \
+              -t "${REG}/coa-serve:${TAG}" .
+            docker build -f packages/ontology-engine/Dockerfile \
+              -t "${REG}/coa-ontology-engine:${TAG}" .
+            docker build packages/vkg \
+              -t "${REG}/coa-vkg:${TAG}" .
+            docker push "${REG}/coa-serve:${TAG}"
+            docker push "${REG}/coa-ontology-engine:${TAG}"
+            docker push "${REG}/coa-vkg:${TAG}"
+            docker logout registry-3rd.xhszjs.com
+            echo "images: ${REG}/coa-{serve,ontology-engine,vkg}:${TAG}"
