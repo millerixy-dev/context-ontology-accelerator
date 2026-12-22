@@ -30,6 +30,9 @@ steps:
               python3 -m pip install --user "uv==0.13.4" \
                 --index-url https://pypi.org/simple
             export PATH="$HOME/.local/bin:$PATH"
+            # uv 不读 pip.conf；若环境预配了内部索引则透传给 uv
+            INTERNAL_INDEX="$(python3 -m pip config get global.index-url 2>/dev/null || true)"
+            export UV_DEFAULT_INDEX="${UV_DEFAULT_INDEX:-${INTERNAL_INDEX:-}}"
             uv sync --locked --all-packages --extra lpg-cypher --python 3.12
             .venv/bin/ruff format --check .
             .venv/bin/ruff check .
