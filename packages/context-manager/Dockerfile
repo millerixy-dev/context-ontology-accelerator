@@ -76,8 +76,8 @@ COPY packages/mcp-server/src/ /tmp/mcp-server/src/
 # extra only, so a graph-query image is assembled separately from the base one.
 ARG SERVE_EXTRAS=""
 RUN pip install --no-cache-dir uv==0.13.4 && \
-    sed -i '/\[tool.uv.sources\]/,$ d' pyproject.toml && \
-    sed -i '/\[tool.uv.sources\]/,$ d' /tmp/mcp-server/pyproject.toml && \
+    sed -i '/^\[tool\.uv\.sources\]$/,$ d' pyproject.toml && \
+    sed -i '/^\[tool\.uv\.sources\]$/,$ d' /tmp/mcp-server/pyproject.toml && \
     uv pip install --system --python /usr/bin/python3.12 --no-cache --constraint /tmp/constraints.txt \
         ".${SERVE_EXTRAS:+[$SERVE_EXTRAS]}" /tmp/mcp-server/ && \
     rm -rf /tmp/mcp-server/ && \

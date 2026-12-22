@@ -76,7 +76,7 @@ dependencies = [
 # and mapping, graph-source registry). Declared here rather than reached through
 # coa-ontology: Serve must not inherit the modelling engine.
 #
-# This section MUST stay above [tool.uv.sources]: the image build deletes
+# This section MUST stay above the uv workspace sources table: the image build deletes
 # everything from that heading to the end of the file before installing.
 [project.optional-dependencies]
 # The Neo4j driver, at the version VS01 locked. Only an image that enables the
