@@ -1,5 +1,6 @@
 # CodeArts Repo 默认构建路径 .cloudbuild/build.yml；任务参数 SWR_ORG 为当前区域的目标组织。
-# CICD 池的 Shell 步骤环境需要仓库锁定的工具链（.mise.toml）、make 与 uv >= 0.13.4。
+# Smithy 生成物已提交入库（smithy-generated/），CI 不再执行 make generate；
+# CICD 池的 Shell 步骤需要 uv（缺失时经华为云 PyPI 镜像自举）。
 version: 2.0
 env:
   resource:
@@ -17,12 +18,15 @@ steps:
           branch: ${codeBranch}
 
     - sh:
-        name: 生成Smithy模型并验证
+        name: 同步依赖并执行质量门禁
         inputs:
           command: |
             set -eu
             cd "$WORKSPACE"
-            make generate
+            command -v uv >/dev/null 2>&1 || \
+              python3 -m pip install --user "uv==0.13.4" \
+                -i https://mirrors.huaweicloud.com/repository/pypi/simple
+            export PATH="$HOME/.local/bin:$PATH"
             uv sync --locked --all-packages --extra lpg-cypher --python 3.12
             .venv/bin/ruff format --check .
             .venv/bin/ruff check .
