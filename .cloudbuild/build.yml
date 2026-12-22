@@ -28,8 +28,6 @@ steps:
             cd "$WORKSPACE"
             echo "--- CI env diagnostics ---"
             python3 --version && python3 -m pip --version
-            python3 -m pip config list || true
-            env | grep -iE 'proxy|pip_|uv_|index' || true
             echo "--- end diagnostics ---"
             # 门禁尽力而为：私网池可能没有可用 PyPI 索引；拿不到 uv 时跳过门禁，
             # 让流水线继续验证镜像构建。拿到内部镜像地址后恢复为失败即中断。
@@ -55,25 +53,15 @@ steps:
             fi
 
   BUILD:
-    - sh:
-        name: 构建并推送三个服务镜像到 registry-3rd
+    - docker:
+        name: 推送三个服务镜像到registry-3rd
         inputs:
           command: |
-            set -eu
-            cd "$WORKSPACE"
-            REG="registry-3rd.xhszjs.com/${REGISTRY_NS}"
-            TAG="${COMMIT_ID}"
-            echo "${REGISTRY_PASSWORD}" | docker login registry-3rd.xhszjs.com \
-              -u "${REGISTRY_USER}" --password-stdin
-            docker build -f packages/context-manager/Dockerfile \
-              --build-arg SERVE_EXTRAS=lpg-cypher \
-              -t "${REG}/coa-serve:${TAG}" .
-            docker build -f packages/ontology-engine/Dockerfile \
-              -t "${REG}/coa-ontology-engine:${TAG}" .
-            docker build packages/vkg \
-              -t "${REG}/coa-vkg:${TAG}" .
-            docker push "${REG}/coa-serve:${TAG}"
-            docker push "${REG}/coa-ontology-engine:${TAG}"
-            docker push "${REG}/coa-vkg:${TAG}"
+            printf '%s\n' "${REGISTRY_PASSWORD}" | docker login registry-3rd.xhszjs.com --username "${REGISTRY_USER}" --password-stdin
+            docker build -f packages/context-manager/Dockerfile --build-arg SERVE_EXTRAS=lpg-cypher -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-serve:${COMMIT_ID} .
+            docker build -f packages/ontology-engine/Dockerfile -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-ontology-engine:${COMMIT_ID} .
+            docker build -f packages/vkg/Dockerfile -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-vkg:${COMMIT_ID} packages/vkg
+            docker push registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-serve:${COMMIT_ID}
+            docker push registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-ontology-engine:${COMMIT_ID}
+            docker push registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-vkg:${COMMIT_ID}
             docker logout registry-3rd.xhszjs.com
-            echo "images: ${REG}/coa-{serve,ontology-engine,vkg}:${TAG}"
