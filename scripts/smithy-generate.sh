@@ -8,10 +8,16 @@ echo "=== Smithy Code Generation ==="
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODELS_DIR="$REPO_ROOT/models"
+PYTHON_ONLY=false
+case "${1:-}" in
+    "") ;;
+    --python-only) PYTHON_ONLY=true ;;
+    *) echo "Usage: $0 [--python-only]" >&2; exit 2 ;;
+esac
 
 # The TypeScript clients are installed and built with pnpm, after a slow Gradle build. Check for it first:
 # `make setup` runs scripts/install-pnpm.sh, which installs the version .mise.toml pins, before this.
-if ! command -v pnpm >/dev/null 2>&1; then
+if ! "$PYTHON_ONLY" && ! command -v pnpm >/dev/null 2>&1; then
     echo "✗ pnpm is not installed; it builds the generated TypeScript clients."
     echo "  Install the version .mise.toml pins with ./scripts/install-pnpm.sh (or mise install), then rerun."
     exit 1
@@ -69,48 +75,50 @@ cd "$MODELS_DIR"
 PROJ_DIR="build/smithyprojections/models"
 cd "$REPO_ROOT"
 
-# ── Copy TypeScript clients ──────────────────────────────────────────────────
-echo ""
-echo "Copying TypeScript clients..."
+if ! "$PYTHON_ONLY"; then
+    # ── Copy TypeScript clients ──────────────────────────────────────────────────
+    echo ""
+    echo "Copying TypeScript clients..."
 
-for svc in "control-plane-ts:control-plane-typescript-client" "data-layer-ts:data-layer-typescript-client"; do
-    proj="${svc%%:*}"
-    dest="${svc##*:}"
-    src="$MODELS_DIR/$PROJ_DIR/$proj/typescript-client-codegen"
-    if [ ! -d "$src" ]; then
-        echo "✗ TypeScript codegen output not found: $src"
+    for svc in "control-plane-ts:control-plane-typescript-client" "data-layer-ts:data-layer-typescript-client"; do
+        proj="${svc%%:*}"
+        dest="${svc##*:}"
+        src="$MODELS_DIR/$PROJ_DIR/$proj/typescript-client-codegen"
+        if [ ! -d "$src" ]; then
+            echo "✗ TypeScript codegen output not found: $src"
+            exit 1
+        fi
+        cp -r "$src" "$GENERATED_DIR/$dest"
+    done
+
+    echo "✓ TypeScript clients copied"
+
+    # ── Build TypeScript clients ─────────────────────────────────────────────────
+    # The generated package.json uses a yarn: build script; replace it with pnpm runs.
+    # The root frozen-lockfile install matches setup-dev.sh and never rewrites the lockfile.
+    echo ""
+    echo "Building TypeScript clients..."
+
+    for client_dir in "$GENERATED_DIR/control-plane-typescript-client" "$GENERATED_DIR/data-layer-typescript-client"; do
+        # Replace yarn: parallel syntax with sequential pnpm runs
+        sed -i.bak 's|"build": "concurrently.*"|"build": "pnpm run build:cjs \&\& pnpm run build:es \&\& pnpm run build:types"|' "$client_dir/package.json"
+        rm -f "$client_dir/package.json.bak"
+    done
+
+    if ! (cd "$REPO_ROOT" && pnpm install --frozen-lockfile); then
+        echo "✗ Failed to install the workspace from pnpm-lock.yaml"
         exit 1
     fi
-    cp -r "$src" "$GENERATED_DIR/$dest"
-done
 
-echo "✓ TypeScript clients copied"
+    for client_dir in "$GENERATED_DIR/control-plane-typescript-client" "$GENERATED_DIR/data-layer-typescript-client"; do
+        if ! (cd "$client_dir" && pnpm run build); then
+            echo "✗ Failed to build TypeScript client: $client_dir"
+            exit 1
+        fi
+    done
 
-# ── Build TypeScript clients ─────────────────────────────────────────────────
-# The generated package.json uses a yarn: build script; replace it with pnpm runs.
-# The root frozen-lockfile install matches setup-dev.sh and never rewrites the lockfile.
-echo ""
-echo "Building TypeScript clients..."
-
-for client_dir in "$GENERATED_DIR/control-plane-typescript-client" "$GENERATED_DIR/data-layer-typescript-client"; do
-    # Replace yarn: parallel syntax with sequential pnpm runs
-    sed -i.bak 's|"build": "concurrently.*"|"build": "pnpm run build:cjs \&\& pnpm run build:es \&\& pnpm run build:types"|' "$client_dir/package.json"
-    rm -f "$client_dir/package.json.bak"
-done
-
-if ! (cd "$REPO_ROOT" && pnpm install --frozen-lockfile); then
-    echo "✗ Failed to install the workspace from pnpm-lock.yaml"
-    exit 1
+    echo "✓ TypeScript clients built"
 fi
-
-for client_dir in "$GENERATED_DIR/control-plane-typescript-client" "$GENERATED_DIR/data-layer-typescript-client"; do
-    if ! (cd "$client_dir" && pnpm run build); then
-        echo "✗ Failed to build TypeScript client: $client_dir"
-        exit 1
-    fi
-done
-
-echo "✓ TypeScript clients built"
 
 # ── Copy OpenAPI specs ───────────────────────────────────────────────────────
 echo ""
@@ -291,13 +299,17 @@ PYPROJECT
 # Last step on purpose: with `set -e`, any failure above exits before this, so a
 # partial generation is never stamped as current and the next deploy re-runs it
 # (see the Smithy check in preflight-deploy.sh).
-echo "$INPUTS_HASH" > "$GENERATED_DIR/.inputs.sha256"
+if ! "$PYTHON_ONLY"; then
+    echo "$INPUTS_HASH" > "$GENERATED_DIR/.inputs.sha256"
+fi
 
 echo ""
 echo "=== Code generation complete ==="
 echo "Generated artifacts in: $GENERATED_DIR"
-echo "  - control-plane-typescript-client/  → TS client (native Smithy)"
-echo "  - data-layer-typescript-client/     → TS client (native Smithy)"
+if ! "$PYTHON_ONLY"; then
+    echo "  - control-plane-typescript-client/  → TS client (native Smithy)"
+    echo "  - data-layer-typescript-client/     → TS client (native Smithy)"
+fi
 echo "  - openapi/                          → OpenAPI specs"
 echo "  - control-plane-python-server/      → Python server models (Pydantic v2)"
 echo "  - data-layer-python-server/         → Python server models (Pydantic v2)"

@@ -45,8 +45,15 @@
 !packages/ontology-engine/requirements.txt
 !packages/ontology-engine/tests/fixtures/data-catalog/sample_data/
 
-# Allow smithy-generated models
+# Existing consumers copy the locally generated Python package.
 !smithy-generated/control-plane-python-server/
+
+# Allow the Smithy generator inputs for the ontology image.
+!models/
+!scripts/smithy-generate.sh
+!scripts/smithy-fingerprint.sh
+models/.gradle/
+models/build/
 
 # Exclude test artifacts, caches and host build output from allowed dirs.
 # *.egg-info is not just noise: it lands under an allowlisted src/, so a local

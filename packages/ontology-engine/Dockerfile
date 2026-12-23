@@ -9,7 +9,7 @@
 # Egress-controlled CI pools override AMAZONLINUX_IMAGE with the mirrored copy
 # in the tenant SWR (same manifest list, retagged); dev keeps the upstream pin.
 ARG AMAZONLINUX_IMAGE=public.ecr.aws/amazonlinux/amazonlinux:2023-minimal@sha256:fe18d1ee02440b6480eb4a045be052e9aeaf9bf5029368f09d3425ddab2bfa0a
-FROM ${AMAZONLINUX_IMAGE}
+FROM ${AMAZONLINUX_IMAGE} AS runtime-base
 
 # Optional package indexes for isolated build networks.
 ARG PIP_INDEX_URL
@@ -38,6 +38,18 @@ RUN run_rpm_transaction() { \
     ln -sf /usr/bin/pip3.12 /usr/local/bin/pip && \
     dnf clean all && rm -rf /var/cache/dnf
 
+# Generate the Python contracts from the checked-out Smithy source.
+FROM runtime-base AS smithy
+WORKDIR /codegen
+COPY models/ ./models/
+COPY scripts/smithy-generate.sh scripts/smithy-fingerprint.sh ./scripts/
+# The default Gradle distribution redirects to GitHub. Verify the mirror against
+# the official distribution checksum before running the wrapper.
+ARG GRADLE_DISTRIBUTION_URL=https://repo.huaweicloud.com/gradle/gradle-9.4.1-bin.zip
+RUN sed -i "s|^distributionUrl=.*|distributionUrl=$GRADLE_DISTRIBUTION_URL|" models/gradle/wrapper/gradle-wrapper.properties && \
+    ./scripts/smithy-generate.sh --python-only
+
+FROM runtime-base AS runtime
 RUN useradd --no-create-home --shell /bin/false appuser
 
 # Install shared common library
@@ -50,7 +62,7 @@ RUN pip install --no-cache-dir /tmp/model-runtime/ && rm -rf /tmp/model-runtime/
 
 # Install Smithy-generated control-plane server package
 # (provides shared API enums/models — single source of truth for control-plane contracts)
-COPY smithy-generated/control-plane-python-server/ /tmp/control-plane-server/
+COPY --from=smithy /codegen/smithy-generated/control-plane-python-server/ /tmp/control-plane-server/
 RUN pip install --no-cache-dir /tmp/control-plane-server/ && rm -rf /tmp/control-plane-server/
 
 # Install ontology-engine dependencies, then remediate the two packages scanners flag

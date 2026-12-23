@@ -2,7 +2,7 @@
 # 任务参数（参数设置里配置，REGISTRY_PASSWORD 勾选私密）：
 #   REGISTRY_USER / REGISTRY_PASSWORD  registry-3rd 服务账号
 #   REGISTRY_NS                        registry-3rd 目标命名空间（如 azcx_yppt）
-# Smithy 生成物已提交入库（smithy-generated/），CI 不再执行 make generate；
+# ontology-engine Dockerfile 在独立阶段生成 Smithy Python 包。
 # CICD 池的 Shell 步骤需要 uv（缺失时经华为云 PyPI 镜像自举）。
 version: 2.0
 env:
@@ -41,6 +41,7 @@ steps:
               # uv 不读 pip.conf；若环境预配了内部索引则透传给 uv
               INTERNAL_INDEX="$(python3 -m pip config get global.index-url 2>/dev/null || true)"
               export UV_DEFAULT_INDEX="${UV_DEFAULT_INDEX:-${INTERNAL_INDEX:-}}"
+              make generate
               uv sync --locked --all-packages --extra lpg-cypher --python 3.12
               .venv/bin/ruff format --check .
               .venv/bin/ruff check .
