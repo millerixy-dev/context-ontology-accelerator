@@ -28,7 +28,7 @@ import re
 import uuid
 from typing import Any
 
-from coa_ontology.local.control import validate_public_uuid
+from coa_model_runtime.control import validate_public_uuid
 from coa_serve.tier2.cypher import capability as cypher_capability
 from mcp.server.fastmcp import Context
 

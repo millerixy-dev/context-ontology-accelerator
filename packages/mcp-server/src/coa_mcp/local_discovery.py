@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from coa_ontology.local.control import LocalControl, validate_public_uuid
-from coa_ontology.local.jena import CrossDomainGraphError, JenaTransportError, SlotEndpoint, build_jena_adapter
+from coa_model_runtime.control import LocalControl, validate_public_uuid
+from coa_model_runtime.jena import CrossDomainGraphError, JenaTransportError, SlotEndpoint, build_jena_adapter
 
 from .contracts import (
     DescribeSchemaToolResult,

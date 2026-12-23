@@ -111,7 +111,7 @@ USER appuser
 COPY scripts/image_import_check.py /tmp/
 RUN python /tmp/image_import_check.py coa_serve.main coa_mcp.__main__ && \
     if [ "$SERVE_EXTRAS" = "lpg-cypher" ]; then \
-        python -c "from neo4j import GraphDatabase; import coa_mcp.local_query_serve"; \
+        python -c "from neo4j import GraphDatabase; import coa_mcp.local_http.main, coa_mcp.local_query_serve"; \
     fi
 
 # Fail the build if the image's python can import a pip with a vendored SBOM (scripts/pip_sbom_check.py).

@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 from typing import Annotated
 
-from coa_ontology.local.jena import build_jena_adapter
+from coa_model_runtime.jena import build_jena_adapter
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
@@ -19,7 +19,7 @@ from .local_discovery import DISCOVERY_ERRORS, resolve_schema, to_tool_result, v
 
 def build_server(state: Path, namespace_id: str, username: str, password: str) -> FastMCP:
     """Bind a local server to an operator-selected test namespace."""
-    from coa_ontology.local.control import validate_public_uuid
+    from coa_model_runtime.control import validate_public_uuid
 
     validate_public_uuid(namespace_id)
     server = FastMCP("coa-vs01")
@@ -69,7 +69,7 @@ def main() -> None:
     password = os.environ.get("COA_VS01_READER_PASSWORD")
     if not username or not password:
         parser.error("set COA_VS01_READER_USER and COA_VS01_READER_PASSWORD")
-    from coa_ontology.local.control import validate_public_uuid
+    from coa_model_runtime.control import validate_public_uuid
 
     try:
         validate_public_uuid(args.namespace_id)

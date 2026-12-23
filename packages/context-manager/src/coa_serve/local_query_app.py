@@ -37,7 +37,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
-from coa_ontology.local.control import validate_public_uuid
+from coa_model_runtime.control import validate_public_uuid
 from pydantic import ValidationError as PydanticValidationError
 
 from .deadline import Deadline

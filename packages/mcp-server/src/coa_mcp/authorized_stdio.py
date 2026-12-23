@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any
 
-from coa_ontology.local.control import validate_public_uuid
+from coa_model_runtime.control import validate_public_uuid
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
