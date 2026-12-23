@@ -186,7 +186,7 @@ if [ ! -f "$OPENAPI_GEN_JAR" ]; then
         printf 'user = "aws:%s"\n' "$CODEARTIFACT_AUTH_TOKEN" \
             | curl -sfL -K - -o "$OPENAPI_GEN_JAR" "${CODEARTIFACT_MAVEN_URL}${OPENAPI_GEN_PATH}"
     else
-        curl -sfL -o "$OPENAPI_GEN_JAR" "https://repo1.maven.org/maven2/${OPENAPI_GEN_PATH}"
+        curl -sfL -o "$OPENAPI_GEN_JAR" "${SMITHY_MAVEN_MIRROR:-https://repo1.maven.org/maven2}/${OPENAPI_GEN_PATH}"
     fi
     echo "✓ openapi-generator downloaded"
 else

@@ -7,6 +7,7 @@
 // fallback listed after Maven Central would not survive its per-IP rate limits. Unset
 // (local builds, forks) -> the Gradle Plugin Portal and Maven Central, as before.
 pluginManagement {
+    val mirrorUrl = providers.environmentVariable("SMITHY_MAVEN_MIRROR").orNull
     val proxyUrl = providers.environmentVariable("CODEARTIFACT_MAVEN_URL").orNull
     repositories {
         if (proxyUrl != null) {
@@ -17,6 +18,8 @@ pluginManagement {
                     password = providers.environmentVariable("CODEARTIFACT_AUTH_TOKEN").get()
                 }
             }
+        } else if (mirrorUrl != null) {
+            maven { url = uri(mirrorUrl) }
         } else {
             gradlePluginPortal()
         }
@@ -26,6 +29,7 @@ pluginManagement {
 dependencyResolutionManagement {
     // Settings repositories win even if a plugin adds its own to the project.
     repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+    val mirrorUrl = providers.environmentVariable("SMITHY_MAVEN_MIRROR").orNull
     val proxyUrl = providers.environmentVariable("CODEARTIFACT_MAVEN_URL").orNull
     repositories {
         if (proxyUrl != null) {
@@ -36,6 +40,8 @@ dependencyResolutionManagement {
                     password = providers.environmentVariable("CODEARTIFACT_AUTH_TOKEN").get()
                 }
             }
+        } else if (mirrorUrl != null) {
+            maven { url = uri(mirrorUrl) }
         } else {
             mavenCentral()
         }

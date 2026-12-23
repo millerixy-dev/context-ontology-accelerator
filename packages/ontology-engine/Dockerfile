@@ -40,12 +40,15 @@ RUN run_rpm_transaction() { \
 
 # Generate the Python contracts from the checked-out Smithy source.
 FROM runtime-base AS smithy
+RUN dnf --setopt=amazonlinux.timeout=120 install -y --releasever=latest java-21-amazon-corretto-devel && \
+    javac -version && dnf clean all
 WORKDIR /codegen
 COPY models/ ./models/
 COPY scripts/smithy-generate.sh scripts/smithy-fingerprint.sh ./scripts/
 # The default Gradle distribution redirects to GitHub. Verify the mirror against
 # the official distribution checksum before running the wrapper.
 ARG GRADLE_DISTRIBUTION_URL=https://repo.huaweicloud.com/gradle/gradle-9.4.1-bin.zip
+ARG SMITHY_MAVEN_MIRROR=https://repo.huaweicloud.com/repository/maven
 RUN sed -i "s|^distributionUrl=.*|distributionUrl=$GRADLE_DISTRIBUTION_URL|" models/gradle/wrapper/gradle-wrapper.properties && \
     ./scripts/smithy-generate.sh --python-only
 
