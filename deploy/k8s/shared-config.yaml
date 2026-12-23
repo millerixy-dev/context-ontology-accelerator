@@ -1,0 +1,60 @@
+# Shared configuration and credentials for the three coa services.
+# Placeholder values: fill before apply (CI can sed ${...} or use a sealed secret).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coa-config
+  namespace: coa
+data:
+  AWS_REGION: "cn-east-221"
+  # ExtendDB (DynamoDB-compatible) endpoint reachable from inside the cluster.
+  AWS_ENDPOINT_URL_DYNAMODB: "http://extenddb.coa.svc.cluster.local:8000"
+  # OIDC issuer base (Keycloak) as seen from the cluster.
+  COA_KEYCLOAK_BASE: "http://keycloak.coa.svc.cluster.local:8081"
+  # Local query control-plane config; paths point at files mounted from coa-config-files.
+  COA_LOCAL_QUERY_CONFIG: "/etc/coa/local-query-config.json"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coa-config-files
+  namespace: coa
+data:
+  # Content copied from the deployed local-query-config.json; adjust paths to
+  # in-cluster values (stateDir is an emptyDir, registry/grants/proofs are here).
+  local-query-config.json: |
+    {
+      "stateDir": "/var/lib/coa/state",
+      "querySources": { "retail": "s2-neo4j" },
+      "registryPath": "/etc/coa/graph-registry.json",
+      "grantsPath": "/etc/coa/query-grants.json",
+      "activationProofPath": "/etc/coa/activation-proof.json",
+      "queryProofPath": "/etc/coa/query-proof.json"
+    }
+  graph-registry.json: |
+    { "version": 1, "graphs": [ { "domain": "retail", "graph_source": "s2-neo4j", "database": "neo4j", "generation": "s2-batch-001", "uri": "bolt://neo4j.coa.svc.cluster.local:7687", "username": "vs02_query", "password_env": "COA_VS01_GRAPH_PASSWORD", "enabled": true } ] }
+  query-grants.json: |
+    { "version": 1, "revision": 1, "grants": [ { "principal": "vs-auth02-acceptance", "namespace_uuid": "FILL_NAMESPACE_UUID", "actions": ["query"], "resources": ["order_id:O001"], "fields": ["order_id", "order_status"] } ] }
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: coa-secrets
+  namespace: coa
+type: Opaque
+stringData:
+  AWS_ACCESS_KEY_ID: "FILL_EXTENDDB_KEY_ID"
+  AWS_SECRET_ACCESS_KEY: "FILL_EXTENDDB_SECRET"
+  COA_VS01_GRAPH_PASSWORD: "FILL_GRAPH_QUERY_PASSWORD"
+---
+# Pull secret for registry-3rd (namespace-scoped auth). Create once:
+#   kubectl -n coa create secret docker-registry registry-3rd-pull \
+#     --docker-server=registry-3rd.xhszjs.com \
+#     --docker-username=<service-account> --docker-password=<password>
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: coa-runtime
+  namespace: coa
+imagePullSecrets:
+  - name: registry-3rd-pull

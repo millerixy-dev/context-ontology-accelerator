@@ -1,0 +1,59 @@
+# Context Manager / MCP server (image CMD switches via SCL_MCP_MODE).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coa-serve
+  namespace: coa
+  labels: { app: coa-serve }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: coa-serve } }
+  template:
+    metadata: { labels: { app: coa-serve } }
+    spec:
+      serviceAccountName: coa-runtime
+      containers:
+        - name: serve
+          # IMAGE_TAG is replaced by CI with the built commit sha.
+          image: registry-3rd.xhszjs.com/szcx_yypt/coa-serve:IMAGE_TAG
+          ports: [{ containerPort: 8080 }]
+          envFrom:
+            - configMapRef: { name: coa-config }
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: { secretKeyRef: { name: coa-secrets, key: AWS_ACCESS_KEY_ID } }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: coa-secrets, key: AWS_SECRET_ACCESS_KEY } }
+            - name: COA_VS01_GRAPH_PASSWORD
+              valueFrom: { secretKeyRef: { name: coa-secrets, key: COA_VS01_GRAPH_PASSWORD } }
+            # SCL_MCP_MODE=true switches the entrypoint to MCP protocol on :8000.
+            - name: SCL_MCP_MODE
+              value: "false"
+          volumeMounts:
+            - { name: config-files, mountPath: /etc/coa }
+            - { name: state, mountPath: /var/lib/coa/state }
+          readinessProbe:
+            httpGet: { path: /ping, port: 8080 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /ping, port: 8080 }
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+      volumes:
+        - name: config-files
+          configMap: { name: coa-config-files }
+        - name: state
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coa-serve
+  namespace: coa
+spec:
+  selector: { app: coa-serve }
+  ports: [{ name: http, port: 8080, targetPort: 8080 }]

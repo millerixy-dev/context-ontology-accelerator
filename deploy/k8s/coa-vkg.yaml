@@ -1,0 +1,63 @@
+# VKG translation service (Ontop). Needs the mapping/OBDA files as a ConfigMap
+# and the JDBC driver present in the image (/opt/ontop/jdbc).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coa-vkg
+  namespace: coa
+  labels: { app: coa-vkg }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: coa-vkg } }
+  template:
+    metadata: { labels: { app: coa-vkg } }
+    spec:
+      serviceAccountName: coa-runtime
+      containers:
+        - name: vkg
+          image: registry-3rd.xhszjs.com/szcx_yypt/coa-vkg:IMAGE_TAG
+          ports: [{ containerPort: 8080 }]
+          env:
+            - name: COA_VKG_DSN
+              value: "FILL_JDBC_URL e.g. jdbc:postgresql://postgres.coa.svc.cluster.local:5432/retail"
+            - name: COA_VKG_USERNAME
+              value: "FILL_DB_USER"
+            - name: COA_VKG_PASSWORD
+              valueFrom: { secretKeyRef: { name: coa-secrets, key: COA_VKG_DB_PASSWORD } }
+          volumeMounts:
+            - { name: mapping, mountPath: /app/ontology }
+          readinessProbe:
+            httpGet: { path: /health, port: 8080 }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: { path: /health, port: 8080 }
+            initialDelaySeconds: 120
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+      volumes:
+        - name: mapping
+          configMap: { name: coa-vkg-mapping }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coa-vkg
+  namespace: coa
+spec:
+  selector: { app: coa-vkg }
+  ports: [{ name: http, port: 8080, targetPort: 8080 }]
+---
+# Mount your OBDA/mapping properties here (from deploy/vs01 or equivalent).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coa-vkg-mapping
+  namespace: coa
+data:
+  mapping.obda: |
+    FILL_MAPPING_OBDA
+  properties.properties: |
+    FILL_ONTOP_PROPERTIES

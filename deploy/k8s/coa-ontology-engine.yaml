@@ -1,0 +1,41 @@
+# Ontology engine (uvicorn, Smithy control-plane API).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coa-ontology-engine
+  namespace: coa
+  labels: { app: coa-ontology-engine }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: coa-ontology-engine } }
+  template:
+    metadata: { labels: { app: coa-ontology-engine } }
+    spec:
+      serviceAccountName: coa-runtime
+      containers:
+        - name: ontology
+          image: registry-3rd.xhszjs.com/szcx_yypt/coa-ontology-engine:IMAGE_TAG
+          ports: [{ containerPort: 8001 }]
+          env:
+            - name: PORT
+              value: "8001"
+          readinessProbe:
+            httpGet: { path: /, port: 8001 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /, port: 8001 }
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coa-ontology-engine
+  namespace: coa
+spec:
+  selector: { app: coa-ontology-engine }
+  ports: [{ name: http, port: 8001, targetPort: 8001 }]
