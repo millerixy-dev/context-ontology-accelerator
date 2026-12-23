@@ -11,6 +11,10 @@
 ARG AMAZONLINUX_IMAGE=public.ecr.aws/amazonlinux/amazonlinux:2023-minimal@sha256:fe18d1ee02440b6480eb4a045be052e9aeaf9bf5029368f09d3425ddab2bfa0a
 FROM ${AMAZONLINUX_IMAGE}
 
+# Optional package indexes for isolated build networks.
+ARG PIP_INDEX_URL
+ARG UV_DEFAULT_INDEX
+
 WORKDIR /app
 
 # Apply AL2023 security updates on top of the pinned base. shadow-utils provides useradd.
