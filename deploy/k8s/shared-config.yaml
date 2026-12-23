@@ -46,6 +46,9 @@ stringData:
   AWS_ACCESS_KEY_ID: "FILL_EXTENDDB_KEY_ID"
   AWS_SECRET_ACCESS_KEY: "FILL_EXTENDDB_SECRET"
   COA_VS01_GRAPH_PASSWORD: "FILL_GRAPH_QUERY_PASSWORD"
+  NEO4J_AUTH: "neo4j/FILL_NEO4J_ADMIN_PASSWORD"
+  COA_READER_PASSWORD: "FILL_FUSEKI_READER_PASSWORD"
+  COA_DEPLOY_PASSWORD: "FILL_FUSEKI_DEPLOY_PASSWORD"
 ---
 # Pull secret for registry-3rd (namespace-scoped auth). Create once:
 #   kubectl -n coa create secret docker-registry registry-3rd-pull \

@@ -1,0 +1,133 @@
+# Jena Fuseki, two rotatable slots (A=online, B=candidate) mirroring
+# deploy/vs01/compose.yaml. TDB2 must never be opened by two processes, so each
+# slot is a separate single-replica StatefulSet with its own PVC.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fuseki-config
+  namespace: coa
+data:
+  coa-online.ttl: |
+    FILL_ONLINE_CONFIG_TTL
+  coa-deploy.ttl: |
+    FILL_DEPLOY_CONFIG_TTL
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: fuseki-a
+  namespace: coa
+  labels: { app: fuseki, slot: a }
+spec:
+  serviceName: fuseki-a
+  replicas: 1
+  selector: { matchLabels: { app: fuseki, slot: a } }
+  template:
+    metadata: { labels: { app: fuseki, slot: a } }
+    spec:
+      containers:
+        - name: fuseki
+          image: openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
+          command: ["/jena-fuseki/fuseki-server", "--config=/etc/coa-fuseki/coa-online.ttl"]
+          ports: [{ containerPort: 3030 }]
+          env:
+            - { name: OPENMETADATA_EXTENSION_ENABLED, value: "false" }
+            - { name: OPENMETADATA_REASONING_ENABLED, value: "false" }
+            - { name: FUSEKI_UNION_DEFAULT_GRAPH, value: "false" }
+            - { name: FUSEKI_DATASETS, value: "" }
+            - { name: FUSEKI_MANAGE_SHIRO, value: "false" }
+            - { name: FUSEKI_HEAP, value: "2g" }
+            - name: COA_READER_PASSWORD
+              valueFrom: { secretKeyRef: { name: coa-secrets, key: COA_READER_PASSWORD } }
+            - name: COA_DEPLOY_PASSWORD
+              valueFrom: { secretKeyRef: { name: coa-secrets, key: COA_DEPLOY_PASSWORD } }
+          volumeMounts:
+            - { name: tdb, mountPath: /fuseki }
+            - { name: config, mountPath: /etc/coa-fuseki, readOnly: true }
+          readinessProbe:
+            httpGet: { path: /$/ping, port: 3030 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /$/ping, port: 3030 }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 500m, memory: 2Gi }
+            limits: { cpu: "2", memory: 3Gi }
+      volumes:
+        - name: config
+          configMap: { name: fuseki-config }
+  volumeClaimTemplates:
+    - metadata: { name: tdb }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 10Gi } }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: fuseki-b
+  namespace: coa
+  labels: { app: fuseki, slot: b }
+spec:
+  serviceName: fuseki-b
+  replicas: 1
+  selector: { matchLabels: { app: fuseki, slot: b } }
+  template:
+    metadata: { labels: { app: fuseki, slot: b } }
+    spec:
+      containers:
+        - name: fuseki
+          image: openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
+          command: ["/jena-fuseki/fuseki-server", "--config=/etc/coa-fuseki/coa-online.ttl"]
+          ports: [{ containerPort: 3030 }]
+          env:
+            - { name: OPENMETADATA_EXTENSION_ENABLED, value: "false" }
+            - { name: OPENMETADATA_REASONING_ENABLED, value: "false" }
+            - { name: FUSEKI_UNION_DEFAULT_GRAPH, value: "false" }
+            - { name: FUSEKI_DATASETS, value: "" }
+            - { name: FUSEKI_MANAGE_SHIRO, value: "false" }
+            - { name: FUSEKI_HEAP, value: "2g" }
+            - name: COA_READER_PASSWORD
+              valueFrom: { secretKeyRef: { name: coa-secrets, key: COA_READER_PASSWORD } }
+            - name: COA_DEPLOY_PASSWORD
+              valueFrom: { secretKeyRef: { name: coa-secrets, key: COA_DEPLOY_PASSWORD } }
+          volumeMounts:
+            - { name: tdb, mountPath: /fuseki }
+            - { name: config, mountPath: /etc/coa-fuseki, readOnly: true }
+          readinessProbe:
+            httpGet: { path: /$/ping, port: 3030 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /$/ping, port: 3030 }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 500m, memory: 2Gi }
+            limits: { cpu: "2", memory: 3Gi }
+      volumes:
+        - name: config
+          configMap: { name: fuseki-config }
+  volumeClaimTemplates:
+    - metadata: { name: tdb }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 10Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fuseki-a
+  namespace: coa
+spec:
+  selector: { app: fuseki, slot: a }
+  ports: [{ name: http, port: 3030, targetPort: 3030 }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fuseki-b
+  namespace: coa
+spec:
+  selector: { app: fuseki, slot: b }
+  ports: [{ name: http, port: 3030, targetPort: 3030 }]

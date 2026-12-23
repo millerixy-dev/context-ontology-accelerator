@@ -1,0 +1,52 @@
+# Neo4j LPG graph source (Bolt only). Matches deploy/vs01/compose.yaml settings.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: neo4j
+  namespace: coa
+  labels: { app: neo4j }
+spec:
+  serviceName: neo4j
+  replicas: 1
+  selector: { matchLabels: { app: neo4j } }
+  template:
+    metadata: { labels: { app: neo4j } }
+    spec:
+      containers:
+        - name: neo4j
+          image: neo4j:5.26.35-community@sha256:11840c0d05d796e092205eea604aec64d447e3f259fb7bde105d0adc14c8dd4f
+          ports: [{ containerPort: 7687, name: bolt }]
+          env:
+            - name: NEO4J_AUTH
+              valueFrom: { secretKeyRef: { name: coa-secrets, key: NEO4J_AUTH } }
+            - { name: NEO4J_server_http_enabled, value: "false" }
+            - { name: NEO4J_server_https_enabled, value: "false" }
+            - { name: NEO4J_dbms_usage__report_enabled, value: "false" }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          readinessProbe:
+            exec:
+              command: ["cypher-shell", "-u", "neo4j", "-p", "$(NEO4J_AUTH)", "RETURN 1"]
+            periodSeconds: 15
+          livenessProbe:
+            exec:
+              command: ["cypher-shell", "-u", "neo4j", "-p", "$(NEO4J_AUTH)", "RETURN 1"]
+            initialDelaySeconds: 40
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { cpu: "2", memory: 2Gi }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 10Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: neo4j
+  namespace: coa
+spec:
+  selector: { app: neo4j }
+  ports: [{ name: bolt, port: 7687, targetPort: 7687 }]

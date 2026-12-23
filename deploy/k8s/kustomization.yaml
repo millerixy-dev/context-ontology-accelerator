@@ -3,6 +3,9 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - shared-config.yaml
+  - extenddb.yaml
+  - fuseki.yaml
+  - neo4j.yaml
   - coa-serve.yaml
   - coa-ontology-engine.yaml
   - coa-vkg.yaml

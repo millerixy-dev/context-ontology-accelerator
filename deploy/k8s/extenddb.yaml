@@ -1,0 +1,49 @@
+# ExtendDB (DynamoDB-compatible control-plane store).
+# NOTE: image reference is a placeholder — copy the exact image:tag(+digest) from
+# deploy/vs-onto01/compose.yaml / your local `docker ps` (vs-console01-extenddb).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: extenddb
+  namespace: coa
+  labels: { app: extenddb }
+spec:
+  serviceName: extenddb
+  replicas: 1
+  selector: { matchLabels: { app: extenddb } }
+  template:
+    metadata: { labels: { app: extenddb } }
+    spec:
+      containers:
+        - name: extenddb
+          image: FILL_EXTENDDB_IMAGE
+          ports: [{ containerPort: 8000, name: dynamodb }]
+          env:
+            # Placeholder: mirror the env block of deploy/vs-onto01/compose.yaml.
+            - name: DYNAMODB_IN_MEMORY
+              value: "false"
+            - name: DYNAMODB_DELAY_TRANSIENT_STATUSING
+              value: "false"
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/extenddb }
+          readinessProbe:
+            tcpSocket: { port: 8000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 5Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: extenddb
+  namespace: coa
+spec:
+  selector: { app: extenddb }
+  ports: [{ name: dynamodb, port: 8000, targetPort: 8000 }]
