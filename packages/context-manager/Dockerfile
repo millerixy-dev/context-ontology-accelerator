@@ -53,11 +53,10 @@ RUN pip install --no-cache-dir uv==0.13.4 && \
 
 # Install the shared read-only model library (coa-model-runtime). Copied and
 # installed explicitly, like coa-common: it is a workspace package, and the
-# pyproject sed below strips the uv sources table that would otherwise resolve
-# it. The base image gets NO modelling engine and NO graph driver from it.
+# installation ignores workspace sources when resolving the copied package. The base image gets NO modelling engine and NO graph driver from it.
 COPY libs/model-runtime/ /tmp/model-runtime/
 RUN pip install --no-cache-dir uv==0.13.4 && \
-    uv pip install --system --python /usr/bin/python3.12 --no-cache --constraint /tmp/constraints.txt /tmp/model-runtime/ && \
+    uv pip install --system --python /usr/bin/python3.12 --no-cache --no-sources --constraint /tmp/constraints.txt /tmp/model-runtime/ && \
     rm -rf /tmp/model-runtime/ && \
     pip uninstall -y uv && \
     hash -r && ! command -v uv && ! command -v uvx
