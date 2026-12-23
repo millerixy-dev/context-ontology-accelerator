@@ -26,8 +26,13 @@ WORKDIR /app
 # `--releasever=latest` is what makes the upgrade effective: AL2023 locks dnf to
 # the repo snapshot the base image was cut from, so without it a stale pin
 # freezes the OS patch level exactly as it did on the Debian base.
-RUN dnf upgrade -y --releasever=latest && \
-    dnf install -y --releasever=latest python3.12 python3.12-pip java-21-amazon-corretto-headless findutils shadow-utils && \
+# Allow slow transfers from the Amazon Linux CDN and retry failed RPM transactions once.
+RUN run_rpm_transaction() { \
+      dnf --setopt=amazonlinux.timeout=120 "$@" || \
+      (sleep 5 && dnf --setopt=amazonlinux.timeout=120 "$@"); \
+    } && \
+    run_rpm_transaction upgrade -y --releasever=latest && \
+    run_rpm_transaction install -y --releasever=latest python3.12 python3.12-pip java-21-amazon-corretto-headless findutils shadow-utils && \
     ln -sf /usr/bin/python3.12 /usr/local/bin/python && \
     ln -sf /usr/bin/python3.12 /usr/local/bin/python3 && \
     ln -sf /usr/bin/pip3.12 /usr/local/bin/pip && \

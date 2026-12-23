@@ -29,8 +29,13 @@ ARG MAVEN_BASE=https://repo1.maven.org/maven2
 # lower layer that scanners would still attribute to the image.
 COPY requirements.txt /tmp/requirements.txt
 COPY ontop-lib-overrides.sh ontop-lib-overrides.txt /tmp/
-RUN yum install -y --releasever=latest python3.12 python3.12-pip unzip shadow-utils findutils && \
-  yum update -y --security --releasever=latest && \
+# Allow slow transfers from the Amazon Linux CDN and retry failed RPM transactions once.
+RUN run_rpm_transaction() { \
+      yum --setopt=amazonlinux.timeout=120 "$@" || \
+      (sleep 5 && yum --setopt=amazonlinux.timeout=120 "$@"); \
+    } && \
+    run_rpm_transaction install -y --releasever=latest python3.12 python3.12-pip unzip shadow-utils findutils && \
+  run_rpm_transaction update -y --security --releasever=latest && \
   ln -sf /usr/bin/python3.12 /usr/local/bin/python3 && \
   ln -sf /usr/bin/pip3.12 /usr/local/bin/pip3 && \
   python3 --version | grep -q '^Python 3\.12' && \
