@@ -81,12 +81,16 @@ COPY packages/mcp-server/src/ /tmp/mcp-server/src/
 # discovery unaffected. `--build-arg SERVE_EXTRAS=lpg-cypher` adds the driver's
 # extra only, so a graph-query image is assembled separately from the base one.
 ARG SERVE_EXTRAS=""
+# Use the original spaCy release wheel locally when the build network cannot reach GitHub.
+# The dependency's SHA-256 fragment is preserved when rewriting the URL.
+COPY packages/context-manager/vendor/en_core_web_sm-3.8.0-py3-none-any.whl /tmp/
 RUN pip install --no-cache-dir uv==0.13.4 && \
+    sed -i 's|https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3\.8\.0/en_core_web_sm-3\.8\.0-py3-none-any\.whl|file:///tmp/en_core_web_sm-3.8.0-py3-none-any.whl|' pyproject.toml && \
     sed -i '/^\[tool\.uv\.sources\]$/,$ d' pyproject.toml && \
     sed -i '/^\[tool\.uv\.sources\]$/,$ d' /tmp/mcp-server/pyproject.toml && \
     uv pip install --system --python /usr/bin/python3.12 --no-cache --constraint /tmp/constraints.txt \
         ".${SERVE_EXTRAS:+[$SERVE_EXTRAS]}" /tmp/mcp-server/ && \
-    rm -rf /tmp/mcp-server/ && \
+    rm -rf /tmp/mcp-server/ /tmp/en_core_web_sm-3.8.0-py3-none-any.whl && \
     pip install --no-cache-dir -c /tmp/constraints.txt --upgrade "setuptools>=84.2.1" && \
     pip uninstall -y msgpack && \
     python -c "import os, shutil, spacy; d = os.path.join(os.path.dirname(spacy.__file__), 'tests'); shutil.rmtree(d); assert not os.path.exists(d)" && \
