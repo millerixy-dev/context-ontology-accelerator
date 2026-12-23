@@ -17,7 +17,7 @@ ARG ONTOP_SHA256=430dff312e68e8ad41d26e6113160ca2365c28c4fe911926193000a33299458
 ARG H2_VERSION=2.2.224
 ARG H2_SHA256=b9d8f19358ada82a4f6eb5b174c6cfe320a375b5a9cb5a4fe456d623e6e55497
 # Maven repository the Ontop JAR overrides are fetched from (sha256-pinned either way).
-ARG MAVEN_BASE=https://repo1.maven.org/maven2
+ARG MAVEN_BASE=https://repo.huaweicloud.com/repository/maven
 
 # Install dependencies and Ontop CLI.
 # translate-server.py and the aws CLI run on python3.12 from the AL2023 repos, not
@@ -30,6 +30,7 @@ ARG MAVEN_BASE=https://repo1.maven.org/maven2
 # Jackson/Guava JARs for the patched versions pinned in ontop-lib-overrides.txt.
 # It runs in this same layer as the unzip so the replaced JARs never reach a
 # lower layer that scanners would still attribute to the image.
+COPY vendor/ontop-cli-${ONTOP_VERSION}.zip /tmp/ontop.zip
 COPY requirements.txt /tmp/requirements.txt
 COPY ontop-lib-overrides.sh ontop-lib-overrides.txt /tmp/
 # Allow slow transfers from the Amazon Linux CDN and retry failed RPM transactions once.
@@ -43,8 +44,6 @@ RUN run_rpm_transaction() { \
   ln -sf /usr/bin/pip3.12 /usr/local/bin/pip3 && \
   python3 --version | grep -q '^Python 3\.12' && \
   pip3 install --no-cache-dir -r /tmp/requirements.txt && \
-  curl -fsSL "https://github.com/ontop/ontop/releases/download/ontop-${ONTOP_VERSION}/ontop-cli-${ONTOP_VERSION}.zip" \
-  -o /tmp/ontop.zip && \
   echo "${ONTOP_SHA256}  /tmp/ontop.zip" | sha256sum -c - && \
   unzip /tmp/ontop.zip -d /opt/ontop && \
   rm /tmp/ontop.zip && \
@@ -52,7 +51,7 @@ RUN run_rpm_transaction() { \
   rm /tmp/ontop-lib-overrides.sh /tmp/ontop-lib-overrides.txt && \
   chmod +x /opt/ontop/ontop && \
   mkdir -p /opt/ontop/jdbc && \
-  curl -fsSL "https://repo1.maven.org/maven2/com/h2database/h2/${H2_VERSION}/h2-${H2_VERSION}.jar" \
+  curl -fsSL "${MAVEN_BASE}/com/h2database/h2/${H2_VERSION}/h2-${H2_VERSION}.jar" \
   -o /opt/ontop/jdbc/h2-${H2_VERSION}.jar && \
   echo "${H2_SHA256}  /opt/ontop/jdbc/h2-${H2_VERSION}.jar" | sha256sum -c - && \
   yum clean all && rm -rf /var/cache/yum
