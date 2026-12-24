@@ -19,6 +19,7 @@ import importlib.util
 import os
 import sys
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -322,3 +323,38 @@ def test_missing_source_fails_the_job(tables: Any) -> None:
     assert worker.poll_and_dispatch() is True
 
     assert _scan_job_row(tables)["status"] == "FAILED"
+
+
+def test_second_worker_cannot_claim_a_fresh_job(tables: Any) -> None:
+    """Polling is not claiming: two workers see one unfinished job, one wins."""
+    _seed_scan_job(tables)
+    _seed_source(tables)
+    first = _make_worker(tables, Recorder().discovery, Recorder().enrichment)
+    second = _make_worker(tables, Recorder().discovery, Recorder().enrichment)
+
+    assert first._claim(_scan_job_row(tables)) is True
+    assert second._claim(_scan_job_row(tables)) is False
+    row = _scan_job_row(tables)
+    assert row["claimedBy"] == first._worker_id
+    assert row["claimedAt"]
+
+    # The loser's poll skips the claimed job instead of running it again.
+    assert second.poll_and_dispatch() is False
+
+
+def test_stale_claim_is_taken_over(tables: Any) -> None:
+    """A claim older than CLAIM_STALE_SECONDS is a worker that died mid-scan."""
+    _seed_scan_job(tables)
+    _seed_source(tables)
+    dead = _make_worker(tables, Recorder().discovery, Recorder().enrichment)
+    assert dead._claim(_scan_job_row(tables)) is True
+    stale_at = (datetime.now(UTC) - timedelta(seconds=_mod.CLAIM_STALE_SECONDS + 60)).isoformat()
+    tables.Table("test-scan-jobs").update_item(
+        Key=SCAN_JOB_KEY,
+        UpdateExpression="SET claimedAt = :old",
+        ExpressionAttributeValues={":old": stale_at},
+    )
+
+    takeover = _make_worker(tables, Recorder().discovery, Recorder().enrichment)
+    assert takeover._claim(_scan_job_row(tables)) is True
+    assert _scan_job_row(tables)["claimedBy"] == takeover._worker_id

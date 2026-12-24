@@ -49,6 +49,8 @@
 
 原生状态机除了调用处理器，还负责扫描任务记录的状态写入（`sources-stack.ts` 的 `makeDbStatusUpdate`：`DISCOVERING`、`ENRICHING`、`COMPLETED`，失败链为 `FAILED`）；处理器自身不写扫描任务状态。工作进程按同一顺序补上这些状态写入，并以原生 `SourceStatus` 与错误链语义落终态：发现或"无富化"推进失败时，扫描任务记录写 `FAILED` 与客户端可读的 `errorMessage`，数据源行按处理器的失败路径落 `SCAN_FAILED`。联邦步骤（Athena 联邦目录）不在装配范围（见 Non-Goals），工作进程不执行它，`queryable` 保持原生 JDBC 数据源在联邦前的 `false`。
 
+SQS 对每个任务只投递一次；轮询没有这种投递保证，工作进程在处理前以条件写认领任务（扫描任务行上的 `claimedBy`/`claimedAt`）：多个本机工作进程并发轮询同一张表时，恰好一个进程赢得认领，其余进程跳过该任务；超过 `SCAN_WORKER_CLAIM_STALE_SECONDS` 的认领视为工作进程中途退出，由下一个轮询进程接管，对应 SQS 的可见性超时。没有认领时，同一任务会被每个并发工作进程各执行一遍，发现处理器按执行次数重复写入同名表资产。
+
 - **理由**：发现步骤本来就是进程内调用，Step Functions 只负责调度；工作进程复用原生处理器可保证表记录布局与状态流转一致，避免实现 SQS 的 XML 协议兼容服务。
 - **备选**：实现 SQS 协议兼容端点并由工作进程消费队列——协议复杂度高，且 Step Functions 的调度逻辑仍需另行替代，收益不足，否决。
 - **富化**：本机装配仅支持 `metadataEnrichmentEnabled=false`。发现完成后由工作进程按原生"无富化"分支把数据源推进到待评审；该分支位于未修改的 `enrichment_handler.handler` 起始处（`packages/sources/src/coa_sources/database/pipeline/enrichment_handler.py:147` 前后）：原生富化任务先读数据源行，`metadataEnrichmentEnabled=false` 时直接把状态写为终态（首扫为 `PENDING_REVIEW`，重扫视 `RESCAN_REVIEW_NEEDED` 为 `RESCAN_REVIEW` 或 `APPROVED`）后返回，不触达 Bedrock。工作进程以环境变量装配该处理器并调用它，"无富化"分支因此原样生效；`metadataEnrichmentEnabled=true` 的任务按本机装配约束拒绝执行，按原生失败链落 `SCAN_FAILED`/`FAILED` 与明确错误信息，而不是发起任何富化调用。

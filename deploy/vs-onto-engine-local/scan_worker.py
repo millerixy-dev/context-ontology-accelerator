@@ -24,6 +24,14 @@ native failure chain — no Bedrock call, no enrichment import.
 DynamoDB access goes through the ambient endpoint chain
 (``AWS_ENDPOINT_URL_DYNAMODB``), exactly like the native handlers'
 ``DynamoDBDAO``. Binds nothing; this is a polling loop, logs carry ids only.
+
+SQS delivers each scan job once; this polling loop has no such delivery
+guarantee, so a job is claimed with a conditional write before processing
+(``claimedBy``/``claimedAt`` on the scan-job row): with several worker
+processes polling the same table, exactly one wins the claim and the others
+skip to the next job. A claim older than ``CLAIM_STALE_SECONDS`` belongs to
+a worker that died mid-scan and is taken over, mirroring SQS's visibility
+timeout.
 """
 
 from __future__ import annotations
@@ -35,13 +43,15 @@ import time
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import boto3
+from botocore.exceptions import ClientError
 
 POLL_INTERVAL_SECONDS = float(os.getenv("SCAN_WORKER_POLL_INTERVAL", "3"))
 AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
+CLAIM_STALE_SECONDS = int(os.getenv("SCAN_WORKER_CLAIM_STALE_SECONDS", "180"))
 
 # Native schema field names (coa_sources.database.rescan_backup and
 # sources_handler._PRE_SCAN_STATUS_FIELD); kept as literals so importing this
@@ -78,6 +88,7 @@ class ScanWorker:
         self._enrichment = enrichment
         self._in_flight: dict[str, float] = {}
         self._lock = threading.Lock()
+        self._worker_id = f"worker-{uuid.uuid4()}"
 
     def poll_and_dispatch(self) -> bool:
         """Scan once for claimable jobs and process at most one; True when one ran."""
@@ -88,9 +99,38 @@ class ScanWorker:
             key_str = f"{item['PK']}#{item['SK']}"
             if key_str in in_flight:
                 continue
+            if not self._claim(item):
+                continue
             self._process(item)
             return True
         return False
+
+    def _claim(self, scan_job: dict[str, Any]) -> bool:
+        """Atomically take one unfinished job, or report that another worker has it.
+
+        The claimable read is not a claim: several worker processes poll the
+        same table, so only the conditional write below — one winner per
+        job — keeps a scan from running once per process and writing
+        duplicated table assets. A claim past ``CLAIM_STALE_SECONDS`` is a
+        worker that died mid-scan and is taken over.
+        """
+        now = datetime.now(UTC)
+        try:
+            self._scan_jobs.update_item(
+                Key={"PK": str(scan_job["PK"]), "SK": str(scan_job["SK"])},
+                UpdateExpression="SET claimedBy = :me, claimedAt = :now",
+                ConditionExpression="attribute_not_exists(claimedBy) OR claimedAt <= :stale",
+                ExpressionAttributeValues={
+                    ":me": self._worker_id,
+                    ":now": now.isoformat(),
+                    ":stale": (now - timedelta(seconds=CLAIM_STALE_SECONDS)).isoformat(),
+                },
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise
+        return True
 
     def run_forever(self) -> None:
         """Poll until interrupted; the assembly's scan-worker process entry."""
