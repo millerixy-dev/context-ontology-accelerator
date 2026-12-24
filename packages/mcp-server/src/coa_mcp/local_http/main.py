@@ -28,12 +28,8 @@ from urllib.parse import urlparse
 import uvicorn
 
 from ..clients.local_serve import LocalServeClient, validate_loopback_endpoint
-from ..local_auth.cli import _binding_dao
 from ..local_auth.endpoint import EndpointConfig, from_process_env, install
-from ..local_auth.oidc_binding import BindingStore
-from ..local_auth.oidc_config import load_trusted_config
-from ..local_auth.oidc_identity import OidcIdentityProvider
-from ..local_auth.oidc_token import LocalAccessTokenValidator
+from ..local_auth.http_identity import build_http_identity
 from ..local_auth.runtime import build_service
 from .audit import FileAuditSink, LoggerAuditSink
 from .guard import LOOPBACK_HOSTS, GuardMiddleware, is_loopback_host
@@ -55,6 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="explicit port for the /mcp endpoint")
     parser.add_argument("--oidc-config", type=Path, default=None, help="trusted issuer/client configuration file")
     parser.add_argument("--trust-config", type=Path, default=None, help="trusted local principal configuration file")
+    parser.add_argument("--test-accounts", type=Path, help="loopback fixed test credential file")
     parser.add_argument("--state", type=Path, default=None, help="existing model state directory with control.sqlite3")
     parser.add_argument(
         "--allowed-origin",
@@ -142,12 +139,14 @@ def build_runtime(args: argparse.Namespace) -> tuple[LocalHttpFastMCP, GuardMidd
     # Controlled endpoint environment first: later DAO and SDK construction
     # reads the installed, fail-fast configuration.
     _endpoint_config()
-    trusted = load_trusted_config(args.oidc_config)
-
     requested_clients = frozenset(args.mcp_allowed_clients or [DEFAULT_MCP_ALLOWED_CLIENT])
-    unknown_clients = requested_clients - trusted.client_ids()
-    if unknown_clients:
-        raise ValueError(f"MCP clients not registered in the trusted OIDC config: {sorted(unknown_clients)}")
+    validator, identity_provider_factory = build_http_identity(
+        oidc_config=args.oidc_config,
+        trust_config=args.trust_config,
+        test_accounts=args.test_accounts,
+        allowed_clients=requested_clients,
+        check_oidc_clients=True,
+    )
 
     extra_origins = tuple(_validate_extra_origin(value) for value in args.allowed_origins)
     audit_sink = FileAuditSink(args.audit_jsonl) if args.audit_jsonl else LoggerAuditSink()
@@ -161,15 +160,8 @@ def build_runtime(args: argparse.Namespace) -> tuple[LocalHttpFastMCP, GuardMidd
         endpoint = validate_loopback_endpoint(args.query_endpoint)
         query_client = LocalServeClient(endpoint=endpoint, timeout_s=max(1.0, args.query_timeout))
 
-    def identity_provider_factory() -> OidcIdentityProvider:
-        """One provider per request, each resolving through a fresh binding store."""
-        return OidcIdentityProvider(
-            binding_store_factory=lambda: BindingStore(_binding_dao(from_process_env())),
-            identity_config_path=args.trust_config,
-        )
-
     deps = ServerDeps(
-        validator=LocalAccessTokenValidator(trusted),
+        validator=validator,
         identity_provider_factory=identity_provider_factory,
         service_factory=build_service,
         state_dir=state_dir,
@@ -189,11 +181,10 @@ def main(argv: list[str] | None = None) -> None:
     """Validate all trusted inputs, then serve /mcp on the loopback port."""
     parser = build_parser()
     args = parser.parse_args(argv)
-    for required in ("oidc_config", "trust_config", "state"):
-        if getattr(args, required) is None:
-            parser.error(f"--{required.replace('_', '-')} is required")
-    if args.trust_config is not None and not args.trust_config.is_file():
-        parser.error(f"trust config file does not exist: {args.trust_config}")
+    required = ("oidc_config", "trust_config", "state") if args.test_accounts is None else ("state",)
+    for name in required:
+        if getattr(args, name) is None:
+            parser.error(f"--{name.replace('_', '-')} is required")
 
     try:
         _mcp, guard = build_runtime(args)

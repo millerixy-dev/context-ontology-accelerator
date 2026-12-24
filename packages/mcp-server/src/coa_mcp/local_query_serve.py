@@ -45,13 +45,11 @@ from coa_serve.local_serve import (
     load_local_query_config,
 )
 
-from .local_auth.cli import _binding_dao
 from .local_auth.endpoint import EndpointConfig, from_process_env, install
+from .local_auth.http_identity import build_http_identity
 from .local_auth.identity import IdentityUnavailableError
-from .local_auth.oidc_binding import BindingStore
-from .local_auth.oidc_config import load_trusted_config
-from .local_auth.oidc_identity import IdentityDeniedError, OidcIdentityProvider, OidcIdentityUnavailableError
-from .local_auth.oidc_token import LocalAccessTokenValidator, LocalOidcDependencyError, LocalOidcError
+from .local_auth.oidc_identity import IdentityDeniedError, OidcIdentityUnavailableError
+from .local_auth.oidc_token import LocalOidcDependencyError, LocalOidcError
 from .local_auth.runtime import build_service
 from .local_http.guard import is_loopback_host
 
@@ -73,8 +71,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="explicit port for the /invoke endpoint")
     parser.add_argument("--config", type=Path, required=True, help="local query configuration file (paths and sources)")
-    parser.add_argument("--oidc-config", type=Path, required=True, help="trusted issuer/client configuration file")
-    parser.add_argument("--trust-config", type=Path, required=True, help="trusted local principal configuration file")
+    parser.add_argument("--oidc-config", type=Path, help="trusted issuer/client configuration file")
+    parser.add_argument("--trust-config", type=Path, help="trusted local principal configuration file")
+    parser.add_argument("--test-accounts", type=Path, help="loopback fixed test credential file")
     parser.add_argument(
         "--allowed-client",
         action="append",
@@ -172,13 +171,14 @@ def build_runtime(args: argparse.Namespace) -> LocalQueryServeApp:
     """Assemble the guarded Serve app from validated inputs (no port bound yet)."""
     host = _validate_loopback_host(args.host)
     config = load_local_query_config(args.config)
-    trusted = load_trusted_config(args.oidc_config)
-    if args.trust_config is not None and not args.trust_config.is_file():
-        raise ValueError("trust config file does not exist")
-
-    # Controlled endpoint environment first: later binding DAO construction
-    # reads the installed, fail-fast configuration.
     _endpoint_config()
+    requested_clients = frozenset(args.allowed_clients or [DEFAULT_ALLOWED_CLIENT])
+    validator, identity_provider_factory = build_http_identity(
+        oidc_config=args.oidc_config,
+        trust_config=args.trust_config,
+        test_accounts=args.test_accounts,
+        allowed_clients=requested_clients,
+    )
 
     sink = JsonlAuditSink(args.audit_jsonl) if args.audit_jsonl else None
 
@@ -193,19 +193,9 @@ def build_runtime(args: argparse.Namespace) -> LocalQueryServeApp:
         executor_factory=bound_executor_factory(executor),
     )
 
-    def identity_provider_factory() -> _AdmittedIdentityProvider:
-        """One provider per request, each resolving through a fresh binding store."""
-        return _AdmittedIdentityProvider(
-            OidcIdentityProvider(
-                binding_store_factory=lambda: BindingStore(_binding_dao(from_process_env())),
-                identity_config_path=args.trust_config,
-            )
-        )
-
-    requested_clients = frozenset(args.allowed_clients or [DEFAULT_ALLOWED_CLIENT])
     deps = LocalQueryServeDeps(
-        validator=_AdmittedValidator(LocalAccessTokenValidator(trusted)),
-        identity_provider_factory=identity_provider_factory,
+        validator=_AdmittedValidator(validator),
+        identity_provider_factory=lambda: _AdmittedIdentityProvider(identity_provider_factory()),
         authorization_service_factory=build_service,
         orchestrator=orchestrator,
         executor=ThreadPoolExecutor(max_workers=max(1, args.max_workers), thread_name_prefix="coa-local-query"),
