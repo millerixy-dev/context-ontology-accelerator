@@ -13,7 +13,7 @@
 #### Scenario: 创建 JDBC 数据源
 
 - **WHEN** 已获准用户在 Namespaces 中对已登记的 Namespace 提交合法的 `jdbcConfiguration`
-- **THEN** 接口返回 201 与实际的数据源标识，记录保存引擎、连接参数与凭据引用，状态进入扫描中
+- **THEN** 接口按原生 `CreateSource` 语义返回 202 与实际的数据源标识，记录保存引擎、连接参数与凭据引用，状态进入扫描中
 - **AND** 响应结构与原生 `CreateSource` 输出一致
 
 #### Scenario: 非法配置按原生语义拒绝

@@ -356,6 +356,26 @@ else
   CP_ENV=()
 fi
 
+# vs-jdbc-source-local sources group (task 3.2): OFF by default — without
+# VS_ONTO_ENGINE_SOURCES_ROUTES=1 the entry never binds the native sources
+# templates. When enabled it passes the sources handler's module-level env
+# (its tables and bucket live on the same ExtendDB/SeaweedFS as the rest of
+# the assembly). SCAN_QUEUE_URL stays unset, so scan enqueues are record-only
+# until the scan worker task lands; Secrets Manager/STS pointing rides on the
+# SECRETS_ENV block below and must be running before sources calls.
+if [ "${VS_ONTO_ENGINE_SOURCES_ROUTES:-}" = "1" ]; then
+  SOURCES_ENV=(
+    SOURCES_ROUTES=1
+    SOURCES_TABLE=vs-onto-engine-local-sources
+    SOURCE_SCAN_JOBS_TABLE=vs-onto-engine-local-source-scan-jobs
+    NAMESPACES_TABLE=vs-onto-engine-local-namespaces
+    IDEMPOTENCY_TABLE=vs-onto-engine-local-idempotency
+    BUCKET_NAME="$S3_BUCKET"
+  )
+else
+  SOURCES_ENV=()
+fi
+
 cmd_authz_seed() {
   # tasks 1.3/1.4 configuration step: native authorization tables on ExtendDB
   # + Keycloak fixtures, verified via PrincipalIndex read-back.
@@ -447,6 +467,9 @@ cmd_entry() {
   # the native control-plane route group (namespaces/roles/grants/principals)
   # and the in-process DataZone/SSM compat listener. Without it the entry is
   # byte-for-byte the ontology-only assembly.
+  # vs-jdbc-source-local: pass VS_ONTO_ENGINE_SOURCES_ROUTES=1 to also bind
+  # the native sources route group (data sources). Credentials resolution on
+  # the create path needs the secrets endpoint started first (secrets).
   env "${EXTENDDB_ENV[@]}" \
   JWKS_ISSUER="http://127.0.0.1:8081/realms/coa-local-test" \
   JWKS_URI="http://127.0.0.1:8081/realms/coa-local-test/protocol/openid-connect/certs" \
@@ -465,6 +488,7 @@ cmd_entry() {
   LOG_LEVEL=INFO \
   ${CP_ENV[@]:+"${CP_ENV[@]}"} \
   ${SECRETS_ENV[@]:+"${SECRETS_ENV[@]}"} \
+  ${SOURCES_ENV[@]:+"${SOURCES_ENV[@]}"} \
   uv run python "$DEPLOY_DIR/api_entry.py"
 }
 
@@ -487,6 +511,16 @@ cmd_secrets_cases() {
   # no-secret) plus the STS-resolved deployment account.
   env "${EXTENDDB_ENV[@]}" \
   uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_secrets_binding.py"
+}
+
+cmd_sources_cases() {
+  # vs-jdbc-source-local tasks 3.1/3.3: route-group matrix (each gate
+  # combination spawns its own entry process) and unauthorized-access cases,
+  # with real Keycloak logins and ExtendDB tables behind them.
+  env "${EXTENDDB_ENV[@]}" \
+  COA_KEYCLOAK_BASE="http://127.0.0.1:8081" \
+  COA_ONTO_LOCAL_TEST_PASSWORD="$COA_ONTO_LOCAL_TEST_PASSWORD" \
+  uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_sources_api.py"
 }
 
 cmd_api_cases() {
@@ -626,6 +660,7 @@ case "${1:-}" in
   jdbc-credentials) cmd_jdbc_credentials ;;
   secrets) cmd_secrets ;;
   secrets-cases) cmd_secrets_cases ;;
+  sources-cases) cmd_sources_cases ;;
   engine) cmd_engine ;;
   entry) cmd_entry ;;
   api-cases) cmd_api_cases ;;
@@ -638,5 +673,5 @@ case "${1:-}" in
   events-cases) cmd_events_cases ;;
   vector-cases) cmd_vector_cases ;;
   sources-ddb-cases) cmd_sources_ddb_cases ;;
-  *) fail "usage: vs-onto-engine-local.sh <up [--vector]|down|status|env|authz-seed|cp-seed|authz-env|engine|entry|api-cases|dynamo-cases|storage-cases|events-cases|vector-cases|sources-ddb-cases>" ;;
+  *) fail "usage: vs-onto-engine-local.sh <up [--vector]|down|status|env|authz-seed|cp-seed|authz-env|engine|entry|api-cases|dynamo-cases|storage-cases|events-cases|vector-cases|sources-ddb-cases|secrets-cases|sources-cases>" ;;
 esac

@@ -202,7 +202,7 @@ sequenceDiagram
     SE-->>SH: 标签
     SH->>DB: 写入数据源记录与扫描任务(IN_PROGRESS)
     Note over SH: 未设置 SCAN_QUEUE_URL，不入队
-    SH-->>U: 201 CreateSource 输出
+    SH-->>U: 202 CreateSource 输出(原生为受理语义: 异步扫描已登记)
 
     loop 轮询
         W->>DB: 读取未完成的扫描任务
