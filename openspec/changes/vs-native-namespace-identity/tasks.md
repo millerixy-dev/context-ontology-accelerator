@@ -26,7 +26,7 @@
 
 - [x] 5.1 在原生 UI 新建的 UUID 上进入原生本体页面，经现有只读本体 API 核对新域识别与未发布状态，并用第二域验证访问权限隔离。确认无需额外 seed、`coa-local-api` 登记或第二套生命周期状态；新域完整发布部署、真实 Scan 和 VKG 翻译另行验证，前序本体生命周期验收范围保持不变。
 - [x] 5.2 保留原生表与 PostgreSQL 持久数据，正常重启现有控制面及无状态兼容入口，从原生 UI 确认两个新域的 UUID、名称、语言、状态、Owner、项目引用与人员授权保持一致，仍可打开原生本体页面。检查实际原生错误响应不会被当作成功；实际遇到不完整域时记录并停止使用。记录受测流程网络目的地和服务身份，确认无 AWS 托管端点、STS 或 IMDS 访问；浏览器阻断时对应任务保持未通过。
-- [ ] 5.3 关闭新增控制面路由组和专属兼容端点装配，验证前序原生本体入口、原生默认 AWS 入口和既有 `coa-local-api` 回归。逐路径核对受保护原生代码、Smithy、Cedar、Web 和默认配置零新增差异，保留自托管持久数据；汇总一期演示证据及未验证范围，运行 `pnpm exec openspec validate vs-native-namespace-identity --strict`。
+- [x] 5.3 关闭新增控制面路由组和专属兼容端点装配，验证前序原生本体入口、原生默认 AWS 入口和既有 `coa-local-api` 回归。逐路径核对受保护原生代码、Smithy、Cedar、Web 和默认配置零新增差异，保留自托管持久数据；汇总一期演示证据及未验证范围，运行 `pnpm exec openspec validate vs-native-namespace-identity --strict`。
 
 ## Workflow follow-up
 
