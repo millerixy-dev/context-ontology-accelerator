@@ -9,6 +9,7 @@
 - 原生 JDBC 链路的 AWS 耦合点有三处：创建与发现时通过 Secrets Manager 读取凭据并校验凭据与 Namespace 的标签绑定（`database_routes.py:239`、`connectors/jdbc.py:614`）；创建后向 SQS 入队，由 Step Functions 状态机调度发现与富化；富化依赖 Bedrock 与 ECS。schema 发现本身（`JdbcConnector.discover_metadata` 与 `dialects.py`）是进程内纯逻辑，仅依赖驱动和凭据输入。
 - 引擎读取目录的原生路径是 `CATALOG_SOURCE` 默认值 `http` 下的 `GET {DATA_CATALOG_URL}/api/v1/catalogs/{datasourceId}`（`induce_catalog.py:284`），目录结构为 `datasourceId`、`sourceType`、`databases[].tables[].columns[]`；本机目前只通过 `-mock` 标识读取内置夹具。
 - 本机已有 ExtendDB（DynamoDB 兼容，:18080）、S3 兼容服务与 EventBridge 端点，原生客户端通过 `AWS_ENDPOINT_URL_*` 指向它们。
+- 原生发现的表记录不是写进 DynamoDB：`discovery_handler` 调用 `metadata_writer.write_to_datazone`，经 `coa_common.metadata_store.SMUSClient`（普通 boto3 `datazone` 客户端）把每张表写成 DataZone 资产（`Search`/`CreateAsset`/`CreateAssetRevision`），原生表列表、详情、评审与元数据更新路由也从同一协议读回（`database_routes._handle_list_tables` 等）；命名空间服务对同一客户端发起 `CreateProject` 等项目操作。（实施核实，见决策 6。）
 
 ## Goals / Non-Goals
 
@@ -16,7 +17,7 @@
 
 - 原生 Web、Smithy 契约、`packages/sources` 与 `packages/ontology-engine` 源码零改动；全部扩展位于 `deploy/vs-onto-engine-local/` 与启动脚本。
 - 复用原生 JDBC 连接器、方言、表评审与状态枚举，不重新实现发现逻辑。
-- 新增的每项装配（路由组、凭据端点、扫描工作进程、数据目录、PostgreSQL 容器）都能独立关闭。
+- 新增的每项装配（路由组、凭据端点、表记录协议端点、扫描工作进程、数据目录、PostgreSQL 容器）都能独立关闭。
 
 **Non-Goals:**
 
@@ -46,9 +47,11 @@
 
 新增 `deploy/vs-onto-engine-local/scan_worker.py`，轮询本机扫描任务表中未完成的任务，按原生状态机发现步骤所传的事件结构构造事件，调用未修改的 `coa_sources.database.pipeline.discovery_handler.handler`，由它完成连接、发现、表记录写入与状态推进。入口进程不设置 `SCAN_QUEUE_URL`，因此原生处理器只写入扫描任务记录而不入队。
 
+原生状态机除了调用处理器，还负责扫描任务记录的状态写入（`sources-stack.ts` 的 `makeDbStatusUpdate`：`DISCOVERING`、`ENRICHING`、`COMPLETED`，失败链为 `FAILED`）；处理器自身不写扫描任务状态。工作进程按同一顺序补上这些状态写入，并以原生 `SourceStatus` 与错误链语义落终态：发现或"无富化"推进失败时，扫描任务记录写 `FAILED` 与客户端可读的 `errorMessage`，数据源行按处理器的失败路径落 `SCAN_FAILED`。联邦步骤（Athena 联邦目录）不在装配范围（见 Non-Goals），工作进程不执行它，`queryable` 保持原生 JDBC 数据源在联邦前的 `false`。
+
 - **理由**：发现步骤本来就是进程内调用，Step Functions 只负责调度；工作进程复用原生处理器可保证表记录布局与状态流转一致，避免实现 SQS 的 XML 协议兼容服务。
 - **备选**：实现 SQS 协议兼容端点并由工作进程消费队列——协议复杂度高，且 Step Functions 的调度逻辑仍需另行替代，收益不足，否决。
-- **富化**：本机装配仅支持 `metadataEnrichmentEnabled=false`。发现完成后由工作进程按原生"无富化"分支把数据源推进到待评审；该分支在原生代码中的具体位置在实施时核实并写入验收记录。
+- **富化**：本机装配仅支持 `metadataEnrichmentEnabled=false`。发现完成后由工作进程按原生"无富化"分支把数据源推进到待评审；该分支位于未修改的 `enrichment_handler.handler` 起始处（`packages/sources/src/coa_sources/database/pipeline/enrichment_handler.py:147` 前后）：原生富化任务先读数据源行，`metadataEnrichmentEnabled=false` 时直接把状态写为终态（首扫为 `PENDING_REVIEW`，重扫视 `RESCAN_REVIEW_NEEDED` 为 `RESCAN_REVIEW` 或 `APPROVED`）后返回，不触达 Bedrock。工作进程以环境变量装配该处理器并调用它，"无富化"分支因此原样生效；`metadataEnrichmentEnabled=true` 的任务按本机装配约束拒绝执行，按原生失败链落 `SCAN_FAILED`/`FAILED` 与明确错误信息，而不是发起任何富化调用。
 
 ### 决策 4：本地数据目录按引擎原生 HTTP 契约提供已评审的表
 
@@ -64,6 +67,19 @@
 
 - **理由**：与现有容器组一致、可重复、不依赖外部数据库。
 - **备选**：使用操作者现有的数据库——验收环境不可复现，否决。
+
+### 决策 6：DataZone 资产协议兼容端点承载表记录与评审记录（实施中发现的缺口）
+
+初稿类图把发现的表记录画为直接写入 ExtendDB，实施核实后确认与原生实现不符：未修改的 `discovery_handler` 经 `metadata_writer.write_to_datazone` → `SMUSClient`（boto3 `datazone` 客户端）写入 DataZone 资产，原生 `ListTables`/`GetTable`/评审/元数据更新路由与重扫合并基线也全部通过同一协议读写。没有该协议的兼容端点，任何一次扫描都会在资产写入处失败，`metadataEnrichmentEnabled=false` 的推进也就无从发生。因此新增 `deploy/vs-onto-engine-local/datazone_endpoint.py`，以 rest-json 协议实现本装配实际触达的操作子集：
+
+- 资产操作：`Search`、`CreateAsset`、`CreateAssetRevision`、`GetAsset`、`DeleteAsset`（REST 路径取自 botocore `datazone` 服务模型 `/v2/domains/{domainIdentifier}/...`）。
+- 项目操作：`CreateProject`、`CreateProjectMembership`、`DeleteProject`，语义与 `api_entry.py` 现有 NNI 兼容监听一致（项目 ID 从 Namespace UUID 派生），使入口的 `AWS_ENDPOINT_URL_DATAZONE` 可以单地址同时服务控制面命名空间流与 sources 表操作。
+- 资产持久化到 ExtendDB 专表（键 `PK=assetId`），表单（forms）原样存取；`Search` 按项目过滤并按名称匹配，分页令牌为不透明游标。
+- SSM 的 `GetParameter` 仍由入口内 NNI 兼容监听应答（`AWS_ENDPOINT_URL_SSM` 不变），NNI 监听的 DataZone 项目路由保留但不再被指向。
+
+- **理由**：与 Secrets Manager 端点、NNI 兼容监听同一模式——协议兼容服务让未修改的原生读写路径直接工作，并保留原生资产命名（`DS#{sourceId}:{db}.{table}`）、表单类型与评审状态存储形态。
+- **备选 A**：给 `metadata_writer` 与表路由增加可注入的元数据存储接口——需要修改原生源码，违反保护范围，否决。
+- **备选 B**：把资产操作并入入口内 NNI 兼容监听——监听器是入口进程的附属线程，扫描工作进程对它的生命周期耦合会随入口重启打断在途扫描；独立进程可独立关闭，与启动脚本其余端点一致，采用独立进程。
 
 ## UML 类图
 
@@ -131,10 +147,15 @@ classDiagram
         -_in_flight 在途任务
         +poll_and_dispatch()
         +build_discovery_event()
+        +mark_scan_job(status) 原生状态机状态写入
     }
     class NativeDiscoveryHandler {
         原生未修改 discovery_handler
         +handler(event, context)
+    }
+    class NativeEnrichmentHandler {
+        原生未修改 enrichment_handler
+        +handler() 无富化分支
     }
     class JdbcConnector {
         原生未修改
@@ -144,13 +165,26 @@ classDiagram
     class Dialects {
         原生未修改 information_schema 方言
     }
+    class DataZoneEndpoint {
+        新增协议兼容服务 «EP-6 扩展点»
+        +Search()
+        +CreateAsset()
+        +CreateAssetRevision()
+        +GetAsset()
+        +DeleteAsset()
+        +CreateProject() 命名空间流
+        -assets ExtendDB 专表
+    }
     ScanWorker ..> NativeDiscoveryHandler : 构造原生事件调用
-    ScanWorker ..> ExtendDB : 轮询扫描任务
+    ScanWorker ..> NativeEnrichmentHandler : 环境变量装配后调用
+    ScanWorker ..> ExtendDB : 轮询与状态写入
     NativeDiscoveryHandler ..> JdbcConnector : 调用
-    NativeDiscoveryHandler ..> ExtendDB : 写入表记录
+    NativeDiscoveryHandler ..> DataZoneEndpoint : 写入表记录(DataZone 协议)
     JdbcConnector --> Dialects : 组合
     JdbcConnector ..> SecretsEndpoint : 读取凭据
     JdbcConnector ..> PostgresContainer : JDBC 驱动连接
+    NativeSourcesHandler ..> DataZoneEndpoint : 表列表/评审读写(DataZone 协议)
+    DataZoneEndpoint ..> ExtendDB : 资产持久化
 
     class DataCatalogEndpoint {
         新增协议兼容服务 «EP-4 扩展点»
@@ -166,10 +200,11 @@ classDiagram
 
     class StartScript {
         装配根 scripts/vs-onto-engine-local.sh
-        +up() engine() entry() scan-worker() catalog() secrets()
+        +up() engine() entry() scan-worker() catalog() secrets() datazone()
     }
     StartScript ..> PostgresContainer : 启动
     StartScript ..> SecretsEndpoint : 启动并注入端点地址
+    StartScript ..> DataZoneEndpoint : 启动并注入端点地址
     StartScript ..> ScanWorker : 启动
     StartScript ..> DataCatalogEndpoint : 启动并注入 DATA_CATALOG_URL
     StartScript ..> ApiGatewayEventAdapter : SOURCES_ROUTES=1 注册 SourceRoutes
@@ -191,6 +226,7 @@ sequenceDiagram
     participant W as ScanWorker
     participant DH as NativeDiscoveryHandler
     participant SE as SecretsEndpoint
+    participant DZ as DataZoneEndpoint
     participant PG as PostgreSQL
 
     U->>A: POST /namespaces/{id}/sources (jdbcConfiguration)
@@ -207,14 +243,20 @@ sequenceDiagram
     loop 轮询
         W->>DB: 读取未完成的扫描任务
         DB-->>W: 任务记录
+        W->>DB: 扫描任务状态 DISCOVERING(状态机步骤)
         W->>DH: handler(原生发现事件)
         DH->>SE: GetSecretValue
         SE-->>DH: username / password
         DH->>PG: information_schema 查询
         PG-->>DH: schema、表、列、主键、外键
-        DH->>DB: 写入表记录，推进扫描任务终态
-        DH-->>W: 响应
-        Note over W: 无富化分支：数据源进入待评审
+        DH->>DZ: Search / CreateAsset(表记录，DataZone 协议)
+        DZ->>DB: 资产持久化
+        DH->>DB: 数据源行计数与 lastScanAt 更新
+        DH-->>W: 响应(reviewNeeded)
+        W->>DB: 扫描任务状态 ENRICHING(状态机步骤)
+        W->>DH: enrichment handler(无富化分支)
+        DH->>DB: 数据源状态 PENDING_REVIEW
+        W->>DB: 扫描任务状态 COMPLETED(状态机步骤)
     end
 ```
 
@@ -228,13 +270,16 @@ sequenceDiagram
     participant SR as SourceRoutes
     participant SH as NativeSourcesHandler
     participant DB as ExtendDB
+    participant DZ as DataZoneEndpoint
     participant E as NativeEngine
     participant C as DataCatalogEndpoint
 
     U->>A: ReviewTables / UpdateTableMetadata
     A->>SR: match → dispatch
     SR->>SH: 原生评审操作(先经原生授权)
-    SH->>DB: 更新表状态与已批准表数
+    SH->>DZ: GetAsset / CreateAssetRevision(评审状态在表单内)
+    DZ->>DB: 资产持久化
+    SH->>DB: 更新数据源行已批准表数
     SH-->>U: 评审结果
 
     U->>E: POST /induce (datasourceId = JDBC 数据源)
@@ -257,13 +302,14 @@ sequenceDiagram
 | EP-3 扫描编排 | 原生发现处理器 `discovery_handler.handler` | 足够：发现步骤可被进程内直接调用 | 新增扫描工作进程，构造原生状态机发现步骤的事件并调用 | 原生发现、表记录布局与状态推进 |
 | EP-4 数据目录 | 引擎 `fetch_datasource_catalog` 的 HTTP 目录读取 | 足够：`DATA_CATALOG_URL` 与 `CATALOG_SOURCE` 是既有配置 | 新增数据目录端点模块，装配根为引擎注入 `DATA_CATALOG_URL` | 引擎目录读取、提案生成与 `-mock` 路径 |
 | EP-5 验收数据库 | 启动脚本与 `compose.yaml` | 足够：容器组由装配根统一启动 | 新增 PostgreSQL 服务与初始化 SQL | 其他容器与端口 |
+| EP-6 表记录存储 | `metadata_writer.write_to_datazone` 与表路由的 `SMUSClient` 调用 | 足够：原生客户端遵循 boto3 服务级端点环境变量 | 新增 DataZone rest-json 协议兼容端点模块（资产操作 + 命名空间流的项目操作），装配根注入 `AWS_ENDPOINT_URL_DATAZONE` | 原生资产命名、表单类型与评审状态存储形态 |
 
 评审结论：
 
 - **依赖方向**：新增代码全部位于 `deploy/vs-onto-engine-local/` 与启动脚本，只依赖原生包；原生包不反向依赖自托管模块，也没有循环依赖。
 - **原生入口无本地分支**：原生处理器通过环境变量取得表名、端点地址与开关，自托管差异全部由装配根注入，原生代码中不出现任何本地模式或部署判断。
 - **无重复实现**：数据源契约、授权、表评审状态机、JDBC 发现与目录读取都直接调用原生实现；新增模块只做协议转换与编排。
-- **独立关闭**：EP-1 至 EP-4 各有开关，关闭后入口与引擎回到原生默认行为；两个路由组可同时启用，也可单独关闭。
+- **独立关闭**：EP-1 至 EP-6 各有开关或独立进程，关闭后入口与引擎回到原生默认行为；两个路由组可同时启用，也可单独关闭。
 - **需要修正的一处**：初稿把数据源路由组写成在适配器中再加一个分支，已按 EP-1 改为路由组协议，避免适配器随路由组数量变化。
 - **装配根的修改是预期内的**：启动脚本与 `compose.yaml` 是装配位置，新增启动项与容器不违反开闭原则。
 
@@ -271,12 +317,13 @@ sequenceDiagram
 
 - [ExtendDB 对 sources 表与扫描任务表的查询、GSI 或条件写入支持不完整] → 实施首个任务即用原生 DAO 对两张表做读写冒烟；缺失能力在 ExtendDB 侧或本机装配侧补齐，并记录到验收记录。
 - [boto3 服务级端点环境变量不被当前版本识别，或凭据绑定校验还会调用 STS 解析账号] → 启动时对 Secrets Manager 端点做一次 `GetSecretValue` 自检；绑定校验若依赖 STS，则为 STS 提供返回固定账号的兼容响应，二者都在实施首组任务中验证。
-- [扫描工作进程与入口进程并发或重复分发同一任务] → 工作进程在内存中记录在途任务，并依赖原生处理器写入的终态；发现步骤的幂等性以验收用例"连续两次扫描结果一致"确认。
+- [扫描工作进程与入口进程并发或重复分发同一任务] → 工作进程在内存中记录在途任务，扫描任务终态由工作进程按状态机语义写入（`COMPLETED`/`FAILED`），发现的行级写入带原生 `scan_run_fence` 条件；发现步骤的幂等性以验收用例"连续两次扫描结果一致"确认。
+- [ExtendDB 对 DataZone 资产专表的 Scan/条件写入支持不完整] → 端点启动时建表并做一次资产读写自检；缺失能力按 ExtendDB 侧或装配侧补齐并记入验收记录。
 - [原生 `-mock` 路径与真实目录并存造成混淆] → 验收用例必须使用 JDBC 数据源标识；`DATA_CATALOG_URL` 关闭时引擎回到原生默认地址，mock 路径保持可用。
 - [凭据文件被误提交] → 凭据文件路径加入 `.gitignore`，仓库只保留不含凭据的示例文件；启动脚本在文件权限过宽时拒绝启动。
 
 ## Migration Plan
 
 1. 新增组件全部通过新的启动项与开关装配，默认关闭；现有 `entry`、`engine` 命令行为不变。
-2. 启用顺序：PostgreSQL 容器 → Secrets Manager 端点 → ExtendDB 表与凭据条目 → 数据目录端点 → 扫描工作进程 → 带 `SOURCES_ROUTES=1` 的入口 → 带 `DATA_CATALOG_URL` 的引擎。
-3. 回退：关闭 `SOURCES_ROUTES` 与 `DATA_CATALOG_URL` 并停止新增进程，入口与引擎回到原生默认配置；ExtendDB 中已写入的数据源记录保留，不影响其他表。
+2. 启用顺序：PostgreSQL 容器 → Secrets Manager 端点 → DataZone 资产端点（自建 ExtendDB 资产专表）→ ExtendDB 其余表与凭据条目 → 数据目录端点 → 扫描工作进程 → 带 `SOURCES_ROUTES=1` 的入口 → 带 `DATA_CATALOG_URL` 的引擎。
+3. 回退：关闭 `SOURCES_ROUTES` 与 `DATA_CATALOG_URL` 并停止新增进程（含 DataZone 资产端点与扫描工作进程），入口与引擎回到原生默认配置；ExtendDB 中已写入的数据源记录与资产保留，不影响其他表。

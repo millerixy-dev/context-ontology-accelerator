@@ -8,8 +8,8 @@
 
 - 在自托管装配的入口增加可独立关闭的数据源路由组，按原生 `unified-sources` 契约提供 `CreateSource`、`GetSource`、`ListSources`、`DeleteSource`、`RescanSource` 以及表评审相关的 `ListTables`、`GetTable`、`ReviewTables`、`UpdateTableMetadata`；原生 Web、Smithy 契约与控制面处理器保持不变。
 - 本机凭据来源：JDBC 配置中的 `credentialSecretArn` 字段承载本机凭据引用，由部署目录下的本机凭据文件解析为用户名与密码，不访问 AWS Secrets Manager；凭据文件内容不进入代码、日志或回复。
-- 本机 schema 发现：复用原生 `JdbcConnector` 与各引擎 `information_schema` 方言，同步或后台单进程执行扫描，结果按原生 sources 表与表评审记录的键布局持久到本机兼容存储。
-- 扫描流水线本机替代：以进程内状态流转替代 SQS 入队、Step Functions 状态机、Lambda 与 ECS enrichment 任务；AI 元数据富化不在本次范围，本机装配只按 `metadataEnrichmentEnabled=false` 的原生路径推进状态（发现后直接进入待评审）。
+- 本机 schema 发现：复用原生 `JdbcConnector` 与各引擎 `information_schema` 方言，扫描工作进程构造原生状态机事件并调用未修改的发现处理器；发现的表记录经 DataZone 资产协议兼容端点按原生资产命名与表单形态持久到本机 ExtendDB 专表，评审记录随资产保存。
+- 扫描流水线本机替代：以扫描工作进程替代 SQS 入队、Step Functions 状态机、Lambda 与 ECS enrichment 任务，进程内按原生状态顺序流转扫描任务状态；AI 元数据富化不在本次范围，本机装配只按 `metadataEnrichmentEnabled=false` 的原生路径推进状态（发现后直接进入待评审）。
 - 本地数据目录：提供引擎原生读取契约 `GET /api/v1/catalogs/{datasourceId}`，把已评审通过的 JDBC 表与列转换为引擎的目录结构，并通过引擎既有的 `DATA_CATALOG_URL` 配置接入，使本机本体生成读取真实发现的 schema，不再依赖 `-mock` 夹具标识。
 - 本机验收环境：启动脚本可拉起带样例数据的 PostgreSQL 容器，作为可重复的 JDBC 目标；关闭新增路由组与数据目录后，已有本体入口、原生默认 AWS 入口与 `coa-local-api` 行为保持可用。
 
@@ -26,7 +26,7 @@
 
 ## Impact
 
-- 入口与启动：`deploy/vs-onto-engine-local/api_entry.py` 新增数据源路由组与数据目录监听；`scripts/vs-onto-engine-local.sh` 新增 PostgreSQL 容器、凭据文件与数据目录的启动项，引擎进程增加 `DATA_CATALOG_URL`。
+- 入口与启动：`deploy/vs-onto-engine-local/api_entry.py` 新增数据源路由组与数据目录监听；`scripts/vs-onto-engine-local.sh` 新增 PostgreSQL 容器、凭据文件、DataZone 资产协议兼容端点、扫描工作进程与数据目录的启动项，引擎进程增加 `DATA_CATALOG_URL`。
 - 复用的原生代码：`packages/sources` 的 `JdbcConnector`、`dialects`、表评审与状态枚举，`packages/ontology-engine` 的 `fetch_datasource_catalog`（HTTP 目录路径）。原生源码、Smithy 契约、Cedar 策略与默认启动路径零改动。
 - 授权：数据源操作沿用原生控制面处理器的 Cedar 判权，入口只负责路由装配与依赖注入，不信任客户端指定的身份。
 - 依赖：新增 PostgreSQL 容器镜像与 JDBC 驱动（psycopg 等）本机依赖；不访问 AWS 托管端点。
