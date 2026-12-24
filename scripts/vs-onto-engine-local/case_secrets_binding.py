@@ -154,6 +154,23 @@ def main() -> int:
                 )
             account = deployment_account_id()
             results.append({"case": "sts-account", "account": account})
+            # Task 2.3 contrast: with the dependency UNREACHABLE the same check
+            # must be retryable (native route maps that to 503), while the
+            # unbound-credential refusals above are definite (mapped to 400).
+            dead_port = _free_port()
+            os.environ["AWS_ENDPOINT_URL_SECRETS_MANAGER"] = f"http://127.0.0.1:{dead_port}"
+            try:
+                verdict = check_secret_namespace_binding(ENTRIES[0]["arn"], NS_A)
+                results.append(
+                    {
+                        "case": "endpoint-unreachable",
+                        "ok": verdict.ok,
+                        "reason": verdict.reason,
+                        "retryable": verdict.retryable,
+                    }
+                )
+            finally:
+                os.environ["AWS_ENDPOINT_URL_SECRETS_MANAGER"] = base
         finally:
             proc.terminate()
             try:
@@ -173,6 +190,8 @@ def main() -> int:
             ok = r["ok"] and r["reason"] == "no-secret"
         elif r.get("case") == "sts-account":
             ok = r["account"] == "000000000000"
+        elif r.get("case") == "endpoint-unreachable":
+            ok = not r["ok"] and r["reason"] == "unverifiable" and r["retryable"]
         else:
             ok = False
         r["pass"] = ok

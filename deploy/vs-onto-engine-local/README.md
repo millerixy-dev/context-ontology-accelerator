@@ -79,6 +79,23 @@ curl -s http://127.0.0.1:8001/readiness         # graph/vector/embeddings 应为
   立即按 GSI 查询可能少读，冒烟用例以有界轮询等待索引可见；入口路径沿原生代码的
   分页/重试语义，不受影响。
 
+### Secrets Manager 与 STS 兼容端点（vs-jdbc-source-local）
+
+`secrets` 命令在本机启动 `secrets_endpoint.py`（仅回环 8339），从生成的
+`jdbc-credentials.json` 应答原生凭据链路的三类调用（`secrets-cases` 证据
+`~/.coa-vs-onto-engine-local/evidence/secrets-binding-cases.jsonl`）：
+
+- **已知降级（STS 固定账号）**：原生绑定校验在凭据 ARN 携带账号时经 STS
+  `GetCallerIdentity` 解析部署账号（`libs/common/src/coa_common/secret_binding.py`）。
+  本装配的端点同时应答 STS query 协议并固定返回账号 `000000000000`，与装配内其他
+  ARN（如 `NNI_PROJECT_ACCESS_ROLE_ARN`）一致；端点进程关闭后绑定校验按
+  `unverifiable/retryable` 失败（原生映射 503），不会把凭据读成跨账号跳过。
+- **拒绝语义**：未绑定凭据（标签未列入该 Namespace 或凭据不存在）是 definite 拒绝
+  （`ResourceNotFound` 以 HTTP 400 应答），原生创建路径映射为 400 而非 503；
+  用例 `endpoint-unreachable` 与 `not-listed`/`unknown-arn` 分别钉住 503 与 400 两侧。
+- 凭据文件模式 600，端点不记录请求体，日志经脱敏过滤器处理；入口与扫描进程经
+  `SECRETS_ENV`（`AWS_ENDPOINT_URL_SECRETS_MANAGER`/`AWS_ENDPOINT_URL_STS`）指向该端点。
+
 - **description_llm**：readiness 探针调 Bedrock `converse`（`us.anthropic.claude-sonnet-4-6`）。本装配未实现 converse 兼容端点，探针为 error。该调用只属于 Studio 归纳（LLM 描述生成/重排），**不在发布与部署链上**；发布/部署所需的 invoke_model（嵌入）已由 embed server 覆盖。
 - 引擎进程读取 `packages/tests/.../pc_insurance.json`（12 表子集，见上）；`packages/ontology-engine/tests/fixtures` 原生 fixture 保持原样。
 - 3.2 的控制台验收复用本入口；`ALLOWED_ORIGIN` 需按控制台来源设置（默认空）。
