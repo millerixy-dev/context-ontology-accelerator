@@ -492,6 +492,17 @@ cmd_vector_cases() {
   uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_vector.py"
 }
 
+cmd_sources_ddb_cases() {
+  # vs-jdbc-source-local task 1.1: native sources DAO + scan_run fence smoke on
+  # ExtendDB; provisions vs-onto-engine-local-sources/-source-scan-jobs first.
+  env "${EXTENDDB_ENV[@]}" \
+  SOURCES_TABLE=vs-onto-engine-local-sources \
+  SOURCE_SCAN_JOBS_TABLE=vs-onto-engine-local-source-scan-jobs \
+  NAMESPACES_TABLE=vs-onto-engine-local-namespaces \
+  DYNAMODB_REGION=us-east-1 \
+  uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_sources_ddb.py"
+}
+
 case "${1:-}" in
   up) cmd_up "${2:-}" ;;
   down) cmd_down ;;
@@ -511,5 +522,6 @@ case "${1:-}" in
   storage-cases) cmd_storage_cases ;;
   events-cases) cmd_events_cases ;;
   vector-cases) cmd_vector_cases ;;
-  *) fail "usage: vs-onto-engine-local.sh <up [--vector]|down|status|env|authz-seed|cp-seed|authz-env|engine|entry|api-cases|dynamo-cases|storage-cases|events-cases|vector-cases>" ;;
+  sources-ddb-cases) cmd_sources_ddb_cases ;;
+  *) fail "usage: vs-onto-engine-local.sh <up [--vector]|down|status|env|authz-seed|cp-seed|authz-env|engine|entry|api-cases|dynamo-cases|storage-cases|events-cases|vector-cases|sources-ddb-cases>" ;;
 esac

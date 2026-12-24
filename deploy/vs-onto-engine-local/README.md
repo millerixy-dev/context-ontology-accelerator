@@ -64,6 +64,21 @@ curl -s http://127.0.0.1:8001/readiness         # graph/vector/embeddings 应为
 
 ## 已知降级项与本地 fixture
 
+### ExtendDB 与 sources 数据面兼容说明（vs-jdbc-source-local）
+
+`sources-ddb-cases`（tasks 1.1）用原生 `DynamoDBDAO` + `scan_run` 围栏对专属表
+`vs-onto-engine-local-sources`（PK/SK + GSI ByNamespace/BySourceType/ByName）与
+`vs-onto-engine-local-source-scan-jobs`（PK/SK + GSI ByNamespace）做了全量读写冒烟
+（25 项，证据 `~/.coa-vs-onto-engine-local/evidence/sources-ddb-cases.jsonl`）：
+
+- **已验证支持**：条件 Put/Update（`attribute_not_exists(PK)`、`SCAN_RUN_FENCE` 的
+  `#run <= :run` 拒旧写入）、三个 GSI 上的键条件查询、KEYS_ONLY 投影、
+  `batch_get`/`batch_delete`、`transact_write_items`（Put+Delete）、
+  `atomic_increment` 计数、带 FilterExpression 的 scan。未发现不支持的操作。
+- **行为差异（非缺失）**：GSI 索引异步生效（真实 DynamoDB 同为最终一致）——写入后
+  立即按 GSI 查询可能少读，冒烟用例以有界轮询等待索引可见；入口路径沿原生代码的
+  分页/重试语义，不受影响。
+
 - **description_llm**：readiness 探针调 Bedrock `converse`（`us.anthropic.claude-sonnet-4-6`）。本装配未实现 converse 兼容端点，探针为 error。该调用只属于 Studio 归纳（LLM 描述生成/重排），**不在发布与部署链上**；发布/部署所需的 invoke_model（嵌入）已由 embed server 覆盖。
 - 引擎进程读取 `packages/tests/.../pc_insurance.json`（12 表子集，见上）；`packages/ontology-engine/tests/fixtures` 原生 fixture 保持原样。
 - 3.2 的控制台验收复用本入口；`ALLOWED_ORIGIN` 需按控制台来源设置（默认空）。
