@@ -31,7 +31,7 @@
 #   3035 Fuseki (dataset coa), 8333 SeaweedFS S3, 9333 master,
 #   8182 neptune adapter, 8183 embed server, 8334 eventbridge, 8335 vkg
 #   consumer, 8336 vkg demo, 9200 OpenSearch (profile), 8001 Engine,
-#   8337 ApiGatewayEventAdapter entry.
+#   8337 ApiGatewayEventAdapter entry, 15432 jdbc-postgres (vs-jdbc-source-local).
 # 3031-3034 and 18080 belong to vs-onto01 / vs-console01 and are untouched.
 #
 # Credentials live in deploy/vs-onto-engine-local/.env (gitignored, generated
@@ -57,6 +57,7 @@ ADAPTER_PORT="${VS_ONTO_ENGINE_ADAPTER_PORT:-8182}"
 EMBED_PORT="${VS_ONTO_ENGINE_EMBED_PORT:-8183}"
 ENGINE_PORT="${VS_ONTO_ENGINE_ENGINE_PORT:-8001}"
 ENTRY_PORT="${VS_ONTO_ENGINE_ENTRY_PORT:-8337}"
+PG_PORT="${VS_ONTO_ENGINE_PG_PORT:-15432}"
 PYTHON="${VS_ONTO_ENGINE_PYTHON:-$REPO_ROOT/.venv/bin/python}"
 [ -x "$PYTHON" ] || PYTHON=python3
 
@@ -72,10 +73,11 @@ if [ ! -f "$ENV_FILE" ]; then
   READER="$(LC_ALL=C openssl rand -base64 30 2>/dev/null || LC_ALL=C openssl rand -hex 24)"
   DEPLOY_PW="$(LC_ALL=C openssl rand -base64 30 2>/dev/null || LC_ALL=C openssl rand -hex 24)"
   TEST_PW="$(LC_ALL=C openssl rand -base64 30 2>/dev/null || LC_ALL=C openssl rand -hex 24)"
+  PG_PW="$(LC_ALL=C openssl rand -base64 30 2>/dev/null || LC_ALL=C openssl rand -hex 24)"
   [ "$READER" != "$DEPLOY_PW" ] || fail "generated identical passwords; rerun"
   umask 177
-  printf 'COA_READER_PASSWORD=%s\nCOA_DEPLOY_PASSWORD=%s\nCOA_ONTO_LOCAL_TEST_PASSWORD=%s\n' \
-    "$READER" "$DEPLOY_PW" "$TEST_PW" > "$ENV_FILE"
+  printf 'COA_READER_PASSWORD=%s\nCOA_DEPLOY_PASSWORD=%s\nCOA_ONTO_LOCAL_TEST_PASSWORD=%s\nCOA_JDBC_PG_PASSWORD=%s\n' \
+    "$READER" "$DEPLOY_PW" "$TEST_PW" "$PG_PW" > "$ENV_FILE"
   umask 022
 fi
 
@@ -89,6 +91,14 @@ if [ -z "${COA_ONTO_LOCAL_TEST_PASSWORD:-}" ]; then
   note "adding COA_ONTO_LOCAL_TEST_PASSWORD to $ENV_FILE (pre-existing file)"
   umask 177
   printf 'COA_ONTO_LOCAL_TEST_PASSWORD=%s\n' \
+    "$(LC_ALL=C openssl rand -base64 30 2>/dev/null || LC_ALL=C openssl rand -hex 24)" >> "$ENV_FILE"
+  umask 022
+  set -a; . "$ENV_FILE"; set +a
+fi
+if [ -z "${COA_JDBC_PG_PASSWORD:-}" ]; then
+  note "adding COA_JDBC_PG_PASSWORD to $ENV_FILE (pre-existing file)"
+  umask 177
+  printf 'COA_JDBC_PG_PASSWORD=%s\n' \
     "$(LC_ALL=C openssl rand -base64 30 2>/dev/null || LC_ALL=C openssl rand -hex 24)" >> "$ENV_FILE"
   umask 022
   set -a; . "$ENV_FILE"; set +a
@@ -162,6 +172,19 @@ PYCODE
   [ $? -eq 0 ] || fail "bucket setup failed"
 }
 
+wait_postgres() {
+  # vs-jdbc-source-local task 1.2: the acceptance database is only usable once
+  # the init scripts have run on first boot; pg_isready passes after that.
+  local ready=0
+  for _ in $(seq 1 30); do
+    if compose exec -T jdbc-postgres pg_isready -U pc_app -d pc_insurance >/dev/null 2>&1; then
+      ready=1; break
+    fi
+    sleep 1
+  done
+  [ "$ready" = "1" ] || fail "jdbc-postgres on 127.0.0.1:$PG_PORT did not become ready"
+}
+
 cmd_up() {
   local vector=""
   if [ "${1:-}" = "--vector" ]; then
@@ -176,8 +199,10 @@ cmd_up() {
   # Restart fuseki once so the seeded shiro.ini is read on boot.
   compose restart fuseki || fail "fuseki restart failed"
   create_bucket
+  wait_postgres
   note "up: fuseki=127.0.0.1:$FUSEKI_PORT (dataset coa) seaweedfs-s3=127.0.0.1:$S3_PORT bucket=$S3_BUCKET"
   note "up: neptune-adapter=127.0.0.1:$ADAPTER_PORT embed-server=127.0.0.1:$EMBED_PORT"
+  note "up: jdbc-postgres=127.0.0.1:$PG_PORT db=pc_insurance"
 }
 
 cmd_down() {
@@ -196,6 +221,11 @@ cmd_status() {
   # The adapter only maps POST /sparql and GSP paths; a 404 proves it is serving.
   code="$(curl --noproxy '*' --silent --output /dev/null --max-time 3 --write-out '%{http_code}' "http://127.0.0.1:$ADAPTER_PORT/ping" 2>/dev/null || echo unreachable)"
   note "probe http://127.0.0.1:$ADAPTER_PORT/ping -> $code (404 expected: only mapped paths exist)"
+  if compose exec -T jdbc-postgres pg_isready -U pc_app -d pc_insurance >/dev/null 2>&1; then
+    note "probe jdbc-postgres 127.0.0.1:$PG_PORT -> ready (db pc_insurance)"
+  else
+    note "probe jdbc-postgres 127.0.0.1:$PG_PORT -> not ready"
+  fi
 }
 
 cmd_env() {

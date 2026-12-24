@@ -6,8 +6,8 @@
 # One SeaweedFS (S3-compatible) and ONE Fuseki instance holding ONE persistent
 # TDB2 dataset ("coa") — no second slot, no slot pointer (design.md Decision 3).
 # Ports 3031-3034 and 18080 belong to earlier change rounds and are never
-# touched; this stack uses 3035 (Fuseki), 8333/9333 (SeaweedFS) and, via the
-# "vector" profile, 9200 (OpenSearch).
+# touched; this stack uses 3035 (Fuseki), 8333/9333 (SeaweedFS), 15432
+# (jdbc-postgres) and, via the "vector" profile, 9200 (OpenSearch).
 #
 # Managed by scripts/vs-onto-engine-local.sh:
 #   up      render shiro.ini, seed it into the volume, create buckets, start
@@ -140,6 +140,28 @@ services:
       - seaweedfs
     restart: unless-stopped
 
+  jdbc-postgres:
+    # vs-jdbc-source-local acceptance target (EP-5): a loopback-only PostgreSQL
+    # with a self-contained pc_insurance subset (postgres/init/*.sql runs on
+    # first init of the volume only; reset = remove the jdbc-pg-data volume).
+    image: postgres:16
+    command: ["postgres", "-c", "log_min_messages=warning"]
+    ports:
+      - "127.0.0.1:15432:5432"
+    environment:
+      POSTGRES_DB: pc_insurance
+      POSTGRES_USER: pc_app
+      POSTGRES_PASSWORD: ${COA_JDBC_PG_PASSWORD:?set COA_JDBC_PG_PASSWORD via vs-onto-engine-local.sh up}
+    volumes:
+      - jdbc-pg-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pc_app -d pc_insurance"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
   opensearch:
     profiles: ["vector"]
     image: opensearchproject/opensearch:2.19.1
@@ -158,3 +180,4 @@ volumes:
   seaweed-data:
   fuseki-coa:
   opensearch-data:
+  jdbc-pg-data:
