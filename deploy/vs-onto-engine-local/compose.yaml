@@ -144,8 +144,23 @@ services:
     # vs-jdbc-source-local acceptance target (EP-5): a loopback-only PostgreSQL
     # with a self-contained pc_insurance subset (postgres/init/*.sql runs on
     # first init of the volume only; reset = remove the jdbc-pg-data volume).
+    # TLS is on because the native PostgreSQL dialect hardcodes ssl_context=True
+    # (dialects.py): it negotiates SSL but verifies nothing, so a self-signed
+    # server certificate generated on first boot is enough.
     image: postgres:16
-    command: ["postgres", "-c", "log_min_messages=warning"]
+    command:
+      - sh
+      - -c
+      - |
+        if [ ! -f /pgssl/server.crt ]; then
+          openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout /pgssl/server.key -out /pgssl/server.crt \
+            -days 3650 -subj "/CN=jdbc-postgres"
+        fi
+        chown 999:999 /pgssl/server.key /pgssl/server.crt
+        chmod 600 /pgssl/server.key
+        exec gosu postgres postgres -c log_min_messages=warning \
+          -c ssl=on -c ssl_cert_file=/pgssl/server.crt -c ssl_key_file=/pgssl/server.key
     ports:
       - "127.0.0.1:15432:5432"
     environment:
@@ -154,6 +169,7 @@ services:
       POSTGRES_PASSWORD: ${COA_JDBC_PG_PASSWORD:?set COA_JDBC_PG_PASSWORD via vs-onto-engine-local.sh up}
     volumes:
       - jdbc-pg-data:/var/lib/postgresql/data
+      - jdbc-pg-tls:/pgssl
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U pc_app -d pc_insurance"]
@@ -181,3 +197,4 @@ volumes:
   fuseki-coa:
   opensearch-data:
   jdbc-pg-data:
+  jdbc-pg-tls:

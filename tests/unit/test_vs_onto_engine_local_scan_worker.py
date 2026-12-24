@@ -96,7 +96,7 @@ class Recorder:
         self.result = result if result is not None else {"reviewNeeded": "false", "tablesDiscovered": 3}
         self.error = error
 
-    def discovery(self, event: dict[str, Any]) -> dict[str, Any]:
+    def discovery(self, event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         self.calls.append({"event": dict(event)})
         if self.error:
             raise self.error

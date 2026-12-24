@@ -56,7 +56,7 @@ REFUSAL_MESSAGE = (
 
 logger = logging.getLogger("scan_worker")
 
-DiscoveryHandler = Callable[[dict[str, Any]], dict[str, Any]]
+DiscoveryHandler = Callable[[dict[str, Any], Any], dict[str, Any]]  # Lambda convention: (event, context)
 EnrichmentHandler = Callable[[], None]
 
 
@@ -209,7 +209,7 @@ class ScanWorker:
             event = self.build_discovery_event(scan_job, source_item)
             self.mark_scan_job(scan_job_key, "DISCOVERING")
 
-            discovery_result = self._discovery_handler()(event)
+            discovery_result = self._discovery_handler()(event, None)
 
             self.mark_scan_job(scan_job_key, "ENRICHING")
             self._advance_enrichment(source_key, event, discovery_result)

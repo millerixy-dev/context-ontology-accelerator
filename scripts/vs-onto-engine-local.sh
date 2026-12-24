@@ -31,6 +31,12 @@
 #   secrets            run the Secrets Manager compat endpoint on 127.0.0.1:8339
 #                      (foreground; Ctrl-C stops it; one GetSecretValue
 #                      self-check at startup)
+#   datazone           run the DataZone asset compat endpoint on 127.0.0.1:8340
+#                      (foreground; Ctrl-C stops it; assets persist on ExtendDB)
+#   scan-worker        run the local scan worker (foreground; Ctrl-C stops it):
+#                      polls the scan-jobs table and drives the native
+#                      discovery + enrichment handlers in the state machine's
+#                      status order (vs-jdbc-source-local task 4.1/4.2)
 #   secrets-cases      task 2.2: native check_secret_namespace_binding verdicts
 #                      against the compat endpoint (bound/unbound/unknown)
 #   api-cases          task 1.3 acceptance cases through the entry
@@ -40,7 +46,8 @@
 #   3035 Fuseki (dataset coa), 8333 SeaweedFS S3, 9333 master,
 #   8182 neptune adapter, 8183 embed server, 8334 eventbridge, 8335 vkg
 #   consumer, 8336 vkg demo, 9200 OpenSearch (profile), 8001 Engine,
-#   8337 ApiGatewayEventAdapter entry, 15432 jdbc-postgres (vs-jdbc-source-local).
+#   8337 ApiGatewayEventAdapter entry, 8339 secrets compat, 8340 datazone
+#   compat, 15432 jdbc-postgres (vs-jdbc-source-local).
 # 3031-3034 and 18080 belong to vs-onto01 / vs-console01 and are untouched.
 #
 # Credentials live in deploy/vs-onto-engine-local/.env (gitignored, generated
@@ -68,6 +75,7 @@ ENGINE_PORT="${VS_ONTO_ENGINE_ENGINE_PORT:-8001}"
 ENTRY_PORT="${VS_ONTO_ENGINE_ENTRY_PORT:-8337}"
 PG_PORT="${VS_ONTO_ENGINE_PG_PORT:-15432}"
 SECRETS_PORT="${VS_ONTO_ENGINE_SECRETS_PORT:-8339}"
+DATAZONE_PORT="${VS_ONTO_ENGINE_DATAZONE_PORT:-8340}"
 PYTHON="${VS_ONTO_ENGINE_PYTHON:-$REPO_ROOT/.venv/bin/python}"
 [ -x "$PYTHON" ] || PYTHON=python3
 
@@ -331,6 +339,15 @@ SECRETS_ENV=(
   JDBC_CREDENTIALS_FILE="$DEPLOY_DIR/jdbc-credentials.json"
 )
 
+# vs-jdbc-source-local task 4.4: attach to any process that reads native table
+# records through a boto3 datazone client (the scan worker's metadata_writer
+# step; the sources handler's table routes). The assets themselves persist on
+# ExtendDB (DATAZONE_ASSETS_TABLE), served by the `datazone` endpoint process.
+DATAZONE_ENV=(
+  AWS_ENDPOINT_URL_DATAZONE="http://127.0.0.1:$DATAZONE_PORT"
+  SMUS_DOMAIN_ID="${VS_ONTO_ENGINE_DATAZONE_DOMAIN:-coa-local-domain}"
+)
+
 # vs-native-namespace-identity control-plane group (its task 2.1): OFF by
 # default — without VS_ONTO_ENGINE_CP_ROUTES=1 the entry is the ontology-only
 # assembly. When enabled it binds the native namespace/roles/grants routes,
@@ -362,7 +379,10 @@ fi
 # (its tables and bucket live on the same ExtendDB/SeaweedFS as the rest of
 # the assembly). SCAN_QUEUE_URL stays unset, so scan enqueues are record-only
 # until the scan worker task lands; Secrets Manager/STS pointing rides on the
-# SECRETS_ENV block below and must be running before sources calls.
+# SECRETS_ENV block below and must be running before sources calls. The
+# datazone client env (task 4.4) points asset reads/writes AND the namespace
+# flow's project ops at the dedicated 8340 endpoint — with CP_ROUTES also on
+# this entry value wins (env processes the last assignment), SSM stays 8338.
 if [ "${VS_ONTO_ENGINE_SOURCES_ROUTES:-}" = "1" ]; then
   SOURCES_ENV=(
     SOURCES_ROUTES=1
@@ -371,6 +391,8 @@ if [ "${VS_ONTO_ENGINE_SOURCES_ROUTES:-}" = "1" ]; then
     NAMESPACES_TABLE=vs-onto-engine-local-namespaces
     IDEMPOTENCY_TABLE=vs-onto-engine-local-idempotency
     BUCKET_NAME="$S3_BUCKET"
+    RESOURCE_PREFIX="${VS_ONTO_ENGINE_RESOURCE_PREFIX:-vs-onto-engine-local-}"
+    AWS_ENDPOINT_URL_DATAZONE="http://127.0.0.1:$DATAZONE_PORT"
   )
 else
   SOURCES_ENV=()
@@ -511,6 +533,38 @@ cmd_secrets_cases() {
   # no-secret) plus the STS-resolved deployment account.
   env "${EXTENDDB_ENV[@]}" \
   uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_secrets_binding.py"
+}
+
+cmd_datazone() {
+  # vs-jdbc-source-local task 4.4: serve the DataZone asset compat endpoint
+  # (foreground; Ctrl-C stops it). ensure_table + one wire self-check run at
+  # startup; the process exits non-zero when the self-check fails. The sources
+  # entry and the scan worker point their datazone clients here via
+  # AWS_ENDPOINT_URL_DATAZONE (see SOURCES_ENV / DATAZONE_ENV).
+  env "${EXTENDDB_ENV[@]}" \
+  DATAZONE_ENDPOINT_HOST=127.0.0.1 \
+  DATAZONE_ENDPOINT_PORT="$DATAZONE_PORT" \
+  DATAZONE_ASSETS_TABLE=vs-onto-engine-local-datazone-assets \
+  uv run python "$DEPLOY_DIR/datazone_endpoint.py"
+}
+
+cmd_scan_worker() {
+  # vs-jdbc-source-local tasks 4.1/4.2: the local scan worker replacing SQS +
+  # Step Functions (foreground; Ctrl-C stops it). Polls the scan-jobs table
+  # and drives the UNMODIFIED native handlers: the pg8000/scramp overlay is
+  # the same driver set the native sources Lambda installs from
+  # packages/sources/requirements.txt (the dialects import them lazily per
+  # engine). Requires: compose up (ExtendDB + jdbc-postgres), secrets, and
+  # datazone running; RESCAN_REVIEW_NEEDED and friends ride the env block.
+  env "${EXTENDDB_ENV[@]}" \
+  "${SECRETS_ENV[@]}" \
+  "${DATAZONE_ENV[@]}" \
+  RESOURCE_PREFIX="${VS_ONTO_ENGINE_RESOURCE_PREFIX:-vs-onto-engine-local-}" \
+  SOURCES_TABLE=vs-onto-engine-local-sources \
+  SOURCE_SCAN_JOBS_TABLE=vs-onto-engine-local-source-scan-jobs \
+  NAMESPACES_TABLE=vs-onto-engine-local-namespaces \
+  LOG_LEVEL=INFO \
+  uv run --with "pg8000>=1.31.5" --with "scramp<1.5" python "$DEPLOY_DIR/scan_worker.py"
 }
 
 cmd_sources_cases() {
@@ -660,6 +714,8 @@ case "${1:-}" in
   jdbc-credentials) cmd_jdbc_credentials ;;
   secrets) cmd_secrets ;;
   secrets-cases) cmd_secrets_cases ;;
+  datazone) cmd_datazone ;;
+  scan-worker) cmd_scan_worker ;;
   sources-cases) cmd_sources_cases ;;
   engine) cmd_engine ;;
   entry) cmd_entry ;;
@@ -673,5 +729,5 @@ case "${1:-}" in
   events-cases) cmd_events_cases ;;
   vector-cases) cmd_vector_cases ;;
   sources-ddb-cases) cmd_sources_ddb_cases ;;
-  *) fail "usage: vs-onto-engine-local.sh <up [--vector]|down|status|env|authz-seed|cp-seed|authz-env|engine|entry|api-cases|dynamo-cases|storage-cases|events-cases|vector-cases|sources-ddb-cases|secrets-cases|sources-cases>" ;;
+  *) fail "usage: vs-onto-engine-local.sh <up [--vector]|down|status|env|authz-seed|cp-seed|authz-env|engine|entry|api-cases|dynamo-cases|storage-cases|events-cases|vector-cases|sources-ddb-cases|secrets-cases|datazone|scan-worker|sources-cases>" ;;
 esac

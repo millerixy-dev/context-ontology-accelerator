@@ -269,6 +269,10 @@ def seed_namespaces() -> int:
                 "displayName": name,
                 "status": "ACTIVE",
                 "language": "en",
+                # The namespace flow's project id IS the namespace UUID here
+                # (api_entry.py NNI listener derives it); discovery's
+                # _get_project_id requires this attribute on the METADATA item.
+                "dataZoneProjectId": ns_id,
                 "createdAt": "2026-12-23T00:00:00Z",
                 "updatedAt": "2026-12-23T00:00:00Z",
             }
