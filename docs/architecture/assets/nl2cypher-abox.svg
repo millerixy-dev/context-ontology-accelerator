@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 490" width="100%" height="auto" role="img" aria-label="ABox 零售属性图实例">
+  <defs>
+    <style>
+      .th { font: 500 16px/24px -apple-system, "PingFang SC", "Segoe UI", sans-serif; fill: #171717; }
+      .ts { font: 400 12px/18px -apple-system, "PingFang SC", "Segoe UI", sans-serif; fill: #52525B; }
+      .cap-t { font: 500 11px/16px -apple-system, "PingFang SC", "Segoe UI", sans-serif; fill: #52525B; }
+      .arr { stroke: #71717A; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+      .n-rect { fill: #F7F7F8; stroke: rgba(23,23,23,0.12); }
+      .b-rect { fill: #E5FFF2; stroke: #0FDC78; }
+      .b-th { fill: #004D26; }
+      .b-ts { fill: #004D26; }
+      .cap { fill: #EFEFF2; stroke: rgba(23,23,23,0.12); }
+      @media (prefers-color-scheme: dark) {
+        .th { fill: #E5E5E5; }
+        .ts { fill: #A1A1AA; }
+        .cap-t { fill: #A1A1AA; }
+        .arr { stroke: #A1A1AA; }
+        .n-rect { fill: #262626; stroke: rgba(229,229,229,0.16); }
+        .b-rect { fill: #00301A; stroke: #32F08C; }
+        .b-th, .b-ts { fill: #D9FFE9; }
+        .cap { fill: #333; stroke: rgba(229,229,229,0.16); }
+      }
+    </style>
+    <marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M1 1 L7 4 L1 7 Z" fill="#71717A"/>
+    </marker>
+  </defs>
+
+  <g>
+    <rect class="n-rect" x="40" y="30" width="150" height="100" rx="8"/>
+    <text class="th" x="115" y="54" text-anchor="middle">Customer · C001</text>
+    <text class="ts" x="115" y="78" text-anchor="middle">customer_id=C001</text>
+    <text class="ts" x="115" y="98" text-anchor="middle">（全库 3 个客户之一）</text>
+  </g>
+  <g>
+    <rect class="b-rect" x="250" y="30" width="200" height="100" rx="8"/>
+    <text class="th b-th" x="350" y="54" text-anchor="middle">SalesOrder · O001</text>
+    <text class="ts b-ts" x="350" y="76" text-anchor="middle">order_status=PAID</text>
+    <text class="ts b-ts" x="350" y="94" text-anchor="middle">amount_cents=10000</text>
+    <text class="ts b-ts" x="350" y="112" text-anchor="middle">order_date=2026-01-02</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="520" y="30" width="140" height="100" rx="8"/>
+    <text class="th" x="590" y="54" text-anchor="middle">OrderLine · #1</text>
+    <text class="ts" x="590" y="78" text-anchor="middle">order_id=O001</text>
+    <text class="ts" x="590" y="98" text-anchor="middle">line_no=1</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="250" y="190" width="200" height="100" rx="8"/>
+    <text class="th" x="350" y="214" text-anchor="middle">Product · A</text>
+    <text class="ts" x="350" y="238" text-anchor="middle">product_id=A</text>
+    <text class="ts" x="350" y="258" text-anchor="middle">（全库 3 个商品之一）</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="250" y="330" width="200" height="90" rx="8"/>
+    <text class="th" x="350" y="354" text-anchor="middle">Supplier · X</text>
+    <text class="ts" x="350" y="378" text-anchor="middle">supplier_id=X</text>
+    <text class="ts" x="350" y="398" text-anchor="middle">（全库 2 个供应商之一）</text>
+  </g>
+
+  <path class="arr" d="M190 80 L244 80" marker-end="url(#ah)"/>
+  <path class="arr" d="M450 80 L514 80" marker-end="url(#ah)"/>
+  <path class="arr" d="M590 130 L590 160 L350 160 L350 184" marker-end="url(#ah)"/>
+  <path class="arr" d="M350 290 L350 324" marker-end="url(#ah)"/>
+
+  <rect class="cap" x="194" y="66" width="52" height="20" rx="10"/>
+  <text class="cap-t" x="220" y="80" text-anchor="middle">PLACED</text>
+  <rect class="cap" x="452" y="66" width="66" height="20" rx="10"/>
+  <text class="cap-t" x="485" y="80" text-anchor="middle">HAS_LINE</text>
+  <rect class="cap" x="430" y="136" width="86" height="20" rx="10"/>
+  <text class="cap-t" x="473" y="150" text-anchor="middle">FOR_PRODUCT</text>
+  <rect class="cap" x="366" y="296" width="86" height="20" rx="10"/>
+  <text class="cap-t" x="409" y="310" text-anchor="middle">SUPPLIED_BY</text>
+
+  <text class="ts" x="40" y="446">ABox（实例层）：实测路径 C001 → O001 → 第 1 行 → A → X；图中展示全图的一个子集。</text>
+  <text class="ts" x="40" y="466">全库 19 节点、20 条关系；O001 第 2 行 → 商品 C → 供应商 X。</text>
+</svg>

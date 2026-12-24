@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>自然语言 + 本体 → Cypher：完整查询链路走读</title>
+<style>
+:root { color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; } }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+  line-height: 1.7; margin: 0; padding: 40px 24px;
+  background: #ffffff; color: #171717;
+}
+article { max-width: 880px; margin: 0 auto; }
+h1 { font-size: 1.7em; border-bottom: 2px solid #0FDC78; padding-bottom: 8px; }
+h2 { font-size: 1.35em; margin-top: 2em; border-bottom: 1px solid rgba(23,23,23,0.12); padding-bottom: 6px; }
+h3 { font-size: 1.1em; margin-top: 1.6em; }
+code {
+  font-family: "SFMono-Regular", Consolas, monospace; font-size: 0.88em;
+  background: rgba(115,115,115,0.10); padding: 2px 5px; border-radius: 4px;
+}
+pre {
+  background: #f5f5f5; border: 1px solid rgba(115,115,115,0.15);
+  border-radius: 8px; padding: 14px 16px; overflow-x: auto;
+}
+pre code { background: none; padding: 0; }
+blockquote {
+  border-left: 4px solid #0FDC78; margin: 1em 0; padding: 4px 16px;
+  background: rgba(15,220,120,0.06); color: #52525B;
+}
+table { border-collapse: collapse; width: 100%; margin: 1em 0; font-size: 0.92em; }
+th, td { border: 1px solid rgba(115,115,115,0.2); padding: 8px 12px; text-align: left; }
+th { background: rgba(15,220,120,0.08); }
+a { color: #4b3fe3; }
+hr { border: none; border-top: 1px solid rgba(115,115,115,0.2); margin: 2em 0; }
+@media (prefers-color-scheme: dark) {
+  body { background: #171717; color: #e5e5e5; }
+  h2 { border-color: rgba(229,229,229,0.15); }
+  code { background: rgba(212,212,212,0.10); }
+  pre { background: #262626; border-color: rgba(212,212,212,0.15); }
+  blockquote { background: rgba(50,240,140,0.08); color: #a3a3a3; }
+  th { background: rgba(50,240,140,0.10); }
+  th, td { border-color: rgba(212,212,212,0.2); }
+  a { color: #6a6fff; }
+}
+</style>
+</head>
+<body>
+<article>
+<h1 id="cypher-ontology-based">自然语言 + 本体 → Cypher：完整 Ontology-Based 查询链路走读</h1>
+<blockquote>
+<p>本文基于本机真实运行环境（retail 域，本体版本 B，代次 <code>s2-batch-001</code>）逐步讲解
+一次完整的 NL2Cypher 查询是如何完成的：业务场景与底层数据 → 本体设计 →
+自然语言如何借助本体编译成参数化 Cypher → 授权边界。
+所有代码引用均可点击跳转到仓库源码。</p>
+</blockquote>
+<hr />
+<h2 id="1">1. 业务场景与底层数据</h2>
+<h3 id="11">1.1 业务链</h3>
+<p>底层图模拟的是一条完整的<strong>零售销售业务链</strong>：</p>
+<pre><code>客户下订单 → 订单拆成行项目 → 行项目购买具体商品 → 商品由供应商供货
+</code></pre>
+<p>一次退货（Return）作为业务事件附着在商品上，构成语义上可发现的补充实体。</p>
+<h3 id="12-lpg">1.2 LPG 图源实况</h3>
+<p>图源是本地 Neo4j 5.26.35 Enterprise（容器 <code>coa-vs01-retail-neo4j-1</code>，
+Bolt <code>127.0.0.1:7687</code>，Browser <code>http://127.0.0.1:7474</code>，只读使用）。</p>
+<p>全库 <strong>19 个节点</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>标签</th>
+<th>数量</th>
+<th>节点属性（即业务字段）</th>
+<th>样例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Customer</code></td>
+<td>3</td>
+<td><code>customer_id</code></td>
+<td>C001 / C002 / C003</td>
+</tr>
+<tr>
+<td><code>SalesOrder</code></td>
+<td>5</td>
+<td><code>order_id</code>、<code>order_status</code>、<code>amount_cents</code>、<code>order_date</code></td>
+<td>O001 = PAID / 10000 分 / 2026-01-02；O003 = CANCELLED；O005 = PENDING</td>
+</tr>
+<tr>
+<td><code>OrderLine</code></td>
+<td>7</td>
+<td><code>order_id</code>、<code>line_no</code></td>
+<td>O001 有 line_no=1、2 两行</td>
+</tr>
+<tr>
+<td><code>Product</code></td>
+<td>3</td>
+<td><code>product_id</code></td>
+<td>A / B / C</td>
+</tr>
+<tr>
+<td><code>Supplier</code></td>
+<td>2</td>
+<td><code>supplier_id</code></td>
+<td>X / Y</td>
+</tr>
+<tr>
+<td><code>Return</code></td>
+<td>—</td>
+<td><code>return_reason</code></td>
+<td>演示数据未落库，本体中可发现</td>
+</tr>
+</tbody>
+</table>
+<p>关系（有方向、有类型，共 4 种）：</p>
+<table>
+<thead>
+<tr>
+<th>关系</th>
+<th>方向</th>
+<th>业务含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PLACED</code></td>
+<td>Customer → SalesOrder</td>
+<td>谁下的单</td>
+</tr>
+<tr>
+<td><code>HAS_LINE</code></td>
+<td>SalesOrder → OrderLine</td>
+<td>订单包含哪些行</td>
+</tr>
+<tr>
+<td><code>FOR_PRODUCT</code></td>
+<td>OrderLine → Product</td>
+<td>这行买的什么</td>
+</tr>
+<tr>
+<td><code>SUPPLIED_BY</code></td>
+<td>Product → Supplier</td>
+<td>商品由谁供货</td>
+</tr>
+</tbody>
+</table>
+<p><strong>属性图模型要点</strong>：实体是节点、业务字段是节点内的键值对（属性）、关联本身是边。
+"订单的支付状态"不需要 JOIN，就是节点上的一个属性；"客户买过哪些供应商 X 供货的商品"
+是一条 5 层路径：</p>
+<pre><code class="language-cypher">MATCH (c:Customer)-[:PLACED]-&gt;(o:SalesOrder)-[:HAS_LINE]-&gt;(l:OrderLine)
+      -[:FOR_PRODUCT]-&gt;(p:Product)-[:SUPPLIED_BY]-&gt;(s:Supplier {supplier_id:'X'})
+RETURN DISTINCT c.customer_id, p.product_id
+</code></pre>
+<p>在 Browser 里跑 <code>MATCH (n) RETURN n LIMIT 100</code> 可视化整张图。</p>
+<p><svg style="max-width:860px;display:block;margin:12px auto;" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 470" width="100%" height="auto" role="img" aria-label="ABox 零售属性图实例">
+  <defs>
+    <style>
+      .th { font: 500 16px/24px -apple-system, "PingFang SC", "Segoe UI", sans-serif; fill: #171717; }
+      .ts { font: 400 12px/18px -apple-system, "PingFang SC", "Segoe UI", sans-serif; fill: #52525B; }
+      .cap-t { font: 500 11px/16px -apple-system, "PingFang SC", "Segoe UI", sans-serif; fill: #52525B; }
+      .arr { stroke: #71717A; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+      .n-rect { fill: #F7F7F8; stroke: rgba(23,23,23,0.12); }
+      .b-rect { fill: #E5FFF2; stroke: #0FDC78; }
+      .b-th { fill: #004D26; }
+      .b-ts { fill: #004D26; }
+      .cap { fill: #EFEFF2; stroke: rgba(23,23,23,0.12); }
+      @media (prefers-color-scheme: dark) {
+        .th { fill: #E5E5E5; }
+        .ts { fill: #A1A1AA; }
+        .cap-t { fill: #A1A1AA; }
+        .arr { stroke: #A1A1AA; }
+        .n-rect { fill: #262626; stroke: rgba(229,229,229,0.16); }
+        .b-rect { fill: #00301A; stroke: #32F08C; }
+        .b-th, .b-ts { fill: #D9FFE9; }
+        .cap { fill: #333; stroke: rgba(229,229,229,0.16); }
+      }
+    </style>
+    <marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M1 1 L7 4 L1 7 Z" fill="#71717A"/>
+    </marker>
+  </defs>
+
+  <g>
+    <rect class="n-rect" x="40" y="30" width="150" height="100" rx="8"/>
+    <text class="th" x="115" y="54" text-anchor="middle">Customer · C001</text>
+    <text class="ts" x="115" y="78" text-anchor="middle">customer_id=C001</text>
+    <text class="ts" x="115" y="98" text-anchor="middle">（全库 3 个客户之一）</text>
+  </g>
+  <g>
+    <rect class="b-rect" x="250" y="30" width="200" height="100" rx="8"/>
+    <text class="th b-th" x="350" y="54" text-anchor="middle">SalesOrder · O001</text>
+    <text class="ts b-ts" x="350" y="76" text-anchor="middle">order_status=PAID</text>
+    <text class="ts b-ts" x="350" y="94" text-anchor="middle">amount_cents=10000</text>
+    <text class="ts b-ts" x="350" y="112" text-anchor="middle">order_date=2026-01-02</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="520" y="30" width="140" height="100" rx="8"/>
+    <text class="th" x="590" y="54" text-anchor="middle">OrderLine · #1</text>
+    <text class="ts" x="590" y="78" text-anchor="middle">order_id=O001</text>
+    <text class="ts" x="590" y="98" text-anchor="middle">line_no=1</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="250" y="190" width="200" height="100" rx="8"/>
+    <text class="th" x="350" y="214" text-anchor="middle">Product · A</text>
+    <text class="ts" x="350" y="238" text-anchor="middle">product_id=A</text>
+    <text class="ts" x="350" y="258" text-anchor="middle">（全库 3 个商品之一）</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="250" y="330" width="200" height="90" rx="8"/>
+    <text class="th" x="350" y="354" text-anchor="middle">Supplier · X</text>
+    <text class="ts" x="350" y="378" text-anchor="middle">supplier_id=X</text>
+    <text class="ts" x="350" y="398" text-anchor="middle">（全库 2 个供应商之一）</text>
+  </g>
+
+  <path class="arr" d="M190 80 L244 80" marker-end="url(#ah)"/>
+  <path class="arr" d="M450 80 L514 80" marker-end="url(#ah)"/>
+  <path class="arr" d="M590 130 L590 160 L350 160 L350 184" marker-end="url(#ah)"/>
+  <path class="arr" d="M350 290 L350 324" marker-end="url(#ah)"/>
+
+  <rect class="cap" x="194" y="66" width="52" height="20" rx="10"/>
+  <text class="cap-t" x="220" y="80" text-anchor="middle">PLACED</text>
+  <rect class="cap" x="452" y="66" width="66" height="20" rx="10"/>
+  <text class="cap-t" x="485" y="80" text-anchor="middle">HAS_LINE</text>
+  <rect class="cap" x="430" y="136" width="86" height="20" rx="10"/>
+  <text class="cap-t" x="473" y="150" text-anchor="middle">FOR_PRODUCT</text>
+  <rect class="cap" x="366" y="296" width="86" height="20" rx="10"/>
+  <text class="cap-t" x="409" y="310" text-anchor="middle">SUPPLIED_BY</text>
+
+  <text class="ts" x="40" y="446">ABox（实例层）：全库 19 节点 = 3 客户 · 5 订单 · 7 订单行 · 3 商品 · 2 供应商；业务字段全部作为节点属性存储。</text>
+</svg>
+</svg></p>
+<h3 id="13">1.3 为什么这个场景适合属性图</h3>
+<ul>
+<li><strong>关系密集</strong>：溯源/影响分析类问题 = 沿边走，关系库则要 4 表 JOIN 且随实体扩张线性膨胀；</li>
+<li><strong>字段内联</strong>：单值业务字段直接作为节点属性，无需 reification；</li>
+<li><strong>可视化天然</strong>：查询结果即子图，直接渲染。</li>
+</ul>
+<hr />
+<h2 id="2">2. 本体设计</h2>
+<h3 id="21-b6">2.1 本体 B：6 个类</h3>
+<p>本体是图的<strong>语义视图</strong>：类 ↔ 节点标签、属性 ↔ 节点属性键、对象属性 ↔ 关系边。
+活动发布（release B）可通过 MCP <code>describe_schema</code> 直接发现：</p>
+<table>
+<thead>
+<tr>
+<th>本体类（label）</th>
+<th>IRI 片段</th>
+<th>数据属性</th>
+<th>对象属性（range）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Customer</td>
+<td><code>sales#Customer</code></td>
+<td><code>customerId</code>（xsd:string）</td>
+<td><code>placed</code> → Order</td>
+</tr>
+<tr>
+<td>SalesOrder</td>
+<td><code>sales#Order</code></td>
+<td><code>orderId</code>、<code>status</code>、<code>amount</code>（xsd:integer）、<code>orderDate</code>（xsd:date）</td>
+<td><code>hasLine</code> → Line</td>
+</tr>
+<tr>
+<td>OrderLine</td>
+<td><code>sales#Line</code></td>
+<td><code>lineNo</code>（xsd:integer）、<code>lineOrderId</code>（xsd:string）</td>
+<td><code>forProduct</code> → Product</td>
+</tr>
+<tr>
+<td>Product</td>
+<td><code>sales#Product</code></td>
+<td><code>productId</code></td>
+<td><code>suppliedBy</code> → Supplier</td>
+</tr>
+<tr>
+<td>Return</td>
+<td><code>sales#Return</code></td>
+<td><code>returnReason</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>Supplier</td>
+<td><code>sales#Supplier</code></td>
+<td><code>supplierId</code></td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>TBox 与 ABox 是两层：下图是本体层（类/属性声明），§1.2 的实例图是数据层
+（具体节点/边）。查询链在 TBox 上做词表绑定与规划，在 ABox 上执行：</p>
+<p><svg style="max-width:860px;display:block;margin:12px auto;" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 470" width="100%" height="auto" role="img" aria-label="TBox 本体层结构图">
+  <defs>
+    <style>
+      :root { color-scheme: light; }
+      .th { font: 500 16px/24px -apple-system, "PingFang SC", "Segoe UI", sans-serif; fill: #171717; }
+      .ts { font: 400 12px/18px -apple-system, "PingFang SC", "Segoe UI", sans-serif; fill: #52525B; }
+      .cap-t { font: 500 11px/16px -apple-system, "PingFang SC", "Segoe UI", sans-serif; fill: #52525B; }
+      .arr { stroke: #71717A; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+      .n-rect { fill: #F7F7F8; stroke: rgba(23,23,23,0.12); }
+      .b-rect { fill: #E5FFF2; stroke: #0FDC78; }
+      .b-th { fill: #004D26; }
+      .b-ts { fill: #004D26; }
+      .cap { fill: #EFEFF2; stroke: rgba(23,23,23,0.12); }
+      @media (prefers-color-scheme: dark) {
+        .th { fill: #E5E5E5; }
+        .ts { fill: #A1A1AA; }
+        .cap-t { fill: #A1A1AA; }
+        .arr { stroke: #A1A1AA; }
+        .n-rect { fill: #262626; stroke: rgba(229,229,229,0.16); }
+        .b-rect { fill: #00301A; stroke: #32F08C; }
+        .b-th, .b-ts { fill: #D9FFE9; }
+        .cap { fill: #333; stroke: rgba(229,229,229,0.16); }
+      }
+    </style>
+    <marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M1 1 L7 4 L1 7 Z" fill="#71717A"/>
+    </marker>
+  </defs>
+
+  <g>
+    <rect class="n-rect" x="40" y="30" width="170" height="110" rx="8"/>
+    <text class="th" x="125" y="54" text-anchor="middle">Customer</text>
+    <text class="ts" x="125" y="76" text-anchor="middle">owl:Class · sales#Customer</text>
+    <text class="ts" x="125" y="96" text-anchor="middle">customerId : xsd:string</text>
+    <text class="ts" x="125" y="116" text-anchor="middle">对象属性: placed</text>
+  </g>
+  <g>
+    <rect class="b-rect" x="270" y="30" width="200" height="130" rx="8"/>
+    <text class="th b-th" x="370" y="52" text-anchor="middle">Order（SalesOrder）</text>
+    <text class="ts b-ts" x="370" y="72" text-anchor="middle">owl:Class · sales#Order</text>
+    <text class="ts b-ts" x="370" y="90" text-anchor="middle">orderId : xsd:string</text>
+    <text class="ts b-ts" x="370" y="108" text-anchor="middle">status : xsd:string</text>
+    <text class="ts b-ts" x="370" y="126" text-anchor="middle">amount : xsd:integer</text>
+    <text class="ts b-ts" x="370" y="144" text-anchor="middle">orderDate : xsd:date</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="530" y="30" width="160" height="110" rx="8"/>
+    <text class="th" x="610" y="54" text-anchor="middle">Line（OrderLine）</text>
+    <text class="ts" x="610" y="76" text-anchor="middle">owl:Class · sales#Line</text>
+    <text class="ts" x="610" y="96" text-anchor="middle">lineNo : xsd:integer</text>
+    <text class="ts" x="610" y="116" text-anchor="middle">lineOrderId : xsd:string</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="270" y="210" width="200" height="100" rx="8"/>
+    <text class="th" x="370" y="234" text-anchor="middle">Product</text>
+    <text class="ts" x="370" y="256" text-anchor="middle">owl:Class · sales#Product</text>
+    <text class="ts" x="370" y="276" text-anchor="middle">productId : xsd:string</text>
+    <text class="ts" x="370" y="296" text-anchor="middle">对象属性: suppliedBy</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="530" y="210" width="160" height="100" rx="8"/>
+    <text class="th" x="610" y="234" text-anchor="middle">Return</text>
+    <text class="ts" x="610" y="256" text-anchor="middle">owl:Class · sales#Return</text>
+    <text class="ts" x="610" y="276" text-anchor="middle">returnReason : xsd:string</text>
+    <text class="ts" x="610" y="296" text-anchor="middle">（独立业务事件类）</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="270" y="350" width="200" height="90" rx="8"/>
+    <text class="th" x="370" y="374" text-anchor="middle">Supplier</text>
+    <text class="ts" x="370" y="396" text-anchor="middle">owl:Class · sales#Supplier</text>
+    <text class="ts" x="370" y="416" text-anchor="middle">supplierId : xsd:string</text>
+  </g>
+
+  <path class="arr" d="M210 95 L264 95" marker-end="url(#ah)"/>
+  <path class="arr" d="M470 95 L524 95" marker-end="url(#ah)"/>
+  <path class="arr" d="M610 140 L610 175 L370 175 L370 204" marker-end="url(#ah)"/>
+  <path class="arr" d="M370 310 L370 344" marker-end="url(#ah)"/>
+
+  <rect class="cap" x="216" y="81" width="46" height="20" rx="10"/>
+  <text class="cap-t" x="239" y="95" text-anchor="middle">placed</text>
+  <rect class="cap" x="468" y="81" width="58" height="20" rx="10"/>
+  <text class="cap-t" x="497" y="95" text-anchor="middle">hasLine</text>
+  <rect class="cap" x="442" y="149" width="76" height="20" rx="10"/>
+  <text class="cap-t" x="480" y="163" text-anchor="middle">forProduct</text>
+  <rect class="cap" x="382" y="316" width="80" height="20" rx="10"/>
+  <text class="cap-t" x="422" y="330" text-anchor="middle">suppliedBy</text>
+
+  <text class="ts" x="40" y="460">TBox（本体层）：owl:Class 与 owl:ObjectProperty 声明。类 ↔ LPG 节点标签，数据属性 ↔ 节点属性键，对象属性 ↔ 关系边。</text>
+</svg>
+</svg></p>
+<p>设计约束（发布校验强制）：</p>
+<ol>
+<li>声明必须用 <code>owl:Class</code> / <code>owl:ObjectProperty</code> / <code>owl:DatatypeProperty</code>
+   —— 纯 <code>rdfs:Class</code> 声明是"可浏览但不可发现"，修订会被拒；</li>
+<li>每个业务属性必须可解 <code>rdfs:domain</code>，发布清单必须含至少一个可发现类；</li>
+<li>词表（受控自然语言词条）与本体类/属性绑定——见 §3.3 的 TermBinder。</li>
+</ol>
+<h3 id="22-bind">2.2 本体与图的绑定（bind）</h3>
+<p>查询执行前，<a href="../../packages/context-manager/src/coa_serve/tier2/cypher/model_reader.py">ModelReader</a>
+从控制面状态读取<strong>活动部署</strong>指向的模型快照，产出三 元组
+<code>domain=retail / release=B / generation=s2-batch-001</code>。
+本体到物理字段的映射随该代次冻结：改本体 = 走修订→发布→部署→条件切换（见
+<a href="vs-ontology-01-local-ops.md">vs-ontology-01-local-ops.md</a>），查询面永远读指针指向的在役发布。</p>
+<h3 id="23">2.3 受控词表</h3>
+<p>本体之外还有一层<strong>中文受控词表</strong>：每个词条标注 <code>kind=class</code> 或 <code>kind=property</code>，
+并绑定到本体 IRI。它是 NL 解析的全部词汇来源——词表之外的内容会被整句拒绝，
+而不是猜测（详见 §3.3）。</p>
+<hr />
+<h2 id="3-nl2cypher">3. NL2Cypher 完整链路</h2>
+<h3 id="30">3.0 总体架构</h3>
+<pre><code>Agent(自然语言)
+  │  MCP tools/call: query{query, namespaceId, mode=standard,
+  │                        tierOverride=2, strategy=nl_to_cypher, execute=true}
+  ▼
+MCP 服务(8000) ── JWT 验签 → OIDC 绑定 → Cedar 域准入(viewOntology/query)
+  │  仅放行&quot;钉死&quot;的 nl_to_cypher Tier2 请求，转发 loopback Serve
+  ▼
+本地查询 Serve(8906) ── 独立复核令牌/身份/Cedar，重建可信 profile
+  │
+  ▼
+CypherStrategy.resolve()  ── 七步管线（下文逐步行走）
+  capability → bind → plan → authorize → compile → execute → validate
+</code></pre>
+<p>调用入口（<a href="../../packages/mcp-server/src/coa_mcp/local_native.py">local_native.py</a>）只接
+<code>strategy=nl_to_cypher</code> 且 <code>tierOverride=2</code> 的<strong>显式钉死</strong>请求；
+该策略永不进入回退链或并行竞赛
+（<a href="../../packages/context-manager/src/coa_serve/tier2/cypher/strategy.py">strategy.py</a> 头注）。</p>
+<h3 id="31-capability">3.1 第一步 <code>capability</code>：目标可用性</h3>
+<p>确认本地装配的图源后端是 LPG-Cypher（<code>supported_backends</code>），否则立即
+typed 终止（<code>TARGET_UNAVAILABLE</code>），<strong>不产生任何执行步骤记录</strong>。</p>
+<h3 id="32-bind">3.2 第二步 <code>bind</code>：读取在役模型</h3>
+<p><code>ModelReader.read(namespace)</code> 读活动部署快照，trace 记录：</p>
+<pre><code class="language-json">{ &quot;step&quot;: &quot;t2.cypher.bind&quot;, &quot;detail&quot;: {
+    &quot;domain&quot;: &quot;retail&quot;, &quot;release&quot;: &quot;B&quot;, &quot;generation&quot;: &quot;s2-batch-001&quot; } }
+</code></pre>
+<p>此后每一步用的都是这份冻结快照——请求中途发布新版本不影响本次执行。</p>
+<h3 id="33-plan-nl-nl2cypher">3.3 第三步 <code>plan</code>：受控词表 NL 解析（NL2Cypher 的核心）</h3>
+<p>实现：<a href="../../packages/context-manager/src/coa_serve/tier2/cypher/planner.py">planner.py</a>。
+这是<strong>确定性解析，不是 LLM</strong>——受控词表内的问题解析为 <code>SemanticPlan</code>，
+词表外的内容整句拒绝：</p>
+<ol>
+<li><strong>去标点</strong> → 正则提取业务键 <code>[Oo]\d{3,}</code>（订单号；标识符绝不猜测/归一化）；</li>
+<li><strong>词表最长优先匹配</strong>：<code>TermBinder.terms()</code> 返回的 class/property 词条
+   在句中命中即记录（如"订单"→class，"支付状态"→property）；</li>
+<li><strong>剥离结构词</strong>："我想知道/请问/查一下/的/是/什么……"，最长优先；</li>
+<li><strong>残留非空 → 整句拒绝</strong>（<code>PlanNotExpressibleError</code>）——绝不回答"识别出的一半"；</li>
+<li><strong>约束校验</strong>：恰好 1 个类词、≥1 个属性词、恰好 1 个订单号；
+   订单号缺失或多个时 → <code>PlanNeedsClarificationError</code>（反问而非猜测）；</li>
+<li><code>bind_class / bind_key / bind_field</code> 把词绑定到本体 IRI 与物理字段，
+   产出 <code>SemanticPlan(order_class, key, order_id, projection)</code>。</li>
+</ol>
+<p>以演示问题 <strong>"订单 O001 的支付状态是什么？"</strong> 为例：</p>
+<pre><code>去标点          → &quot;订单 O001 的支付状态是什么&quot;
+提取业务键      → order_id = O001，句子变为 &quot;订单  的支付状态是什么&quot;
+词表命中        → class:&quot;订单&quot;  property:&quot;支付状态&quot;
+剥离结构词      → &quot;的&quot;&quot;是&quot;&quot;什么&quot; 剩余为空 ✓
+SemanticPlan    → SalesOrder, key=order_id, projection=[order_status]
+</code></pre>
+<h3 id="34-authorizecedar">3.4 第四步 <code>authorize</code>：Cedar 判权</h3>
+<p><a href="../../packages/context-manager/src/coa_serve/tier2/cypher/authorization.py">authorization.py</a>
+的 <code>TrustedQueryAuthorizationProvider</code> 以服务端可信 profile 的 subject
+（绝不来自请求参数）向 Cedar 提交四元组：</p>
+<pre><code class="language-json">PermissionRequest{ node: &quot;SalesOrder&quot;, filter_key: &quot;order_id&quot;,
+                   order_key: &quot;O001&quot;, projection: [&quot;order_status&quot;] }
+</code></pre>
+<p>决策带 <code>revision</code> 与规则摘要 <code>rule_digest</code>（演示值 <code>a2b51d9a215ebef9</code>）。
+拒绝即 <code>QUERY_ACCESS_DENIED</code>，发生在任何业务读取之前。</p>
+<h3 id="35-compile">3.5 第五步 <code>compile</code>：模板编译 + 防扩权复核</h3>
+<p><a href="../../packages/context-manager/src/coa_serve/tier2/cypher/executor.py">compiler.py</a>
+按投影列填充钉死模板，并<strong>强制加入业务键列</strong>：</p>
+<pre><code class="language-cypher">MATCH (o:SalesOrder) WHERE o.order_id = $orderId
+RETURN o.order_id AS order_id, o.order_status AS order_status
+LIMIT $probeLimit
+</code></pre>
+<p>关键安全设计：业务键是编译器隐式追加的列，所以<strong>冻结决策复核的是最终列集</strong>
+（<code>decision.require_readable(controlled.columns)</code>）——隐式列永远无法扩大授权范围。</p>
+<h3 id="36-execute">3.6 第六步 <code>execute</code>：只读执行</h3>
+<p><code>ReadOnlyGraphExecutor</code> 携带 <code>ExecutionTicket(request_id, subject_digest=rule_digest)</code>
+在 Neo4j 上执行参数化语句。只读协议 + 票据使执行记录可审计归属：
+谁（subject 摘要）、哪个请求、跑了什么语句。</p>
+<h3 id="37-validate">3.7 第七步 <code>validate</code>：结果完整性</h3>
+<p><a href="../../packages/context-manager/src/coa_serve/tier2/cypher/result_check.py">result_check.py</a>
+做列类型校验与行数截断（<code>maxResults</code>），产出最终 <code>resultRows</code>。</p>
+<h3 id="38-trace">3.8 真实 trace（演示实测）</h3>
+<pre><code class="language-json">{ &quot;tier&quot;: 2, &quot;confidence&quot;: { &quot;score&quot;: 1.0 },
+  &quot;resultRows&quot;: [{ &quot;order_id&quot;: &quot;O001&quot;, &quot;order_status&quot;: &quot;PAID&quot; }],
+  &quot;trace&quot;: [
+    { &quot;step&quot;: &quot;t2.strategy_selected&quot;, &quot;detail&quot;: { &quot;strategy&quot;: &quot;nl_to_cypher&quot; } },
+    { &quot;step&quot;: &quot;t2.cypher.bind&quot;,       &quot;detail&quot;: { &quot;domain&quot;: &quot;retail&quot;, &quot;release&quot;: &quot;B&quot;, &quot;generation&quot;: &quot;s2-batch-001&quot; } },
+    { &quot;step&quot;: &quot;t2.cypher.plan&quot; },
+    { &quot;step&quot;: &quot;t2.cypher.authorize&quot;,  &quot;detail&quot;: { &quot;revision&quot;: 1, &quot;rule&quot;: &quot;a2b51d9a215ebef9&quot; } },
+    { &quot;step&quot;: &quot;t2.cypher.compile&quot;,    &quot;detail&quot;: { &quot;statement&quot;: &quot;MATCH (o:SalesOrder) WHERE o.order_id = $orderId RETURN o.order_id AS order_id, o.order_status AS order_status LIMIT $probeLimit&quot; } },
+    { &quot;step&quot;: &quot;t2.cypher.execute&quot;,    &quot;detail&quot;: { &quot;rows&quot;: 1 }, &quot;toolUsed&quot;: &quot;neo4j&quot; },
+    { &quot;step&quot;: &quot;t2.cypher.validate&quot; } ] }
+</code></pre>
+<h3 id="39-typed-termination">3.9 失败即终止（typed termination）</h3>
+<p>每个阶段的失败都映射到受控原因（<code>MODEL_UNAVAILABLE</code> / <code>NOT_EXPRESSIBLE</code> /
+<code>QUERY_ACCESS_DENIED</code> / <code>QUERY_INCOMPLETE</code> / <code>TIMEOUT</code> / <code>TARGET_UNAVAILABLE</code>），
+且 trace 只记录<strong>实际执行到的阶段</strong>——拒绝发生在 execute 之前时，
+审计里永远不会出现未发生的执行步骤。</p>
+<hr />
+<h2 id="4">4. 授权边界（实测）</h2>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>请求</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>获权</td>
+<td>"订单 O001 的支付状态是什么？"</td>
+<td><code>[{order_id: O001, order_status: PAID}]</code></td>
+</tr>
+<tr>
+<td>越权实体</td>
+<td>"订单 O003 的支付状态是什么？"</td>
+<td><code>QUERY_ACCESS_DENIED</code>（correlationId 可追审计）</td>
+</tr>
+<tr>
+<td>列控</td>
+<td>试图投影 <code>amount_cents</code></td>
+<td>列不在 QueryGrant → 拒绝。<strong>数据在库里，语义面拿不到</strong></td>
+</tr>
+</tbody>
+</table>
+<p>设计含义：安全边界在<strong>语义层</strong>（本体+词表+Cedar），而非数据库账号——
+图源凭据即使泄露，绕过本体也无法被查询面使用。</p>
+<hr />
+<h2 id="5">5. 复现指引</h2>
+<h3 id="51-mcp">5.1 MCP 调用</h3>
+<pre><code class="language-json">{ &quot;tool&quot;: &quot;query&quot;,
+  &quot;arguments&quot;: { &quot;query&quot;: &quot;订单 O001 的支付状态是什么？&quot;,
+                 &quot;namespaceId&quot;: &quot;11111111-1111-4111-8111-111111111111&quot;,
+                 &quot;mode&quot;: &quot;standard&quot;, &quot;tierOverride&quot;: 2,
+                 &quot;strategy&quot;: &quot;nl_to_cypher&quot;, &quot;execute&quot;: true } }
+</code></pre>
+<p>或对话直接说"查订单 O001 的支付状态"。</p>
+<h3 id="52">5.2 本体发现</h3>
+<p><code>describe_schema { namespaceId }</code> 返回在役发布的全部类与属性（§2.1 即其结果）。</p>
+<h3 id="53-browser">5.3 图源直查（Browser）</h3>
+<p><code>http://127.0.0.1:7474</code>，Bolt <code>127.0.0.1:7687</code>，凭据见容器 env <code>NEO4J_AUTH</code>。
+推荐查询：<code>MATCH (n) RETURN n LIMIT 100</code>（全景）与 §1.2 的 5 层路径查询。</p>
+<hr />
+<p><em>本文所有行为均在本机实测（2026-12-24）；trace 与拒绝样例来自真实调用。</em></p>
+</article>
+</body>
+</html>

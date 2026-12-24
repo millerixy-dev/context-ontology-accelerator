@@ -124,18 +124,64 @@ TBox 描述类、属性及关系。ABox 表示具体实例。索引帮助定位�
 
 | 策略 | 模型看到的主要上下文 | 模型产物 | 最终执行位置 |
 |---|---|---|---|
-| `nl_to_sql` | 表、列、外键、来源与可用的指标公式 | SQL | SQL 执行器 |
+| `nl_to_sql` | 向量检索命中的已映射本体类及相关表、列、外键、业务词汇和可用指标公式 | SQL | SQL 执行器 |
 | `ontop` | SQL 后端可映射的类、属性与关系 | SPARQL | VKG 依 OWL 和 R2RML 重写，SQL 执行器执行 |
 | `nl_to_sparql` | 绑定 RDF 源的类、谓词、层级和可用名称 | SPARQL | 注册的数据图端点 |
 
 ### 4.1　直接生成 SQL
 
-[NLtoSQLStrategy](../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/strategy.py)负责执行与纠错，[SQLGenerator](../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/sql_generator.py)负责从业务问题构造 SQL。
+[NLtoSQLStrategy](../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/strategy.py)负责策略编排、执行、校验与纠错；[SQLGenerator](../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/sql_generator.py)负责检索相关模型上下文并生成 SQL。它的自然语言理解不是“查一张固定词典，再按模板拼 SQL”，而是通过语义检索缩小相关模型范围，再让语言模型在明确的表结构上下文中解释问题。
 
-1. 复用问题向量或生成向量。向 OpenSearch 检索命名空间内带来源映射的 SQL 类，排除 RDF 类。无命中时可限定到已上传本体再检索一次。仍找不到表就停止生成。
-2. 根据外键和本体图补充关联表与列，并解析表所在的数据源和数据库。这样即使问题只提到“供应商”和“订单”，模型也有机会找到中间的产品表和明细表。
-3. 将上下文、适用的指标公式和目标方言交给模型。检查生成语句中的脱敏占位值，执行 SQL 防火墙检查，再按来源补齐表名并交给执行器。
-4. 执行出错或返回可疑空结果时，结合已执行语句和反馈纠错。默认 `SERVE_NL2SQL_MAX_SHOTS=2`，含首次尝试。预算不足时可跳过纠错。若空结果的过滤值来自用户原话，避免擅自放宽该值。每次生成的新语句都要重新检查。
+```mermaid
+sequenceDiagram
+    participant Q as 用户问题
+    participant G as SQLGenerator
+    participant V as OpenSearch 本体类索引
+    participant O as 外键与本体关系图
+    participant L as 语言模型
+    participant S as NLtoSQLStrategy
+    participant F as SQL 防火墙与授权
+    participant D as SQL 数据源
+
+    Q->>G: 自然语言问题
+    G->>G: 生成或复用问题向量
+    G->>V: 检索本 Namespace 内相关、可映射到 SQL 的类
+    V-->>G: 相关类及其表列、描述、同义词和来源
+    opt 需要补全关联路径
+        G->>G: 按外键补充关联表
+        G->>O: 从命中类沿本体关系扩展一跳
+        O-->>G: 关联类、关系及其映射列
+    end
+    G->>L: 原问题、相关 Schema 上下文、指标定义和 SQL 方言
+    L-->>G: SQL 草案与置信度
+    G-->>S: SQL 草案
+    S->>F: 解析语句、核对表列与访问范围
+    F-->>S: 允许的 SQL 或拒绝原因
+    alt 检查通过
+        S->>D: 执行通过检查的 SQL
+        D-->>S: 查询结果
+        opt 执行失败或可疑空结果且预算允许
+            S->>L: 错误信息和上一轮 SQL，要求修正
+            L-->>S: 新 SQL
+            S->>F: 对新 SQL 重新检查
+        end
+    else 检查失败
+        Note over S,D: 不向数据源执行被拒绝的 SQL
+    end
+```
+
+**本体是否参与？参与，但不是完整 TBox 翻译链。** SQL 路径先按问题向量从 OpenSearch 检索本 Namespace 中有 SQL / R2RML 来源映射的本体类。索引文本包含类名、定义、替代名称或业务同义词，以及可映射的表列上下文。随后用外键关系和可选的一跳本体关系扩展上下文，让生成器有机会看到问题中没有直接点名的中间表。`SQLGenerator` 不会像 `ontop` 那样把问题翻译成 SPARQL，再让 OWL 与 R2RML 将图模式重写为 SQL。
+
+**是否有词汇表？没有单独的精确匹配词表。** 业务词汇来自目录审核过的描述、同义词、术语以及已发布本体上的 `rdfs:label`、`rdfs:comment`、`skos:altLabel` 等内容；这些信息被带入索引和相关 Schema 上下文。向量检索用于找相关概念，语言模型再结合表名、列名、数据类型和关系解释问句。另有未映射术语提示，要求模型对无法由 SQL 表达的概念拒绝回答。它不是完整的固定词条到字段映射，也不保证每个说法都唯一命中；低质量或歧义的元数据仍需审核和问句验收。
+
+NLU 因此主要发生在模型生成这一步：模型把“业务对象、要返回的信息、过滤条件、关联路径和聚合要求”从问句中解释出来，直接写成 SQL。这个路径没有先输出一个保证正确的标准语义计划；生成置信度也不等于语义已被证明。生成后仍由策略做 SQL 解析、防火墙和授权范围检查；只有通过检查的语句才交给数据源。语法与访问范围检查不能单独证明业务含义完整，复杂问题要对照原问题、SQL 和预期结果复核。
+
+基本顺序可概括为：
+
+1. **定位相关模型**：生成或复用问题向量，检索当前 Namespace 中已映射到 SQL 的类。只检索到不可执行概念，或没有找到可用表时，不继续猜表生成。
+2. **扩展查询上下文**：读取命中类对应的物理表、列、类型、主键、描述、同义词和来源；再按外键及可用的一跳本体关系补充关联表列。检索命中受数量和上下文预算限制，不代表把 Namespace 内所有模型交给生成器。
+3. **理解并生成**：把原问题、相关 Schema、可用的指标定义和目标 SQL 方言交给模型。模型同时完成问题解释和 SQL 编写，不依靠一个独立的确定性词条映射步骤。
+4. **检查与执行**：策略解析生成 SQL，核对实际表和列、来源路由、访问规则与结果限制；通过后才执行。失败或可疑空结果时，在预算允许的范围内带反馈重试，每条新 SQL 都重新检查。
 
 可选的 `SERVE_NL2SQL_VOTE_K` 默认为 1，最大 5。启用后，同一上下文生成多个 SQL 候选，按结果行的多重集合投票。这是直接 SQL 引擎内部的选择，和跨引擎的 `best` 分开执行。
 

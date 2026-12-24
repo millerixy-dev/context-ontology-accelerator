@@ -1,0 +1,194 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="2217" viewBox="0 0 1500 2217" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+<title id="title">COA 自托管分层架构</title><desc id="desc">展示四层架构、层间箭头和依赖说明，展示 MCP 查询各层与策略场景；青色侧边标记自托管改造或兼容接入。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10Z" fill="#60758a"/></marker><marker id="query-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10Z" fill="#176bb2"/></marker><marker id="tier-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10Z" fill="#176bb2"/></marker></defs>
+<style>text{font-family:Arial,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}.title{font-size:36px;font-weight:700}.sub{font-size:20px}.layer{font-size:23px;font-weight:700;fill:#18354f}.name{font-size:22px;font-weight:700;fill:#19354e}.detail{font-size:17px;fill:#40576c}.status{font-size:15px;font-weight:700}.line{stroke:#60758a;stroke-width:2;fill:none;marker-end:url(#arrow)}.dash{stroke-dasharray:7 5}.query-line{stroke:#176bb2;stroke-width:4;fill:none;marker-end:url(#query-arrow)}.badge{fill:#fff;stroke:#60758a;stroke-width:1.5}.badge-query{fill:#176bb2;stroke:#176bb2}.badge-text{font-size:14px;font-weight:700;fill:#344f69;text-anchor:middle}.badge-query-text{fill:white}</style>
+<rect width="1500" height="2217" fill="#f5f8fc"/><rect width="1500" height="112" fill="#102a42"/><rect width="10" height="112" fill="#36c0a7"/>
+<text x="48" y="49" class="title" fill="white">COA 自托管分层架构</text><text x="48" y="83" class="sub" fill="#cde0ef">生命周期管理 · 自托管改造与兼容接入 · 分项验收</text>
+<text x="1450" y="48" text-anchor="end" class="sub" fill="#80e0cf">COA 0.4 / 2026-12</text>
+<rect x="38" y="135" width="1424" height="205" rx="14" fill="#ffffff" stroke="#d5e0ea" stroke-width="1.5"/>
+<text x="58" y="167" class="layer">01  入口与调用</text>
+<text x="58" y="192" class="detail">实际身份和权限按请求判定；控制台的浏览器交互仍待开发</text>
+<rect x="58" y="207" width="325" height="112" rx="10" fill="#fbf2df" stroke="#c9aa70" stroke-width="1.5"/>
+<text x="72" y="236" class="name">控制台</text>
+<text x="72" y="262" class="detail">本体探索、版本、提案与部署</text>
+<text x="72" y="298" class="status" fill="#826535">浏览器交互待开发</text>
+<rect x="405" y="207" width="325" height="112" rx="10" fill="#e8f4ed" stroke="#8dc5a0" stroke-width="1.5"/>
+<text x="419" y="236" class="name">HTTP 入口与授权</text>
+<text x="419" y="262" class="detail">外围事件适配 · API 代理</text>
+<text x="419" y="298" class="status" fill="#196639">测试环境：授权与跨域拒绝通过</text>
+<rect x="752" y="207" width="325" height="112" rx="10" fill="#e9f1fd" stroke="#8badd6" stroke-width="1.5"/>
+<text x="766" y="236" class="name">MCP 查询入口</text>
+<text x="766" y="262" class="detail">发现与查询独立授权 · 显式启用</text>
+<text x="766" y="298" class="status" fill="#21558c">指定 Neo4j 用例通过；其他路径待开发</text>
+<rect x="1099" y="207" width="343" height="112" rx="10" fill="#fbf2df" stroke="#c9aa70" stroke-width="1.5"/>
+<text x="1113" y="236" class="name">指标平台</text>
+<text x="1113" y="262" class="detail">资产目录与 Ossie 导入</text>
+<text x="1113" y="298" class="status" fill="#826535">目标接入 · 端到端待开发</text>
+<rect x="38" y="362" width="1424" height="205" rx="14" fill="#ffffff" stroke="#d5e0ea" stroke-width="1.5"/>
+<text x="58" y="394" class="layer">02  业务与生命周期</text>
+<text x="58" y="419" class="detail">本体部署与指标查询分别验收</text>
+<rect x="58" y="434" width="325" height="112" rx="10" fill="#e8f4ed" stroke="#8dc5a0" stroke-width="1.5"/>
+<text x="72" y="463" class="name">Ontology Engine</text>
+<text x="72" y="489" class="detail">提案 → 发布 → 部署 → 版本回退</text>
+<text x="72" y="525" class="status" fill="#196639">测试环境：API 部署 A→B→A 通过</text>
+<rect x="405" y="434" width="325" height="112" rx="10" fill="#e9f1fd" stroke="#8badd6" stroke-width="1.5"/>
+<text x="419" y="463" class="name">部署阶段</text>
+<text x="419" y="489" class="detail">stage → swap → embeddings</text>
+<text x="419" y="525" class="status" fill="#21558c">registry → latest → notify</text>
+<rect x="752" y="434" width="325" height="112" rx="10" fill="#e9f1fd" stroke="#8badd6" stroke-width="1.5"/>
+<text x="766" y="463" class="name">受控查询</text>
+<text x="766" y="489" class="detail">授权 · 本体映射 · 业务源查询</text>
+<text x="766" y="525" class="status" fill="#21558c">Neo4j 指定用例；联邦待开发</text>
+<rect x="1099" y="434" width="343" height="112" rx="10" fill="#e9f1fd" stroke="#8badd6" stroke-width="1.5"/>
+<text x="1113" y="463" class="name">指标模块</text>
+<text x="1113" y="489" class="detail">指标定义 · 维度 · 指标计算</text>
+<text x="1113" y="525" class="status" fill="#21558c">服务已有；自托管指标链待开发</text>
+<rect x="38" y="589" width="1424" height="205" rx="14" fill="#ffffff" stroke="#d5e0ea" stroke-width="1.5"/>
+<text x="58" y="621" class="layer">03  兼容层</text>
+<text x="58" y="646" class="detail">仅补齐实测协议缺口</text>
+<rect x="58" y="661" width="436" height="112" rx="10" fill="#e8f4ed" stroke="#8dc5a0" stroke-width="1.5"/>
+<text x="72" y="690" class="name">Neptune 协议适配</text>
+<text x="72" y="716" class="detail">SPARQL / GSP · MOVE 请求重写</text>
+<text x="72" y="752" class="status" fill="#196639">测试环境：路径重写与图切换通过</text>
+<rect x="516" y="661" width="420" height="112" rx="10" fill="#e9f1fd" stroke="#8badd6" stroke-width="1.5"/>
+<text x="530" y="690" class="name">向量与嵌入兼容</text>
+<text x="530" y="716" class="detail">问题向量化 · 本体概念召回</text>
+<text x="530" y="752" class="status" fill="#21558c">测试环境：索引与向量查询通过</text>
+<rect x="958" y="661" width="484" height="112" rx="10" fill="#fbf2df" stroke="#c9aa70" stroke-width="1.5"/>
+<text x="972" y="690" class="name">VKG / Ontop（待开发）</text>
+<text x="972" y="716" class="detail">Ontop 将 SPARQL 转为 SQL；加载 S3 本体与映射</text>
+<text x="972" y="752" class="status" fill="#826535">替身核对制品；真实重载及版本一致性待开发</text>
+<rect x="38" y="816" width="1424" height="270" rx="14" fill="#ffffff" stroke="#d5e0ea" stroke-width="1.5"/>
+<text x="58" y="848" class="layer">04  状态存储与业务数据</text>
+<text x="58" y="873" class="detail">按数据职责隔离；政务现场按实际端点重新验收</text>
+<rect x="48" y="883" width="920" height="166" rx="9" fill="#f8fafc" stroke="#d5e0ea"/>
+<rect x="974" y="883" width="478" height="166" rx="9" fill="#f8fafc" stroke="#d5e0ea"/>
+<text x="62" y="904" class="status" fill="#40576c">元数据与非业务数据</text>
+<text x="988" y="904" class="status" fill="#40576c">业务数据库</text>
+<rect x="58" y="918" width="325" height="112" rx="10" fill="#e8f4ed" stroke="#8dc5a0" stroke-width="1.5"/>
+<text x="72" y="947" class="name">Fuseki / TDB2</text><text x="72" y="973" class="detail">活动本体图 · 命名图</text><text x="72" y="1009" class="status" fill="#196639">测试环境：图隔离、切换通过</text>
+<rect x="395" y="918" width="180" height="112" rx="10" fill="#e8f4ed" stroke="#8dc5a0" stroke-width="1.5"/>
+<text x="407" y="947" class="name" style="font-size:18px">ExtendDB</text><text x="407" y="973" class="detail" style="font-size:14px">PostgreSQL · 状态与锁</text><text x="407" y="1009" class="status" style="font-size:13px" fill="#196639">事务锁通过；现场待开发</text>
+<rect x="587" y="918" width="180" height="112" rx="10" fill="#e9f1fd" stroke="#8badd6" stroke-width="1.5"/>
+<text x="599" y="947" class="name" style="font-size:18px">OpenSearch</text><text x="599" y="973" class="detail">本体向量索引</text><text x="599" y="1009" class="status" style="font-size:13px" fill="#21558c">测试：索引、查询通过</text>
+<rect x="779" y="918" width="180" height="112" rx="10" fill="#e8f4ed" stroke="#8dc5a0" stroke-width="1.5"/>
+<text x="791" y="947" class="name" style="font-size:18px">S3 兼容存储</text><text x="791" y="973" class="detail" style="font-size:14px">本体、映射与快照</text><text x="791" y="1009" class="status" style="font-size:13px" fill="#196639">读写通过；现场待开发</text>
+<rect x="982" y="918" width="210" height="112" rx="10" fill="#e9f1fd" stroke="#8badd6" stroke-width="1.5"/>
+<text x="994" y="947" class="name">Neo4j</text><text x="994" y="973" class="detail">受控业务图源</text><text x="994" y="1009" class="status" fill="#21558c">S2 指定查询验证</text>
+<rect x="1204" y="918" width="238" height="112" rx="10" fill="#fbf2df" stroke="#c9aa70" stroke-width="1.5"/>
+<text x="1216" y="947" class="name" style="font-size:18px">关系型业务数据库</text><text x="1216" y="973" class="detail">Tier 2 SQL / Ontop 业务表</text><text x="1216" y="1009" class="status" fill="#826535">目标接入；待开发</text>
+<rect x="407" y="222" width="4" height="82" rx="2" fill="#20a992"/>
+<rect x="754" y="222" width="4" height="82" rx="2" fill="#20a992"/>
+<rect x="754" y="449" width="4" height="82" rx="2" fill="#20a992"/>
+<rect x="60" y="676" width="4" height="82" rx="2" fill="#20a992"/>
+<rect x="518" y="676" width="4" height="82" rx="2" fill="#20a992"/>
+<rect x="960" y="676" width="4" height="82" rx="2" fill="#20a992"/>
+<path class="query-line" stroke-dasharray="8 5" d="M970 546 V560 H925 V620 H890 V661"/>
+<text x="915" y="590" text-anchor="end" class="status" fill="#21558c">部分策略：概念召回（自托管待开发）</text>
+<rect x="60" y="933" width="4" height="82" rx="2" fill="#20a992"/>
+<rect x="397" y="933" width="4" height="82" rx="2" fill="#20a992"/>
+<rect x="589" y="933" width="4" height="82" rx="2" fill="#20a992"/>
+<rect x="781" y="933" width="4" height="82" rx="2" fill="#20a992"/>
+<rect x="984" y="933" width="4" height="82" rx="2" fill="#20a992"/>
+<path class="query-line" stroke-dasharray="8 5" d="M1045 546 V661"/>
+<text x="1135" y="615" class="status" fill="#21558c">SPARQL 翻译（待开发）</text>
+<path class="query-line" d="M580 546 V661"/>
+<text x="600" y="620" class="status" fill="#21558c">生成嵌入</text>
+<path class="query-line" d="M370 546 V575 H505 V918"/>
+<text x="520" y="848" class="status" fill="#21558c">读写版本与部署锁</text>
+<path class="query-line" d="M990 546 V575 H952 V807 H1135 V918"/>
+<text x="960" y="848" class="status" fill="#21558c">只读查询业务图</text>
+<path class="query-line" stroke-dasharray="8 5" d="M1055 546 V560 H1454 V830 H1425 V918"/>
+<text x="1450" y="810" text-anchor="end" class="status" fill="#21558c">SQL 查询待开发</text>
+<path class="query-line" stroke-dasharray="8 5" d="M1200 773 V1060 H900 V1030"/>
+<text x="680" y="1080" class="status" fill="#21558c">读取本体与映射（待开发）</text>
+<path class="query-line" stroke-dasharray="8 5" d="M1300 773 V918"/>
+<text x="1310" y="790" class="status" fill="#21558c">经执行器（待开发）</text>
+<path class="query-line" d="M370 773 V918"/>
+<path class="query-line" d="M700 773 V918"/>
+<text x="715" y="848" class="status" fill="#21558c">写入 / 检索向量</text>
+<text x="385" y="848" class="status" fill="#21558c">读写本体图</text>
+<path class="query-line" d="M567 319 V345 H510 V395 H350 V434"/>
+<path d="M1077 465 H1099" fill="none" stroke="#176bb2" stroke-width="2.5" stroke-dasharray="5 3" marker-end="url(#tier-arrow)"/>
+<text x="1070" y="419" class="status" fill="#21558c">Tier 1：匹配并计算指标（待开发）</text>
+<path class="query-line" d="M914 319 V345 H1040 V434"/>
+<path class="query-line" stroke-dasharray="8 5" d="M1350 319 V434"/>
+<text x="1340" y="390" text-anchor="end" class="status" fill="#21558c">导入指标（待开发）</text>
+<path class="query-line" d="M65 546 H40 V575 H350 V661"/>
+<text x="520" y="382" class="status" fill="#21558c">发布 / 部署请求</text>
+<text x="970" y="382" class="status" fill="#21558c">查询订单状态</text>
+<text x="58" y="568" class="status" fill="#21558c">部署本体：写入并切换图</text>
+<g transform="translate(0 65)">
+<rect x="38" y="1040" width="1424" height="300" rx="14" fill="#ffffff" stroke="#8badd6" stroke-width="1.5"/>
+<text x="58" y="1074" class="layer">05  MCP 查询 · Tier 与策略</text>
+<text x="58" y="1101" class="detail">query 按身份和命名空间授权；Serve 根据请求选择层级与策略。</text>
+<rect x="58" y="1120" width="310" height="170" rx="10" fill="#fbf2df" stroke="#c9aa70" stroke-width="1.5"/>
+<text x="74" y="1150" class="name">Tier 1 · 指标查询</text>
+<text x="74" y="1180" class="detail">匹配并计算已批准指标</text>
+<text x="74" y="1207" class="detail">例如：各区域已支付金额</text>
+<text x="74" y="1262" class="status" fill="#826535">自托管指标链待开发</text>
+<rect x="390" y="1120" width="680" height="170" rx="10" fill="#e9f1fd" stroke="#8badd6" stroke-width="1.5"/>
+<text x="406" y="1150" class="name">Tier 2 · 本体驱动查询</text>
+<text x="406" y="1178" class="detail">nl_to_sql　·　生成 SQL，查询关系数据源</text>
+<text x="406" y="1203" class="detail">ontop　·　VKG 中的 Ontop 将 SPARQL 翻译为 SQL</text>
+<text x="406" y="1228" class="detail">nl_to_sparql　·　查询 RDF 实例图</text>
+<text x="406" y="1253" class="detail">nl_to_cypher　·　自托管扩展，查询 Neo4j</text>
+<text x="406" y="1277" class="status" fill="#21558c">Cypher：S2 指定首单及越权拒绝通过；其他策略待开发</text>
+<rect x="1092" y="1120" width="350" height="170" rx="10" fill="#fbf2df" stroke="#c9aa70" stroke-width="1.5"/>
+<text x="1108" y="1150" class="name">Tier 3 · 检索与推理</text>
+<text x="1108" y="1180" class="detail">检索文档并综合证据</text>
+<text x="1108" y="1207" class="detail">例如：分析订单延迟影响</text>
+<text x="1108" y="1262" class="status" fill="#826535">首期关闭；自托管链路待开发</text>
+<text x="58" y="1320" class="detail">部分策略按需向量召回；已验收的 Cypher 不依赖召回，其他自托管路径待开发。</text>
+<g transform="translate(0 62)">
+<rect x="38" y="1294" width="1424" height="616" rx="14" fill="#ffffff" stroke="#d5e0ea" stroke-width="1.5"/>
+<text x="58" y="1322" class="layer">跨层业务场景</text>
+<text x="58" y="1385" class="status" fill="#21558c">指标建模（拟议）</text>
+<rect x="300" y="1361" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="405" y="1385" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">指标平台</text>
+<rect x="1160" y="1361" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="1265" y="1385" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">Ontology Engine</text>
+<path class="query-line" stroke-dasharray="8 5" d="M510 1380 H1160"/><text x="835.0" y="1371" text-anchor="middle" class="status" fill="#21558c">导入资产与指标定义</text>
+<text x="58" y="1475" class="status" fill="#21558c">本体部署</text>
+<rect x="300" y="1451" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="405" y="1475" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">Ontology Engine</text>
+<rect x="730" y="1451" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="835" y="1475" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">Neptune 适配</text>
+<rect x="1160" y="1451" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="1265" y="1475" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">Fuseki / TDB2</text>
+<path class="query-line" d="M510 1470 H730"/><text x="620.0" y="1461" text-anchor="middle" class="status" fill="#21558c">写入 / 切换请求</text>
+<path class="query-line" d="M970 1470 H1160"/><text x="1065.0" y="1461" text-anchor="middle" class="status" fill="#21558c">切换命名图</text>
+<g transform="translate(0 -90)">
+<text x="58" y="1655" class="status" fill="#21558c">订单查询</text>
+<rect x="300" y="1631" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="405" y="1655" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">MCP 查询入口</text>
+<rect x="730" y="1631" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="835" y="1655" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">Serve 查询</text>
+<rect x="1160" y="1631" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="1265" y="1655" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">Neo4j</text>
+<path class="query-line" d="M510 1650 H730"/><text x="620.0" y="1641" text-anchor="middle" class="status" fill="#21558c">查询订单状态</text>
+<path class="query-line" d="M970 1650 H1160"/><text x="1065.0" y="1641" text-anchor="middle" class="status" fill="#21558c">只读查询业务图</text>
+</g>
+<text x="58" y="1655" class="status" fill="#21558c">VKG 加载（待开发）</text>
+<rect x="300" y="1631" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="405" y="1655" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">S3 兼容存储</text>
+<rect x="1160" y="1631" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="1265" y="1655" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">VKG / Ontop</text>
+<path class="query-line" stroke-dasharray="8 5" d="M510 1650 H1160"/><text x="835" y="1641" text-anchor="middle" class="status" fill="#21558c">启动加载 ontology.ttl + mappings.r2rml</text>
+<text x="300" y="1697" class="detail">待开发：TDB2 活动图、S3 本体与映射及 VKG 已加载版本的一致性与重载恢复。</text>
+<text x="58" y="1755" class="status" fill="#21558c">SQL 查询（待开发）</text>
+<rect x="300" y="1731" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="405" y="1755" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">本体驱动查询</text>
+<rect x="1160" y="1731" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="1265" y="1755" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">关系型业务数据库</text>
+<path class="query-line" stroke-dasharray="8 5" d="M510 1750 H1160"/><text x="835" y="1741" text-anchor="middle" class="status" fill="#21558c">nl_to_sql 生成 SQL → 执行器查询</text>
+<text x="58" y="1845" class="status" fill="#21558c">Ontop 查询（待开发）</text>
+<rect x="300" y="1821" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="405" y="1845" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">本体驱动查询</text>
+<rect x="730" y="1821" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="835" y="1845" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">VKG / Ontop</text>
+<rect x="1160" y="1821" width="210" height="39" rx="6" fill="#ffffff" stroke="#8badd6" stroke-width="1.3"/><text x="1265" y="1845" text-anchor="middle" class="detail" style="font-size:15px;font-weight:700">关系型业务数据库</text>
+<path class="query-line" stroke-dasharray="8 5" d="M510 1840 H730"/><text x="620" y="1831" text-anchor="middle" class="status" fill="#21558c">提交 SPARQL</text>
+<path class="query-line" stroke-dasharray="8 5" d="M940 1840 H1160"/><text x="1050" y="1831" text-anchor="middle" class="status" fill="#21558c">SQL 交执行器查询</text>
+<text x="300" y="1888" class="detail">待开发：真实 Ontop 翻译、SQL 执行器与业务源授权；VKG 不直接存储业务数据。</text>
+<g transform="translate(0 610)">
+<text x="48" y="1351" class="layer">图例</text>
+<rect x="120" y="1332" width="24" height="20" rx="4" fill="#e8f4ed" stroke="#8dc5a0" stroke-width="1.5"/>
+<text x="154" y="1348" class="detail">指定用例通过</text>
+<rect x="390" y="1332" width="24" height="20" rx="4" fill="#e9f1fd" stroke="#8badd6" stroke-width="1.5"/>
+<text x="424" y="1348" class="detail">有限验证 / 系统职责</text>
+<rect x="760" y="1332" width="24" height="20" rx="4" fill="#fbf2df" stroke="#c9aa70" stroke-width="1.5"/>
+<text x="794" y="1348" class="detail">目标设计 / 待开发</text>
+<rect x="1110" y="1332" width="5" height="20" rx="2" fill="#20a992"/>
+<text x="1125" y="1348" class="detail">自托管改造</text>
+<text x="48" y="1392" class="detail">虚线表示拟议或自托管待开发的连接；具体验证范围见正文和验收报告。</text>
+</g>
+</g>
+</g>
+</svg>

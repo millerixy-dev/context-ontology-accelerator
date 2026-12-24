@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 470" width="100%" height="auto" role="img" aria-label="TBox 本体层结构图">
+  <defs>
+    <style>
+      :root { color-scheme: light; }
+      .th { font: 500 16px/24px -apple-system, "PingFang SC", "Segoe UI", sans-serif; fill: #171717; }
+      .ts { font: 400 12px/18px -apple-system, "PingFang SC", "Segoe UI", sans-serif; fill: #52525B; }
+      .cap-t { font: 500 11px/16px -apple-system, "PingFang SC", "Segoe UI", sans-serif; fill: #52525B; }
+      .arr { stroke: #71717A; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+      .n-rect { fill: #F7F7F8; stroke: rgba(23,23,23,0.12); }
+      .b-rect { fill: #E5FFF2; stroke: #0FDC78; }
+      .b-th { fill: #004D26; }
+      .b-ts { fill: #004D26; }
+      .cap { fill: #EFEFF2; stroke: rgba(23,23,23,0.12); }
+      @media (prefers-color-scheme: dark) {
+        .th { fill: #E5E5E5; }
+        .ts { fill: #A1A1AA; }
+        .cap-t { fill: #A1A1AA; }
+        .arr { stroke: #A1A1AA; }
+        .n-rect { fill: #262626; stroke: rgba(229,229,229,0.16); }
+        .b-rect { fill: #00301A; stroke: #32F08C; }
+        .b-th, .b-ts { fill: #D9FFE9; }
+        .cap { fill: #333; stroke: rgba(229,229,229,0.16); }
+      }
+    </style>
+    <marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M1 1 L7 4 L1 7 Z" fill="#71717A"/>
+    </marker>
+  </defs>
+
+  <g>
+    <rect class="n-rect" x="40" y="30" width="170" height="110" rx="8"/>
+    <text class="th" x="125" y="54" text-anchor="middle">Customer</text>
+    <text class="ts" x="125" y="76" text-anchor="middle">owl:Class · sales#Customer</text>
+    <text class="ts" x="125" y="96" text-anchor="middle">customerId : xsd:string</text>
+    <text class="ts" x="125" y="116" text-anchor="middle">对象属性: placed</text>
+  </g>
+  <g>
+    <rect class="b-rect" x="270" y="30" width="200" height="130" rx="8"/>
+    <text class="th b-th" x="370" y="52" text-anchor="middle">Order（SalesOrder）</text>
+    <text class="ts b-ts" x="370" y="72" text-anchor="middle">owl:Class · sales#Order</text>
+    <text class="ts b-ts" x="370" y="90" text-anchor="middle">orderId : xsd:string</text>
+    <text class="ts b-ts" x="370" y="108" text-anchor="middle">status : xsd:string</text>
+    <text class="ts b-ts" x="370" y="126" text-anchor="middle">amount : xsd:integer</text>
+    <text class="ts b-ts" x="370" y="144" text-anchor="middle">orderDate : xsd:date</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="530" y="30" width="160" height="110" rx="8"/>
+    <text class="th" x="610" y="54" text-anchor="middle">Line（OrderLine）</text>
+    <text class="ts" x="610" y="76" text-anchor="middle">owl:Class · sales#Line</text>
+    <text class="ts" x="610" y="96" text-anchor="middle">lineNo : xsd:integer</text>
+    <text class="ts" x="610" y="116" text-anchor="middle">lineOrderId : xsd:string</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="270" y="210" width="200" height="100" rx="8"/>
+    <text class="th" x="370" y="234" text-anchor="middle">Product</text>
+    <text class="ts" x="370" y="256" text-anchor="middle">owl:Class · sales#Product</text>
+    <text class="ts" x="370" y="276" text-anchor="middle">productId : xsd:string</text>
+    <text class="ts" x="370" y="296" text-anchor="middle">对象属性: suppliedBy</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="530" y="210" width="160" height="100" rx="8"/>
+    <text class="th" x="610" y="234" text-anchor="middle">Return</text>
+    <text class="ts" x="610" y="256" text-anchor="middle">owl:Class · sales#Return</text>
+    <text class="ts" x="610" y="276" text-anchor="middle">returnReason : xsd:string</text>
+    <text class="ts" x="610" y="296" text-anchor="middle">（独立业务事件类）</text>
+  </g>
+  <g>
+    <rect class="n-rect" x="270" y="350" width="200" height="90" rx="8"/>
+    <text class="th" x="370" y="374" text-anchor="middle">Supplier</text>
+    <text class="ts" x="370" y="396" text-anchor="middle">owl:Class · sales#Supplier</text>
+    <text class="ts" x="370" y="416" text-anchor="middle">supplierId : xsd:string</text>
+  </g>
+
+  <path class="arr" d="M210 95 L264 95" marker-end="url(#ah)"/>
+  <path class="arr" d="M470 95 L524 95" marker-end="url(#ah)"/>
+  <path class="arr" d="M610 140 L610 175 L370 175 L370 204" marker-end="url(#ah)"/>
+  <path class="arr" d="M370 310 L370 344" marker-end="url(#ah)"/>
+
+  <rect class="cap" x="216" y="81" width="46" height="20" rx="10"/>
+  <text class="cap-t" x="239" y="95" text-anchor="middle">placed</text>
+  <rect class="cap" x="468" y="81" width="58" height="20" rx="10"/>
+  <text class="cap-t" x="497" y="95" text-anchor="middle">hasLine</text>
+  <rect class="cap" x="442" y="149" width="76" height="20" rx="10"/>
+  <text class="cap-t" x="480" y="163" text-anchor="middle">forProduct</text>
+  <rect class="cap" x="382" y="316" width="80" height="20" rx="10"/>
+  <text class="cap-t" x="422" y="330" text-anchor="middle">suppliedBy</text>
+
+  <text class="ts" x="40" y="460">TBox（本体层）：owl:Class 与 owl:ObjectProperty 声明。类 ↔ LPG 节点标签，数据属性 ↔ 节点属性键，对象属性 ↔ 关系边。</text>
+</svg>

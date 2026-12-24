@@ -12,7 +12,15 @@
 
 **本体发布**　[单实例 Jena Fuseki 上的本体发布](./coa-jena-publication.md) · 原生 Neptune 暂存图、TDB2 事务边界与 VS01 多图版本切换。
 
-**本地授权**　[权限体系文档目录](./authorization/README.md) · [原生 COA 权限体系](./authorization/coa-native-authorization.md) · [方案 C 与切片规划](./authorization/coa-oss-authorization-plan.md)。
+**集群部署**　[Kubernetes 部署结构](../../deploy/k8s/README.md) · 应用入口、集群内服务和存储边界。
+
+**原生 Scan 与 Model**　[资产发现、语义建模与发布](./coa-native-scan-model.md) · Scan 发现技术结构，Model 形成经审核并发布的业务语义。
+
+**原生阶段交割**　[Scan、Model、Serve 的边界与交割](./coa-native-scan-model-serve-contracts.md) · 关系源发现、本体发布和 SQL / SPARQL 查询。
+
+**OSS 自托管 Neo4j**　[阶段交割与原生发布适配](./coa-oss-neo4j-release-adapter.md) · S2 图导入、模型绑定、Cypher 验收及原生版本适配设计。
+
+**本地授权**　[权限体系文档目录](./authorization/README.md) · [原生 COA 权限体系](authorization/core/coa-native-authorization.md) · [方案 C 与切片规划](authorization/core/coa-oss-authorization-plan.md)。
 
 **第一阶段开发排期**　[Neo4j 接入 Tier 2 的八个垂直切片](./coa-oss-query-slices.md) · [VS02 首次执行图查询](./coa-oss-query-slices.md#vs02)，[VS05 完成纯图聚合](./coa-oss-query-slices.md#vs05)，[VS08 验证自动路由](./coa-oss-query-slices.md#vs08)。
 
