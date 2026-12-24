@@ -6,7 +6,7 @@
 
 ## 实施任务
 
-- [ ] **B1 传递可复核的请求上下文。** 从策略把受信主体、域、图源、订单键与最终返回列绑定进 ExecutionTicket 的授权回调。复用正式执行器已有的执行前、交付前两个复核点，每次重新读取当前规则。[策略](../../../../packages/context-manager/src/coa_serve/tier2/cypher/strategy.py) · [执行器](../../../../packages/context-manager/src/coa_serve/tier2/cypher/verified_executor.py)
+- [ ] **B1 传递可复核的请求上下文。** 从策略把受信主体、域、图源、订单键与最终返回列绑定进 ExecutionTicket 的授权回调。复用正式执行器已有的执行前、交付前两个复核点，每次重新读取当前规则。[策略](../../../../../packages/context-manager/src/coa_serve/tier2/cypher/strategy.py) · [执行器](../../../../../packages/context-manager/src/coa_serve/tier2/cypher/verified_executor.py)
 - [ ] **B2 贯通交付拒绝和审计。** 复用受控终止与 MCP 错误契约，复核失败时丢弃全部行，终止后续路由；沿用 A 的请求号记录复核阶段、授权版本或摘要及终止原因。记录中省略业务行和凭据。
 - [ ] **B3 验证撤权时序。** 在集成测试中设置读后、交付前同步点，暂停原请求，更新服务端规则后继续。同步点由测试夹具控制，复用实际策略和正式执行器的交付代码。
 

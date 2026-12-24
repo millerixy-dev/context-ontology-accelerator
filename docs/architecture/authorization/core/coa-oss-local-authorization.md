@@ -1,10 +1,10 @@
 # VS-AUTH-01 本地身份与本体访问授权
 
-[权限体系开发规划](./coa-oss-authorization-plan.md) · [原生 COA 权限体系](./coa-native-authorization.md)
+[权限体系开发规划](coa-oss-authorization-plan.md) · [原生 COA 权限体系](coa-native-authorization.md)
 
-**状态**　方案 C 设计草案，已按 [VS-POC-01 兼容性报告](./vs-poc-01-compatibility-report.md)收敛复用边界，并已实施归档为 OpenSpec 变更 [`vs-auth-01-local-authorization`](../../../openspec/changes/archive/2026-12-20-vs-auth-01-local-authorization/)（[验收报告](./vs-auth-01-acceptance-report.md)）。现行能力以主规格 [`local-identity`](../../../openspec/specs/local-identity/spec.md)、[`local-role-management`](../../../openspec/specs/local-role-management/spec.md)、[`cedar-authorization`](../../../openspec/specs/cedar-authorization/spec.md) 为准。优先使用 ExtendDB；DynamoDB Local 仅用于 POC 对照。本切片用真实 stdio 和 Fuseki 验证首选端通过的授权路径。
+**状态**　方案 C 设计草案，已按 [VS-POC-01 兼容性报告](../related/local-engine-backend/vs-poc-01-compatibility-report.md)收敛复用边界，并已实施归档为 OpenSpec 变更 [`vs-auth-01-local-authorization`](../../../../openspec/changes/archive/2026-12-20-vs-auth-01-local-authorization)（[验收报告](../implementation/slices/vs-auth-01-acceptance-report.md)）。现行能力以主规格 [`local-identity`](../../../../openspec/specs/local-identity/spec.md)、[`local-role-management`](../../../../openspec/specs/local-role-management/spec.md)、[`cedar-authorization`](../../../../openspec/specs/cedar-authorization/spec.md) 为准。优先使用 ExtendDB；DynamoDB Local 仅用于 POC 对照。本切片用真实 stdio 和 Fuseki 验证首选端通过的授权路径。
 
-**架构决策**　将权限后端设计为与访问协议无关的进程内服务。每次调用显式传入可信身份、服务端确定的动作和目标 Namespace UUID。各入口的身份与资源边界见[本地权限架构](./coa-oss-authorization-plan.md#本地权限架构)。VS-AUTH-01 通过受控 stdio 入口验证这套决策，后续 HTTP MCP 和 Web API 接入同一套授权接口。
+**架构决策**　将权限后端设计为与访问协议无关的进程内服务。每次调用显式传入可信身份、服务端确定的动作和目标 Namespace UUID。各入口的身份与资源边界见[本地权限架构](coa-oss-authorization-plan.md#本地权限架构)。VS-AUTH-01 通过受控 stdio 入口验证这套决策，后续 HTTP MCP 和 Web API 接入同一套授权接口。
 
 **完成条件**　用真实 stdio MCP 会话证明，用户能否通过 `describe_schema` 发现某个 Namespace 的已部署本体，由受控身份、用户及组授权、原生 Cedar 策略共同决定。撤销唯一有效授权后，同一会话的下一次请求必须被拒绝，且不向 Fuseki 发出查询。
 
@@ -12,7 +12,7 @@
 
 管理员把 Bob 加入 `retail-stewards` 组，只在零售域授予该组 `data-steward`。Bob 可以查看零售订单的属性及其与客户的关系。通过物流域实例发起合法的物流域请求时，Bob 得不到物流本体。管理员移除 Bob 的组成员关系后，Bob 再次查看零售订单也被拒绝。
 
-沿用 [VS01 发现主规格](../../../openspec/specs/ontology-discovery/spec.md)的单进程单域约束。既有 `vs01_stdio` 是显式启动、允许跳过用户授权的离线测试入口。本切片按[权限本地化建议](./coa-native-authorization.md)增加独立的受控 stdio 入口。受控入口必须注入可信测试身份和授权服务，缺失时启动失败，运行中授权失败也禁止回退到离线入口。原生 MCP 与 API 继续执行各自的认证流程。
+沿用 [VS01 发现主规格](../../../../openspec/specs/ontology-discovery/spec.md)的单进程单域约束。既有 `vs01_stdio` 是显式启动、允许跳过用户授权的离线测试入口。本切片按[权限本地化建议](coa-native-authorization.md)增加独立的受控 stdio 入口。受控入口必须注入可信测试身份和授权服务，缺失时启动失败，运行中授权失败也禁止回退到离线入口。原生 MCP 与 API 继续执行各自的认证流程。
 
 本地受信操作员负责启动进程、维护身份和授权、管理控制库及 Fuseki 凭据。测试覆盖受控 MCP 请求。能自行运行离线入口、改写控制库或直接使用图存储凭据的主机管理员在此信任边界之内。测试身份只表示受控进程的调用主体，交互登录留给后续 OIDC 切片。
 
@@ -85,27 +85,27 @@ sequenceDiagram
 
 | 位置 | 已有实现 | 本切片要补的部分 |
 |---|---|---|
-| [VS01 stdio](../../../packages/mcp-server/src/coa_mcp/vs01_stdio.py) | 单域校验、只读控制库、端点检查、过滤和返回结果 | 提取共用发现逻辑，新增显式受控入口，在进入读取逻辑前执行授权 |
-| [MCP 契约](../../../packages/mcp-server/src/coa_mcp/contracts.py) | `DescribeSchemaToolResult`、归一化与语义错误 | 沿用现有字段和错误码，内部记录拒绝原因 |
-| [原生 Grant Resolver](../../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py) | 工具动作映射、目标域空授权检查、Cedar 实体构造约定 | 复用 `viewOntology` 常量和判权语义，对原生跨域角色结果增加授权复核与目标域投影 |
-| [原生身份](../../../packages/mcp-server/src/coa_mcp/auth/claims.py) | JWT 验证与调用主体字段 | 提供本地身份适配器，业务代码通过统一身份接口取主体 |
-| [控制面授权](../../../packages/control-plane/src/coa_control_plane/authorization/handler.py) | 用户及组角色合并、GLOBAL 和资源角色区分 | 使用受控身份和原生授权表，按需提供管理命令 |
-| [策略求值器](../../../libs/common/src/coa_authorization/policy_evaluator.py) 与 [seed 策略](../../../libs/common/src/coa_authorization/seed) | `load_seed_policy`、`load_seed_policies`、`evaluate` 和六个内置角色 | 从 seed 初始化 Roles，复用 Policy Loader 和 evaluate，核对默认及角色策略完整性 |
-| [LocalControl](../../../libs/model-runtime/src/coa_model_runtime/control.py) | `validate_public_uuid`、`resolve_namespace`、`current_deployment`、`release_graphs` | 复用模型登记，核对控制面与模型运行时的 UUID |
-| [JenaGraphAdapter](../../../libs/model-runtime/src/coa_model_runtime/jena.py) | `get_namespace_schema` 检查跨域图名、限定图集、核对完整性 | 用双域数据验证从授权资源到命名图的绑定 |
-| [VS01 发现测试](../../../packages/ontology-engine/tests/unit/test_vs01_discovery.py) | 真实 SQLite、SPARQL、A/B 发布与 stdio 会话用例 | 增加授权矩阵、双域断言、撤权及真实 Fuseki 联调 |
+| [VS01 stdio](../../../../packages/mcp-server/src/coa_mcp/vs01_stdio.py) | 单域校验、只读控制库、端点检查、过滤和返回结果 | 提取共用发现逻辑，新增显式受控入口，在进入读取逻辑前执行授权 |
+| [MCP 契约](../../../../packages/mcp-server/src/coa_mcp/contracts.py) | `DescribeSchemaToolResult`、归一化与语义错误 | 沿用现有字段和错误码，内部记录拒绝原因 |
+| [原生 Grant Resolver](../../../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py) | 工具动作映射、目标域空授权检查、Cedar 实体构造约定 | 复用 `viewOntology` 常量和判权语义，对原生跨域角色结果增加授权复核与目标域投影 |
+| [原生身份](../../../../packages/mcp-server/src/coa_mcp/auth/claims.py) | JWT 验证与调用主体字段 | 提供本地身份适配器，业务代码通过统一身份接口取主体 |
+| [控制面授权](../../../../packages/control-plane/src/coa_control_plane/authorization/handler.py) | 用户及组角色合并、GLOBAL 和资源角色区分 | 使用受控身份和原生授权表，按需提供管理命令 |
+| [策略求值器](../../../../libs/common/src/coa_authorization/policy_evaluator.py) 与 [seed 策略](../../../../libs/common/src/coa_authorization/seed) | `load_seed_policy`、`load_seed_policies`、`evaluate` 和六个内置角色 | 从 seed 初始化 Roles，复用 Policy Loader 和 evaluate，核对默认及角色策略完整性 |
+| [LocalControl](../../../../libs/model-runtime/src/coa_model_runtime/control.py) | `validate_public_uuid`、`resolve_namespace`、`current_deployment`、`release_graphs` | 复用模型登记，核对控制面与模型运行时的 UUID |
+| [JenaGraphAdapter](../../../../libs/model-runtime/src/coa_model_runtime/jena.py) | `get_namespace_schema` 检查跨域图名、限定图集、核对完整性 | 用双域数据验证从授权资源到命名图的绑定 |
+| [VS01 发现测试](../../../../packages/ontology-engine/tests/unit/test_vs01_discovery.py) | 真实 SQLite、SPARQL、A/B 发布与 stdio 会话用例 | 增加授权矩阵、双域断言、撤权及真实 Fuseki 联调 |
 
 ## 4. 本地身份与角色映射
 
 ### 4.1 存储与约束
 
-按[方案 C 的数据归属](./coa-oss-authorization-plan.md#权限与模型数据的归属)分工。主体状态及有效组来自受控配置。ExtendDB 中的 `ResourceRoleMappings` 记录直接授权和组授权，`Roles` 提供角色及默认策略。SQLite / LocalControl 保存域键映射、修订和部署指针，独立于 ExtendDB 的数据卷。授权表、索引及编码沿用 [VS-POC-01](./vs-poc-01.md#32-建表与策略初始化)。
+按[方案 C 的数据归属](coa-oss-authorization-plan.md#权限与模型数据的归属)分工。主体状态及有效组来自受控配置。ExtendDB 中的 `ResourceRoleMappings` 记录直接授权和组授权，`Roles` 提供角色及默认策略。SQLite / LocalControl 保存域键映射、修订和部署指针，独立于 ExtendDB 的数据卷。授权表、索引及编码沿用 [VS-POC-01](../implementation/slices/vs-poc-01.md#32-建表与策略初始化)。
 
-独立入口在导入 `grant_resolver` 和创建 SDK 客户端前装配经 POC 验证的本机端点、签名凭据和表名，遵循 [POC 环境约定](./vs-poc-01.md#31-环境与端点)。初始化、管理命令与授权服务共用这一个端点。缺少端点或指向非本机地址时启动失败，运行时禁止双写或自动切换到其他后端。
+独立入口在导入 `grant_resolver` 和创建 SDK 客户端前装配经 POC 验证的本机端点、签名凭据和表名，遵循 [POC 环境约定](../implementation/slices/vs-poc-01.md#31-环境与端点)。初始化、管理命令与授权服务共用这一个端点。缺少端点或指向非本机地址时启动失败，运行时禁止双写或自动切换到其他后端。
 
-平台角色绑定 GLOBAL，域内角色绑定已登记的 UUID。内置策略共七份：六个**可分配**角色（`platform-admin`、`platform-viewer`、`namespace-owner`、`namespace-maintainer`、`data-steward`、`data-analyst`）和一份**不可分配**的 `default`。`coa-auth init` 写入全部七份，但授权管理只接受可分配角色，向主体授予 `default` 必须拒绝；`default` 策略由服务端在每次判权时强制加载。常量与授权夹具以[实现](../../../packages/mcp-server/src/coa_mcp/local_auth/fixtures.py)为准。授权管理入口检查主体、作用域和重复授权。VS-POC-01 的 F01 在删除前预先就绪的第二进程下两轮首读均拒绝；F02 在 A 轮仍观察到索引传播导致的首读旧授权与恢复延迟。本切片负责保证撤权写入确认后发起的下一次请求不再使用已撤销授权，包括原会话与其他进程。
+平台角色绑定 GLOBAL，域内角色绑定已登记的 UUID。内置策略共七份：六个**可分配**角色（`platform-admin`、`platform-viewer`、`namespace-owner`、`namespace-maintainer`、`data-steward`、`data-analyst`）和一份**不可分配**的 `default`。`coa-auth init` 写入全部七份，但授权管理只接受可分配角色，向主体授予 `default` 必须拒绝；`default` 策略由服务端在每次判权时强制加载。常量与授权夹具以[实现](../../../../packages/mcp-server/src/coa_mcp/local_auth/fixtures.py)为准。授权管理入口检查主体、作用域和重复授权。VS-POC-01 的 F01 在删除前预先就绪的第二进程下两轮首读均拒绝；F02 在 A 轮仍观察到索引传播导致的首读旧授权与恢复延迟。本切片负责保证撤权写入确认后发起的下一次请求不再使用已撤销授权，包括原会话与其他进程。
 
-八个受控主体（admin、eve、alice、bob、carol、david、frank、multi）对零售与物流两个域构成 16 个 `viewOntology` 对照组合，期望值沿用 VS-POC-01，见[实现常量](../../../packages/mcp-server/src/coa_mcp/local_auth/fixtures.py)的 `EXPECTED_VIEW_ONTOLOGY`。其中 multi 在两域持不同角色、carol 仅能 `query`、frank 无授权，用于验证跨域隔离与空授权拒绝。
+八个受控主体（admin、eve、alice、bob、carol、david、frank、multi）对零售与物流两个域构成 16 个 `viewOntology` 对照组合，期望值沿用 VS-POC-01，见[实现常量](../../../../packages/mcp-server/src/coa_mcp/local_auth/fixtures.py)的 `EXPECTED_VIEW_ONTOLOGY`。其中 multi 在两域持不同角色、carol 仅能 `query`、frank 无授权，用于验证跨域隔离与空授权拒绝。
 
 **撤权复核方案**　优先在外围适配器中将 `PrincipalIndex` 返回的记录作为候选。保留候选的 PK/SK，在合并角色、限制与 Cedar 求值前，用原生 [DAO.get](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/libs/common/src/coa_common/dao/dynamodb.py#L50) 对基表执行 `consistent_read=True, raise_on_missing_table=True` 的主键复核。只采用当前仍有效且主体、资源匹配的基表记录，已删除的记录不参与授权。读取异常或表缺失时终止请求，缺表须显式报错。不得复用过期的合并结果。
 
@@ -152,7 +152,7 @@ sequenceDiagram
 
 ## 5. 接口与模块组织
 
-以下为调用契约。独立入口装配原生授权模块及模型读取依赖。按 [VS-POC-01 兼容性报告](./vs-poc-01-compatibility-report.md)的复用结论装配适配器。POC 在 F02 中观察到索引延迟，撤权复核与域隔离仍须逐项验证。
+以下为调用契约。独立入口装配原生授权模块及模型读取依赖。按 [VS-POC-01 兼容性报告](../related/local-engine-backend/vs-poc-01-compatibility-report.md)的复用结论装配适配器。POC 在 F02 中观察到索引延迟，撤权复核与域隔离仍须逐项验证。
 
 | 接口 | 拟议方法 | 责任 |
 |---|---|---|
@@ -216,7 +216,7 @@ coa-auth revoke --grant-id <grant-id>
 
 ## 6. 验收计划
 
-A–F 组验证 VS-AUTH-01。HTTP MCP 接入后的跨入口验收见 [VS-MCP-01 G 组](./vs-mcp-01.md#g-http-mcp-兼容性验收)。本期另用 `InMemoryIdentityProvider` 并发提交 Alice 和 David 对两个域的判权请求，交错检查 `resolve_profile`。每次只返回当前主体及目标域的角色和可见性，结果须与第 1 节一致。
+A–F 组验证 VS-AUTH-01。HTTP MCP 接入后的跨入口验收见 [VS-MCP-01 G 组](../implementation/slices/vs-mcp-01.md#g-http-mcp-兼容性验收)。本期另用 `InMemoryIdentityProvider` 并发提交 Alice 和 David 对两个域的判权请求，交错检查 `resolve_profile`。每次只返回当前主体及目标域的角色和可见性，结果须与第 1 节一致。
 
 ### A. 身份与授权数据
 
@@ -247,7 +247,7 @@ C02 与 C03 分别验证用户授权和进程绑定。为证明 C02 中 Cedar �
 
 ### D. 业务回归
 
-复用 [VS01 本地环境](../../local/vs01-dev-environment.md)和 [A/B 发现测试](../../../packages/ontology-engine/tests/unit/test_vs01_discovery.py)。D01–D03 验证 S2 五类、订单编号、金额、日期、状态及跨图关系 `placed`、`forProduct`、`suppliedBy`。D04–D05 验证仅发布 B 时返回 A，部署 B 后出现新增内容。D06 验证 Neo4j 离线时仍可发现本体。D07 验证原离线入口测试通过，原生认证入口对缺少身份的请求仍拒绝。
+复用 [VS01 本地环境](../../../local/vs01-dev-environment.md)和 [A/B 发现测试](../../../../packages/ontology-engine/tests/unit/test_vs01_discovery.py)。D01–D03 验证 S2 五类、订单编号、金额、日期、状态及跨图关系 `placed`、`forProduct`、`suppliedBy`。D04–D05 验证仅发布 B 时返回 A，部署 B 后出现新增内容。D06 验证 Neo4j 离线时仍可发现本体。D07 验证原离线入口测试通过，原生认证入口对缺少身份的请求仍拒绝。
 
 ### E. 故障处理
 
@@ -274,5 +274,5 @@ C02 与 C03 分别验证用户授权和进程绑定。为证明 C02 中 Cedar �
 
 工作量在 VS-POC-01 确认复用边界后重估。
 
-OpenSpec 变更 [`vs-auth-01-local-authorization`](../../../openspec/changes/archive/2026-12-20-vs-auth-01-local-authorization/) 已实施并归档（2026-12-20）。新增 `local-identity`、`local-role-management`、`cedar-authorization` 三项主规格，扩展 `ontology-discovery` 的受控入口场景。上述验收编号 A–F 已逐项映射到任务与测试，结论见[验收报告](./vs-auth-01-acceptance-report.md)。
+OpenSpec 变更 [`vs-auth-01-local-authorization`](../../../../openspec/changes/archive/2026-12-20-vs-auth-01-local-authorization) 已实施并归档（2026-12-20）。新增 `local-identity`、`local-role-management`、`cedar-authorization` 三项主规格，扩展 `ontology-discovery` 的受控入口场景。上述验收编号 A–F 已逐项映射到任务与测试，结论见[验收报告](../implementation/slices/vs-auth-01-acceptance-report.md)。
 

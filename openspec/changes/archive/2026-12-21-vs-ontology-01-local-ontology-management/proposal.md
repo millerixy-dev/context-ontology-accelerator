@@ -2,7 +2,7 @@
 
 ## Why
 
-[VS-ONTOLOGY-01](../../../docs/architecture/authorization/vs-ontology-01.md) 让 Namespace Owner 在本地控制台上传、浏览参考本体，并选择供 MCP 发现的模型。原生 COA 0.4.0 已能轮询登记清单、通过接受 Proposal 发布归纳版本，VS01 已能通过 CLI 发布和部署多图模型，仍缺少从受控 Web 请求到指定本地修订和活动部署的衔接。
+[VS-ONTOLOGY-01](../../../../docs/architecture/authorization/related/ontology-management/vs-ontology-01.md) 让 Namespace Owner 在本地控制台上传、浏览参考本体，并选择供 MCP 发现的模型。原生 COA 0.4.0 已能轮询登记清单、通过接受 Proposal 发布归纳版本，VS01 已能通过 CLI 发布和部署多图模型，仍缺少从受控 Web 请求到指定本地修订和活动部署的衔接。
 
 ## What Changes
 
@@ -26,5 +26,5 @@
 ## Impact
 
 - 在本地 Web 入口和 `packages/local-control-plane` 装配上传、图读取和模型编排适配器。可信读取、结果重建、条件接管与失败占位回收由本地适配层负责。保留原生 DAO、Registry、任务与幂等框架、AWS 入口及处理器、Smithy 生成物、Cedar 种子、VS01 核心和 MCP 工具契约。
-- 遵循[权限规划的开闭原则](../../../docs/architecture/authorization/coa-oss-authorization-plan.md#L15)。继续使用 VS01 的 SQLite / LocalControl、LocalArtifacts 和 Fuseki。新增独立 SQLite 目录库仅在实测证明原生复用及外围适配仍有阻断、并完成选型复核后才考虑，验证前不建库。
-- 本轮可评审。实施前须完成 [VS-CONSOLE-02](../../../docs/architecture/authorization/vs-console-02.md) 验收与归档，按归档后的主规格复核 Owner 授权、域状态与 UUID 映射。
+- 遵循[权限规划的开闭原则](../../../../docs/architecture/authorization/core/coa-oss-authorization-plan.md#L15)。继续使用 VS01 的 SQLite / LocalControl、LocalArtifacts 和 Fuseki。新增独立 SQLite 目录库仅在实测证明原生复用及外围适配仍有阻断、并完成选型复核后才考虑，验证前不建库。
+- 本轮可评审。实施前须完成 [VS-CONSOLE-02](../../../../docs/architecture/authorization/implementation/slices/vs-console-02.md) 验收与归档，按归档后的主规格复核 Owner 授权、域状态与 UUID 映射。

@@ -2,7 +2,7 @@
 
 ## Why
 
-[VS-AUTH-01](../../../docs/architecture/authorization/vs-auth-01-acceptance-report.md) 已验证受控 stdio 主体的授权，但用户尚不能通过本地账号把一次 HTTP 请求关联到同一主体。[权限规划](../../../docs/architecture/authorization/coa-oss-authorization-plan.md)中的 VS-AUTH-02 要先打通真实 Keycloak 登录、令牌校验和本地主体解析，让后续控制台与 HTTP MCP 共用认证结果。
+[VS-AUTH-01](../../../../docs/architecture/authorization/implementation/slices/vs-auth-01-acceptance-report.md) 已验证受控 stdio 主体的授权，但用户尚不能通过本地账号把一次 HTTP 请求关联到同一主体。[权限规划](../../../../docs/architecture/authorization/core/coa-oss-authorization-plan.md)中的 VS-AUTH-02 要先打通真实 Keycloak 登录、令牌校验和本地主体解析，让后续控制台与 HTTP MCP 共用认证结果。
 
 ## What Changes
 

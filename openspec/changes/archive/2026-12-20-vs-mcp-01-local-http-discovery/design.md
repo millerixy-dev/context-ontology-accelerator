@@ -2,7 +2,7 @@
 
 ## Context
 
-[提案](./proposal.md)对应[权限规划](../../../docs/architecture/authorization/coa-oss-authorization-plan.md)中的独立 HTTP MCP 入口。前置切片已分别验收[双域只读发现](../../../docs/architecture/authorization/vs-auth-01-acceptance-report.md)和[真实登录至 HTTP 探针](../../../docs/architecture/authorization/vs-auth-02-acceptance-report.md)。本次需要用同一个运行中的服务证明从登录到实际图查询的完整路径。
+[提案](./proposal.md)对应[权限规划](../../../../docs/architecture/authorization/core/coa-oss-authorization-plan.md)中的独立 HTTP MCP 入口。前置切片已分别验收[双域只读发现](../../../../docs/architecture/authorization/implementation/slices/vs-auth-01-acceptance-report.md)和[真实登录至 HTTP 探针](../../../../docs/architecture/authorization/implementation/slices/vs-auth-02-acceptance-report.md)。本次需要用同一个运行中的服务证明从登录到实际图查询的完整路径。
 
 | 现有能力 | 复用点 | 需要补齐的部分 |
 |---|---|---|
@@ -139,4 +139,4 @@ sequenceDiagram
 
 ## Migration Plan
 
-沿用已有角色表、授权表、绑定表和本地模型状态，使用独立端口显式启停。先核对资源归属并准备隔离夹具，再联通只读工具，最后执行撤权和故障用例。按[切片验收表](../../../docs/architecture/authorization/vs-mcp-01.md)记录版本、复现命令、真实联调和注入范围。回退时停止新增客户端和服务，仅清理本次创建的测试资源，保留原有实例和数据。
+沿用已有角色表、授权表、绑定表和本地模型状态，使用独立端口显式启停。先核对资源归属并准备隔离夹具，再联通只读工具，最后执行撤权和故障用例。按[切片验收表](../../../../docs/architecture/authorization/implementation/slices/vs-mcp-01.md)记录版本、复现命令、真实联调和注入范围。回退时停止新增客户端和服务，仅清理本次创建的测试资源，保留原有实例和数据。

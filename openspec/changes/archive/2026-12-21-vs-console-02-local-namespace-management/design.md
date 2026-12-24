@@ -2,9 +2,9 @@
 
 ## Context
 
-[VS-CONSOLE-02 切片](../../../docs/architecture/authorization/vs-console-02.md) 落实[方案 C 的创建和恢复流程](../../../docs/architecture/authorization/coa-oss-authorization-plan.md#权限与模型数据的归属)。[VS-POC-01 报告](../../../docs/architecture/authorization/vs-poc-01-compatibility-report.md#L41) 的 P07 验证条件更新。[P08 的成功和取消用例](../../../scripts/vs-poc-01/poc_driver/writes.py#L96) 均只写同一张 ResourceRoleMappings 表。**ExtendDB 跨 Roles、ResourceRoleMappings、Namespaces 三表提交和回滚仍待验证**，任务 4.2 先验证此项，再验证完整激活事务。
+[VS-CONSOLE-02 切片](../../../../docs/architecture/authorization/implementation/slices/vs-console-02.md) 落实[方案 C 的创建和恢复流程](../../../../docs/architecture/authorization/core/coa-oss-authorization-plan.md#权限与模型数据的归属)。[VS-POC-01 报告](../../../../docs/architecture/authorization/related/local-engine-backend/vs-poc-01-compatibility-report.md#L41) 的 P07 验证条件更新。[P08 的成功和取消用例](../../../scripts/vs-poc-01/poc_driver/writes.py#L96) 均只写同一张 ResourceRoleMappings 表。**ExtendDB 跨 Roles、ResourceRoleMappings、Namespaces 三表提交和回滚仍待验证**，任务 4.2 先验证此项，再验证完整激活事务。
 
-**前置依赖**　VS-CONSOLE-01 已在当前工作区[归档](../archive/2026-12-20-vs-console-01-local-profile/tasks.md)。现行行为以[控制台主规格](../../specs/local-console-profile/spec.md)和[只读 API 主规格](../../specs/local-profile-api/spec.md)为准。[验收报告](../../../docs/architecture/authorization/vs-console-01-acceptance-report.md)记录了 P01–P04 结果、预存构建失败和未验证项。实施时核对实际基线、源码锚点和四项只读操作，保留各自的验收范围。
+**前置依赖**　VS-CONSOLE-01 已在当前工作区[归档](../archive/2026-12-20-vs-console-01-local-profile/tasks.md)。现行行为以[控制台主规格](../../specs/local-console-profile/spec.md)和[只读 API 主规格](../../specs/local-profile-api/spec.md)为准。[验收报告](../../../../docs/architecture/authorization/implementation/slices/vs-console-01-acceptance-report.md)记录了 P01–P04 结果、预存构建失败和未验证项。实施时核对实际基线、源码锚点和四项只读操作，保留各自的验收范围。
 
 | 原生实现及复用点 | 本地缺口 |
 |---|---|
@@ -16,7 +16,7 @@
 ## Goals / Non-Goals
 
 - **目标**　管理员创建 `sales`，另一位受信用户成为 Owner，重新登录后在 Profile、选择器和详情中看到同一空间。失败后沿原登记恢复，其他用户不可越权。验收依据见[管理规格](./specs/local-namespace-management/spec.md)和[创建一致性规格](./specs/local-namespace-provisioning/spec.md)。
-- **范围**　仅扩展本地入口，保留原生 AWS 配置、Smithy、生成客户端、Lambda、Cedar 策略及现有 SQLite 模型。暂不开放空间修改、删除、Owner 变更、授权编辑、建图或本体业务。下游 [VS-ONTOLOGY-01](../../../docs/architecture/authorization/vs-ontology-01.md) 将使用已激活 UUID 与域键映射。
+- **范围**　仅扩展本地入口，保留原生 AWS 配置、Smithy、生成客户端、Lambda、Cedar 策略及现有 SQLite 模型。暂不开放空间修改、删除、Owner 变更、授权编辑、建图或本体业务。下游 [VS-ONTOLOGY-01](../../../../docs/architecture/authorization/related/ontology-management/vs-ontology-01.md) 将使用已激活 UUID 与域键映射。
 
 ## Decisions
 

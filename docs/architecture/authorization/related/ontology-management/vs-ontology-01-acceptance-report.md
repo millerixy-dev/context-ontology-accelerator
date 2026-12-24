@@ -4,11 +4,11 @@
 **模拟**＝组件/服务契约测试（受控夹具，非真实浏览器）；**未验证**＝需要真实浏览器
 与凭据但本轮未执行；**阻断**＝已有基线问题或需外部输入。
 
-关联：[存储验证报告（任务 1.7）](./vs-ontology-01-storage-validation.md)、
-[本地操作说明](./vs-ontology-01-local-ops.md)、
-[归档 change 目录](../../openspec/changes/archive/2026-12-21-vs-ontology-01-local-ontology-management/)、
-现行主规格 [local-ontology-catalog](../../../openspec/specs/local-ontology-catalog/spec.md) 与
-[local-ontology-release-management](../../../openspec/specs/local-ontology-release-management/spec.md)。
+关联：[存储验证报告（任务 1.7）](vs-ontology-01-storage-validation.md)、
+[本地操作说明](vs-ontology-01-local-ops.md)、
+[归档 change 目录](../../../../../openspec/changes/archive/2026-12-21-vs-ontology-01-local-ontology-management)、
+现行主规格 [local-ontology-catalog](../../../../../openspec/specs/local-ontology-catalog/spec.md) 与
+[local-ontology-release-management](../../../../../openspec/specs/local-ontology-release-management/spec.md)。
 
 ## 1. 基线与环境
 
@@ -97,7 +97,7 @@ PKCE 获取 `coa-local-mcp` 令牌，helper：`scripts/vs-ontology-01/mcp_pkce.p
 
 ## 6. 恢复与清理
 
-关闭本地扩展按 [ops 文档](./vs-ontology-01-local-ops.md) §10：停写、冻结未决任务、
+关闭本地扩展按 [ops 文档](vs-ontology-01-local-ops.md) §10：停写、冻结未决任务、
 核对发布/部署历史，回收候选槽前确认读者排空；`./scripts/vs-onto01-slots.sh down`
 停止本 change 的两个 Fuseki 容器。仅清理本轮创建且无引用的资源，保留活动发布、
 清单、目录与证据。

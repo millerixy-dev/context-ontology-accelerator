@@ -71,7 +71,7 @@ pnpm --filter coa-web-app exec playwright test -c tests/vs-console-01
 
 - 审计 JSONL：`scripts/vs-console-01/acceptance/out/audit.jsonl`（脱敏：请求号、
   操作、状态、原因、阶段、主体别名、读取计数；无令牌/游标/邮箱）。
-- 报告：`docs/architecture/authorization/vs-console-01-acceptance-report.md`。
+- 报告：`docs/architecture/authorization/implementation/slices/vs-console-01-acceptance-report.md`。
 - 清理：`scripts/vs-auth-02/keycloak/cleanup.sh` 移除 Keycloak 容器；
   `docker rm -f vs-console01-extenddb && docker volume rm vs-console01-extenddb-data`
   移除本切片 ExtendDB；Web/API 进程以 Ctrl-C 停止。Keycloak 中的账号与

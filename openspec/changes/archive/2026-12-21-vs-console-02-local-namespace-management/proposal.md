@@ -2,11 +2,11 @@
 
 ## Why
 
-[VS-CONSOLE-01](../../../docs/architecture/authorization/vs-console-01-acceptance-report.md) 已完成登录和本人授权读取的验收，验收空间来自预置数据。按[权限体系开发规划](../../../docs/architecture/authorization/coa-oss-authorization-plan.md)，管理员需要在本机创建真实 Namespace，指定自己或另一位用户为 Owner，让其登录后进入该空间，并为后续本体管理提供稳定的公开 UUID。
+[VS-CONSOLE-01](../../../../docs/architecture/authorization/implementation/slices/vs-console-01-acceptance-report.md) 已完成登录和本人授权读取的验收，验收空间来自预置数据。按[权限体系开发规划](../../../../docs/architecture/authorization/core/coa-oss-authorization-plan.md)，管理员需要在本机创建真实 Namespace，指定自己或另一位用户为 Owner，让其登录后进入该空间，并为后续本体管理提供稳定的公开 UUID。
 
 ## What Changes
 
-- 实现 [VS-CONSOLE-02](../../../docs/architecture/authorization/vs-console-02.md) 的创建、可见列表和详情流程。复用原生 Administration → Namespaces 页面和生成客户端，允许指定 Owner 邮箱，确认不可变语言，保留同一次提交的重试标识。
+- 实现 [VS-CONSOLE-02](../../../../docs/architecture/authorization/implementation/slices/vs-console-02.md) 的创建、可见列表和详情流程。复用原生 Administration → Namespaces 页面和生成客户端，允许指定 Owner 邮箱，确认不可变语言，保留同一次提交的重试标识。
 - 在本地 API 适配层显式启用 Namespace 管理。新增 `CreateNamespace` 和 `GetNamespace`，沿用 `ListNamespaces`、本人授权查询和域内角色详情。由服务端按操作调用 Cedar，仅允许平台管理员创建，Owner 从可信身份中唯一解析。
 - 在 ExtendDB 中预留名称和 UUID，幂等登记 SQLite 域键，核对映射后通过事务一起提交空间、四个内置域角色副本、初始 Owner 授权与创建结果。覆盖并发、断点恢复和成功响应丢失。
 - 按 N01–N07 验证管理员、指定 Owner 和无关用户的实际体验、隔离与数据一致性。保留仅启用 Profile 的只读模式和原生 AWS 部署。

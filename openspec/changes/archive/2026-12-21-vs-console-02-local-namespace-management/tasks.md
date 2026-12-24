@@ -49,7 +49,7 @@
 - [x] 6.6 N06 用两个独立管理员并发创建同名空间，核对唯一胜者与 409。另在真实提交后丢弃首次响应，重试核对原 201、授权时间、四副本和无重复写入。
 - [x] 6.7 N07 按 UUID 核实四个角色副本和原生策略加载来源，验证 Owner 能查看目标空间且不能跨域或创建新空间。另测缺模板及校验后模板变更，确认整笔未激活，恢复后原请求成功。
 - [x] 6.8 运行前置本地 API 测试、`uv run pytest packages/control-plane/tests/unit packages/mcp-server/tests/unit packages/ontology-engine/tests/unit/test_local_control.py -q`、受影响包 Ruff 与 mypy、`pnpm nx run coa-web-app:lint`、`pnpm nx run coa-web-app:test` 和与 1.1 相同的构建命令。复验 Profile 四项只读操作和原生 AWS 分支，单列可复现的预存失败。
-- [x] 6.9 在 `docs/architecture/authorization/vs-console-02-acceptance-report.md` 分别记录 4.2 的三表验证与完整激活事务结果，汇总 N01–N07 的真实与注入证据、重试时间线、复现命令、未验证项和资源清理差异。逐项对照两份规格，运行 `pnpm exec openspec validate vs-console-02-local-namespace-management --strict`。
+- [x] 6.9 在 `docs/architecture/authorization/implementation/slices/vs-console-02-acceptance-report.md` 分别记录 4.2 的三表验证与完整激活事务结果，汇总 N01–N07 的真实与注入证据、重试时间线、复现命令、未验证项和资源清理差异。逐项对照两份规格，运行 `pnpm exec openspec validate vs-console-02-local-namespace-management --strict`。
 
 ## Workflow follow-up
 

@@ -2,7 +2,7 @@
 
 ## Context
 
-[VS-CONSOLE-01](../../../../docs/architecture/authorization/vs-console-01.md) 依赖已归档的 VS-AUTH-02。按[权限体系开发规划](../../../../docs/architecture/authorization/coa-oss-authorization-plan.md)的方案 C，Web 和 HTTP MCP 并行接入同一套本地身份、授权和 ExtendDB。这里沿用现有[身份绑定](../../../specs/local-identity/spec.md)、[令牌校验](../../../specs/local-oidc-authentication/spec.md)、[授权复核](../../../specs/cedar-authorization/spec.md)行为。验收分别见 [Web 规格](./specs/local-console-profile/spec.md)和 [API 规格](./specs/local-profile-api/spec.md)。
+[VS-CONSOLE-01](../../../../docs/architecture/authorization/implementation/slices/vs-console-01.md) 依赖已归档的 VS-AUTH-02。按[权限体系开发规划](../../../../docs/architecture/authorization/core/coa-oss-authorization-plan.md)的方案 C，Web 和 HTTP MCP 并行接入同一套本地身份、授权和 ExtendDB。这里沿用现有[身份绑定](../../../specs/local-identity/spec.md)、[令牌校验](../../../specs/local-oidc-authentication/spec.md)、[授权复核](../../../specs/cedar-authorization/spec.md)行为。验收分别见 [Web 规格](./specs/local-console-profile/spec.md)和 [API 规格](./specs/local-profile-api/spec.md)。
 
 | 已有能力 | 接入缺口 |
 |---|---|
@@ -14,7 +14,7 @@
 ## Goals / Non-Goals
 
 - **目标**　从真实 Web 登录进入原生 Profile，核对本人授权及可见空间。通过四个操作验证契约适配与 Handler 复用边界，覆盖撤权、空结果、故障和换号。
-- **边界**　不改 Smithy、生成物、云端授权器、Cedar 种子和原生 Lambda 部署。无新增用户资料库或通用网关模拟器。控制台不开放空间创建、授权写入、他人资料、查询和本体入口。预置空间只服务于读路径，创建及恢复由 [VS-CONSOLE-02](../../../../docs/architecture/authorization/vs-console-02.md) 接续。
+- **边界**　不改 Smithy、生成物、云端授权器、Cedar 种子和原生 Lambda 部署。无新增用户资料库或通用网关模拟器。控制台不开放空间创建、授权写入、他人资料、查询和本体入口。预置空间只服务于读路径，创建及恢复由 [VS-CONSOLE-02](../../../../docs/architecture/authorization/implementation/slices/vs-console-02.md) 接续。
 
 ## Decisions
 
@@ -95,7 +95,7 @@
 
 **分页测试**　仅在 VS-CONSOLE-01 独立 Playwright 配置中为 P02 启用 `profilePageSize: 1`。测试夹具用 `route.continue` 为同源 GET `/local-api/principals/me/grants` 和 `/local-api/namespaces` 的每一页补入 `maxResults=1`，保留原始 `nextToken` 和认证头，交由真实后端响应。对已显式指定页长的请求不覆盖。默认关闭，普通控制台和服务端仍沿用原生缺省值。
 
-**跨入口验收跟踪**　由 VS-CONSOLE-01 验收负责人在本切片验收报告的后续事项中登记[规划 §3](../../../../docs/architecture/authorization/coa-oss-authorization-plan.md#3-跨切片约定)的联验，待 Web 和 HTTP MCP 均可用时与 VS-MCP-01 联合执行。P04 和 G04 分别保留各自的证据，联验完成前单列为未验证，P01–P04 仍可独立执行。
+**跨入口验收跟踪**　由 VS-CONSOLE-01 验收负责人在本切片验收报告的后续事项中登记[规划 §3](../../../../docs/architecture/authorization/core/coa-oss-authorization-plan.md#3-跨切片约定)的联验，待 Web 和 HTTP MCP 均可用时与 VS-MCP-01 联合执行。P04 和 G04 分别保留各自的证据，联验完成前单列为未验证，P01–P04 仍可独立执行。
 
 联验另用隔离账号，在零售、物流两域各有一条独立的 `data-steward` 授权，无平台角色。Web 和 MCP 使用各自客户端的令牌，绑定同一本地主体并读取同一套授权记录。先确认 Profile 可见两域授权，且 `describe_schema` 对两个已部署的域都成功。撤销目标域唯一授权并确认写入后，两端在原会话立即发起首次请求。本人列表仍返回 200，目标授权和空间消失，目标域角色详情返回 403，HTTP MCP 拒绝发现且图读取为零。对照域的独立授权仍有效。关联同一次撤权的写入确认、两端首次请求号及图读取计数后才能标记通过。
 

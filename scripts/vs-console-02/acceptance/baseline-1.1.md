@@ -1,7 +1,7 @@
 # VS-CONSOLE-02 实施基线记录（任务 1.1）
 
 - **日期**：2026-12-20
-- **实施起点**：VS-CONSOLE-01 已归档（`openspec/changes/archive/2026-12-20-vs-console-01-local-profile/`），验收报告 `docs/architecture/authorization/vs-console-01-acceptance-report.md`（P01–P04 全过、6.5 故障注入通过）。
+- **实施起点**：VS-CONSOLE-01 已归档（`openspec/changes/archive/2026-12-20-vs-console-01-local-profile/`），验收报告 `docs/architecture/authorization/implementation/slices/vs-console-01-acceptance-report.md`（P01–P04 全过、6.5 故障注入通过）。
 - **主规格基线**：`local-console-profile`、`local-profile-api` 已发布；本变更按其要求保留只读边界，管理扩展显式启用。
 - **工具版本**：沿用 VS-CONSOLE-01 §1 记录（uv 0.14.0 / pnpm 10.34.5 / node v22.23.4 / Python 3.13.12 / Docker 29.10.2）。
 - **工作区差异**：实施前工作区含 vs02-neo4j-order-query 归档产物与规划文档改动（未提交，属并行 change）；本 change 不触碰。

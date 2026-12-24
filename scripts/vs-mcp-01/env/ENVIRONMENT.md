@@ -8,7 +8,7 @@
 
 > 记录 2026-12-20 验收运行态的完整环境配置。本文与 `env/compose.yaml`（由
 > `docker inspect` 三个在役容器逐项提取生成）一起构成环境的可复现定义。
-> 切片文档索引：[README](../README.md) · [验收报告](../../../docs/architecture/authorization/vs-mcp-01-acceptance-report.md) · [切片设计](../../../docs/architecture/authorization/vs-mcp-01.md)
+> 切片文档索引：[README](../README.md) · [验收报告](../../../docs/architecture/authorization/implementation/slices/vs-mcp-01-acceptance-report.md) · [切片设计](../../../docs/architecture/authorization/implementation/slices/vs-mcp-01.md)
 
 ## 1. 拓扑总览
 

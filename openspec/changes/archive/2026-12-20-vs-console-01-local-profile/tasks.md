@@ -46,8 +46,8 @@
 - [x] 6.3 P03 同一浏览器从已选空间且已打开角色详情的用户切换到 frank。核对本人资料可见、空授权及空空间，延迟旧响应并后退复测。另记禁用主体 403 对照。
 - [x] 6.4 P04 在独立进程撤销 bob 唯一组授权，写入确认后立即原会话刷新。先记录每种操作首次请求与页面结果，随后才观测索引收敛。禁止等待、轮询、重登、手工清缓存或自动重试。另验移组和保留独立授权来源。
 - [x] 6.5 P04 分开验证 ExtendDB 整体停服、绑定可读但授权读取失败及后续页中断。核对失败阶段、503 或请求中断、页面无陈旧或部分结果和恢复后主动重试成功，标清真实故障与测试注入。
-- [x] 6.6 运行 `uv run pytest packages/local-control-plane/tests packages/control-plane/tests/unit packages/mcp-server/tests/unit -q`、新包 Ruff 和 mypy、`pnpm nx run coa-web-app:lint`、`pnpm nx run coa-web-app:test` 和 `pnpm nx run coa-web-app:build --skip-nx-cache`。记录通过、失败和跳过项，核对原生 AWS 分支、OIDC 与受控发现回归。对照 1.1，在相同环境和命令下可在变更前复现的同一错误单列为预存失败，不计为本次新增回归，构建结果仍记失败。[VS-AUTH-02 记录的 `step-labels.ts` 构建错误](../../../../docs/architecture/authorization/vs-auth-02-acceptance-report.md#63-回归汇总)仅供排查，新增或归因不明的失败须继续定位。
-- [x] 6.7 在 `docs/architecture/authorization/vs-console-01-acceptance-report.md` 汇总 P01–P04、复用矩阵、版本、复现命令、脱敏证据、清理前后资源差异及未验证项。在报告后续事项中登记设计 §6 的 Web 与 HTTP MCP 联合撤权验收，由 VS-CONSOLE-01 验收负责人跟踪。核对责任方、执行条件、状态和证据位置，未联验时标明未验证，不用 P04 和 G04 的单独结果代替。对照两份规格逐项复核，执行 `pnpm exec openspec validate vs-console-01-local-profile --strict`。
+- [x] 6.6 运行 `uv run pytest packages/local-control-plane/tests packages/control-plane/tests/unit packages/mcp-server/tests/unit -q`、新包 Ruff 和 mypy、`pnpm nx run coa-web-app:lint`、`pnpm nx run coa-web-app:test` 和 `pnpm nx run coa-web-app:build --skip-nx-cache`。记录通过、失败和跳过项，核对原生 AWS 分支、OIDC 与受控发现回归。对照 1.1，在相同环境和命令下可在变更前复现的同一错误单列为预存失败，不计为本次新增回归，构建结果仍记失败。[VS-AUTH-02 记录的 `step-labels.ts` 构建错误](../../../../docs/architecture/authorization/implementation/slices/vs-auth-02-acceptance-report.md#63-回归汇总)仅供排查，新增或归因不明的失败须继续定位。
+- [x] 6.7 在 `docs/architecture/authorization/implementation/slices/vs-console-01-acceptance-report.md` 汇总 P01–P04、复用矩阵、版本、复现命令、脱敏证据、清理前后资源差异及未验证项。在报告后续事项中登记设计 §6 的 Web 与 HTTP MCP 联合撤权验收，由 VS-CONSOLE-01 验收负责人跟踪。核对责任方、执行条件、状态和证据位置，未联验时标明未验证，不用 P04 和 G04 的单独结果代替。对照两份规格逐项复核，执行 `pnpm exec openspec validate vs-console-01-local-profile --strict`。
 
 ## Workflow follow-up
 

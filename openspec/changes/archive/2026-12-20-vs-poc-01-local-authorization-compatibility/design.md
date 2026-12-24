@@ -2,7 +2,7 @@
 
 ## Context
 
-[提案](./proposal.md)对应 [VS-POC-01](../../../../docs/architecture/authorization/vs-poc-01.md)。原生 MCP 使用真实授权表和 Cedar，现有本地发现入口则用于免认证单域演练。现有单测可以复用授权样例，但其中模拟的解析结果无法证明端点、索引或写入语义兼容。验证工具独立于这两个服务入口，行为契约见[增量规格](./specs/local-authorization-compatibility/spec.md)。
+[提案](./proposal.md)对应 [VS-POC-01](../../../../docs/architecture/authorization/implementation/slices/vs-poc-01.md)。原生 MCP 使用真实授权表和 Cedar，现有本地发现入口则用于免认证单域演练。现有单测可以复用授权样例，但其中模拟的解析结果无法证明端点、索引或写入语义兼容。验证工具独立于这两个服务入口，行为契约见[增量规格](./specs/local-authorization-compatibility/spec.md)。
 
 ## Goals / Non-Goals
 
@@ -14,13 +14,13 @@
 **Non-Goals**
 
 - 不修改原生业务包、默认启动流程、策略或公开契约，不新增生产授权服务。
-- 不连接真实图数据，不实现 OIDC、控制台、完整 Grants API 或 Namespace 创建。即时撤权复核留给 [VS-AUTH-01](../../../../docs/architecture/authorization/coa-oss-local-authorization.md)。
+- 不连接真实图数据，不实现 OIDC、控制台、完整 Grants API 或 Namespace 创建。即时撤权复核留给 [VS-AUTH-01](../../../../docs/architecture/authorization/core/coa-oss-local-authorization.md)。
 
 ## Decisions
 
 ### 1. 独立进程加载干净基线
 
-按[环境与端点约定](../../../../docs/architecture/authorization/vs-poc-01.md#31-环境与端点)，从 `9318d98a744f125ad339e912a6de4ccf9a632987` 创建独立工作树，验证驱动放在工作树外。固定 Python 3.12、boto3 与 botocore 1.43.117、cedarpy 4.8.3。保存模块真实路径、平台架构、锁文件和七份策略摘要，拒绝加载当前开发分支的扩展。直接在开发目录运行容易混入可编辑安装。
+按[环境与端点约定](../../../../docs/architecture/authorization/implementation/slices/vs-poc-01.md#31-环境与端点)，从 `9318d98a744f125ad339e912a6de4ccf9a632987` 创建独立工作树，验证驱动放在工作树外。固定 Python 3.12、boto3 与 botocore 1.43.117、cedarpy 4.8.3。保存模块真实路径、平台架构、锁文件和七份策略摘要，拒绝加载当前开发分支的扩展。直接在开发目录运行容易混入可编辑安装。
 
 A 轮优先使用 `extenddb/extenddb-dev`，回环端口 18080，独立卷挂载至 `/var/lib/extenddb`。B 轮按许可使用 `amazon/dynamodb-local`，回环端口 8000，启用 `-sharedDb` 与独立的 `-dbPath`。按平台固定镜像摘要。预先下载依赖，运行时驱动和当轮实例共享仅有回环的网络命名空间，禁用元数据探测，隔离宿主凭据。任何时刻只配置当轮端点。
 
@@ -32,7 +32,7 @@ A 轮优先使用 `extenddb/extenddb-dev`，回环端口 18080，独立卷挂载
 |---|---|
 | P01 | 用原生 DAO 建立读写验证，按基线 CDK 建立 `Roles`、`ResourceRoleMappings` 和投影 ALL 的 `PrincipalIndex`、`NamespaceGrantsIndex`。用独立客户端双向核对，重复初始化、小页遍历并重启读回。 |
 | P02–P03 | 复用原生主体键编码和 `ResourceRoleMapping` 校验 13 个必填字段，包括 `grantedBy` 和固定 UTC 的 `grantedAt`。用 `CallerIdentity.roles` 传有效组，`email` 传已核验邮箱。运行时从表读取默认及角色策略，逐条对照 seed；拼接文本非空仍可能缺策略。 |
-| P04 | 用真实 `resolve_profile`、`load_policies_for_roles` 和 `evaluate` 检查[双域矩阵](../../../../docs/architecture/authorization/vs-poc-01.md#4-双域基准矩阵)。资源 ID 和 namespace 属性均取请求 UUID。另测 carol 的 query 和 eve 在 ACTIVE 域的 manageOntology。 |
+| P04 | 用真实 `resolve_profile`、`load_policies_for_roles` 和 `evaluate` 检查[双域矩阵](../../../../docs/architecture/authorization/implementation/slices/vs-poc-01.md#4-双域基准矩阵)。资源 ID 和 namespace 属性均取请求 UUID。另测 carol 的 query 和 eve 在 ACTIVE 域的 manageOntology。 |
 | P05 | 断言工具映射后显式传入 `cedar_action="viewOntology"` 调用 `resolve_grant`，重跑相同矩阵。仅将发现执行替换成 UUID 计数探针，独立记录授权结果、拒绝位置、`schema_visibility` 与调用次数。 |
 | P06 | 逐项注入 F01–F07，每例恢复同一基线。按下节分开记录撤权、缺失策略、读取失败和域隔离。 |
 | P07–P08 | 用隔离键验证条件更新成功、旧版本冲突及 `transact_write` 全部提交与条件失败回滚。主键强一致读核对提交结果，两个索引另查最终状态，保留原始错误类型和 DAO 映射。 |

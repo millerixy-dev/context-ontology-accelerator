@@ -2,7 +2,7 @@
 
 ## Context
 
-[VS-POC-01 报告](../../../../docs/architecture/authorization/vs-poc-01-compatibility-report.md)与[兼容性主规格](../../../specs/local-authorization-compatibility/spec.md)记录了基线 `9318d98a` 的双轮验证。两轮各 96 条证据，F01 预启动复测均首次拒绝，F02 在 ExtendDB 上仍出现撤销和恢复后的首读延迟。F04 暴露策略缺失时仍可能允许，F05 覆盖了停服、缺表、缺索引和分页中断。受控入口须独立验证这些边界。
+[VS-POC-01 报告](../../../../docs/architecture/authorization/related/local-engine-backend/vs-poc-01-compatibility-report.md)与[兼容性主规格](../../../specs/local-authorization-compatibility/spec.md)记录了基线 `9318d98a` 的双轮验证。两轮各 96 条证据，F01 预启动复测均首次拒绝，F02 在 ExtendDB 上仍出现撤销和恢复后的首读延迟。F04 暴露策略缺失时仍可能允许，F05 覆盖了停服、缺表、缺索引和分页中断。受控入口须独立验证这些边界。
 
 ## Goals / Non-Goals
 

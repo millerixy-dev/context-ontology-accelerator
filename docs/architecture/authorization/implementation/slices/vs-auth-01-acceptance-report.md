@@ -1,6 +1,6 @@
 # VS-AUTH-01 本地授权验收报告
 
-依据 [VS-AUTH-01 设计（已归档）](../../../openspec/changes/archive/2026-12-20-vs-auth-01-local-authorization/design.md) 与[本地授权设计第 6 节验收计划](./coa-oss-local-authorization.md#6-验收计划) 的 A–F 组逐项验收。实施覆盖 24 项任务（6 组全部勾选）；每项结论标注证据来源：单测（`packages/mcp-server/tests/unit/`）、驱动（`scripts/vs-auth-01/run_group5.py` 产物 `/tmp/vs-auth01-g5/evidence.jsonl`，运行号 `g5-live-20261220`）。
+依据 [VS-AUTH-01 设计（已归档）](../../../../../openspec/changes/archive/2026-12-20-vs-auth-01-local-authorization/design.md) 与[本地授权设计第 6 节验收计划](../../core/coa-oss-local-authorization.md#6-验收计划) 的 A–F 组逐项验收。实施覆盖 24 项任务（6 组全部勾选）；每项结论标注证据来源：单测（`packages/mcp-server/tests/unit/`）、驱动（`scripts/vs-auth-01/run_group5.py` 产物 `/tmp/vs-auth01-g5/evidence.jsonl`，运行号 `g5-live-20261220`）。
 
 ## 1. 结论
 
@@ -20,7 +20,7 @@
 
 ### B. 原生策略 — 通过
 
-- B01–B07（八主体 × 两域 16 组合，真实 `cedarpy`）：进程内单测矩阵（`test_sixteen_combination_matrix_matches_poc`）与真实 ExtendDB `coa-auth check` 逐组合对照（第 3 组真实烟测）均与 [VS-POC-01 稳定结果](./vs-poc-01-compatibility-report.md) 一致：admin/eve 双域允许；alice 仅 retail；bob 仅 retail；carol/david/frank 均拒绝（carol、frank 空授权路径，david 仅 logistics）；multi 仅 retail（logistics 有 `data-analyst` 但 `viewOntology` 被 Cedar 拒绝）。
+- B01–B07（八主体 × 两域 16 组合，真实 `cedarpy`）：进程内单测矩阵（`test_sixteen_combination_matrix_matches_poc`）与真实 ExtendDB `coa-auth check` 逐组合对照（第 3 组真实烟测）均与 [VS-POC-01 稳定结果](../../related/local-engine-backend/vs-poc-01-compatibility-report.md) 一致：admin/eve 双域允许；alice 仅 retail；bob 仅 retail；carol/david/frank 均拒绝（carol、frank 空授权路径，david 仅 logistics）；multi 仅 retail（logistics 有 `data-analyst` 但 `viewOntology` 被 Cedar 拒绝）。
 - B08（组授权）：bob 经 `Group::retail-stewards` 放行，`resource_roles=[{role: data-steward, resourceUID: <retail UUID>}]`。
 - B09（无角色主体）：frank 两域拒绝，`global_roles=[]` 且 `resource_roles=[]`。
 - B10（策略缺失/损坏）：快照校验缺 policy、空正文、摘要错配、损坏文本均返回 `SERVICE_UNAVAILABLE` 而非放行（`test_local_auth_policy.py`）；真实容器把 `default` 策略改成非法 Cedar 后 `coa-auth check` 返回 `SERVICE_UNAVAILABLE`（第 3 组真实烟测）。
@@ -93,7 +93,7 @@
 
 ## 5. 延期与移交范围
 
-- HTTP MCP 多入口兼容性验收：移交 [VS-MCP-01 G 组](./vs-mcp-01.md#g-http-mcp-兼容性验收)（本期仅 stdio）。
+- HTTP MCP 多入口兼容性验收：移交 [VS-MCP-01 G 组](vs-mcp-01.md#g-http-mcp-兼容性验收)（本期仅 stdio）。
 - 外部账号（IdP）绑定：按设计留给 VS-AUTH-02。
 - Neo4j LPG 验证沿用 VS01 既有结论，本期未重复执行。
 - 双域联调使用精简本体夹具（零售 4 类/物流 3 类）；完整 S2 五类业务回归由 D 组 VS01 测试承载。

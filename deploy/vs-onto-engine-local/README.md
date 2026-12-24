@@ -1,7 +1,7 @@
 # vs-ontology-engine-local-backend 装配说明
 
 本目录是 `vs-ontology-engine-local-backend` 变更的独立自托管装配（OpenSpec tasks 3.1）：以 COA 0.4 原生发布与部署链为主干（基线 `9318d98a`，原生代码零改动），只在外围替换专属云服务。全部外围组件、实测缺口与证据清单见
-[外围操作盘点](../../docs/architecture/authorization/vs-ontology-engine-local-backend-inventory.md)。
+[外围操作盘点](../../docs/architecture/authorization/related/local-engine-backend/vs-ontology-engine-local-backend-inventory.md)。
 
 ## 组件与端口
 

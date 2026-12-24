@@ -1,6 +1,6 @@
 # VS-MCP-01 本地 HTTP MCP 联调环境
 
-对应 [VS-MCP-01 切片设计](../../docs/architecture/authorization/vs-mcp-01.md)与
+对应 [VS-MCP-01 切片设计](../../docs/architecture/authorization/implementation/slices/vs-mcp-01.md)与
 [openspec change `vs-mcp-01-local-http-discovery`](../../openspec/changes/vs-mcp-01-local-http-discovery/proposal.md)。
 本目录提供独立客户端示例与联调驱动；G01–G06 验收需要真实 Keycloak、ExtendDB 与 Fuseki 环境。
 

@@ -1,13 +1,13 @@
 # VS-ONTOLOGY-01 存储验证报告（任务 1.7）
 
-按 [design.md 第 1 节](../../openspec/changes/archive/2026-12-21-vs-ontology-01-local-ontology-management/design.md) 的 D1–D4 在真实 ExtendDB 上完成验证。结果：**原生 Registry、IngestJob、IdempotencyStore 全部直接复用；登记排他、任务代次、上传意图单次消费由本地适配层以条件写补齐（决策规则 2）。不建立独立 SQLite 目录库。**
+按 [design.md 第 1 节](../../../../../openspec/changes/archive/2026-12-21-vs-ontology-01-local-ontology-management/design.md) 的 D1–D4 在真实 ExtendDB 上完成验证。结果：**原生 Registry、IngestJob、IdempotencyStore 全部直接复用；登记排他、任务代次、上传意图单次消费由本地适配层以条件写补齐（决策规则 2）。不建立独立 SQLite 目录库。**
 
 ## 1. 环境与基线
 
 | 项 | 值 |
 | --- | --- |
 | 实施基线提交 | `24b3c73`（dev/v0.4.0，VS-CONSOLE-02 归档后） |
-| 0.4.0 行为基线 | `9318d98a`（与 [VS-POC-01 报告](./vs-poc-01-compatibility-report.md)一致） |
+| 0.4.0 行为基线 | `9318d98a`（与 [VS-POC-01 报告](../local-engine-backend/vs-poc-01-compatibility-report.md)一致） |
 | ExtendDB | 1.2.0，镜像 `extenddb/extenddb-dev@sha256:fb4222ea53466328c3ddb0557ad09fad8501d60a07702a7061294c20b5fd6074`，容器内固定监听 18080 |
 | 隔离 | 容器/卷按 RUN_ID 命名（`vs-onto01-extenddb-<run>`），端口仅发布 `127.0.0.1:18090`；凭据为 extenddb-dev 内置 AWS 文档示例对；`AWS_EC2_METADATA_DISABLED=true`，代理变量全部清除 |
 | 表 | `vs-onto01-ontology`（PK/SK）、`vs-onto01-idempotency`（PK-only），每轮新建独立卷 |
@@ -18,7 +18,7 @@
 
 工作区差异说明：本轮新增 `scripts/vs-ontology-01/` 与 change 规划工件；工作区另有 VS-MCP-01 轮次的未提交改动（`packages/mcp-server` README/pyproject、两份主规格、归档移动），与本轮无关，已列入基线记录。
 
-`pnpm nx run coa-web-app:build --skip-nx-cache` 失败，**仅含预存 `src/components/Chat/step-labels.ts` TS 类型错误**——与 [VS-CONSOLE-02 验收报告](./vs-console-02-acceptance-report.md) §4 记载完全一致，非本轮引入（本轮未改动 web-app）。
+`pnpm nx run coa-web-app:build --skip-nx-cache` 失败，**仅含预存 `src/components/Chat/step-labels.ts` TS 类型错误**——与 [VS-CONSOLE-02 验收报告](../../implementation/slices/vs-console-02-acceptance-report.md) §4 记载完全一致，非本轮引入（本轮未改动 web-app）。
 
 ## 2. D1 · Registry 登记与真实分页 —— 直接复用
 

@@ -1,12 +1,12 @@
 # VS-POC-01 原生 COA 授权链本地兼容性验证
 
-**状态**　设计草案，尚未执行。基线为 AWS COA v0.4.0（`9318d98a`）。本切片先于 [VS-AUTH-01](./coa-oss-local-authorization.md)，验证[方案 C](./coa-oss-authorization-plan.md)能直接复用哪些授权模块。
+**状态**　设计草案，尚未执行。基线为 AWS COA v0.4.0（`9318d98a`）。本切片先于 [VS-AUTH-01](../../core/coa-oss-local-authorization.md)，验证[方案 C](../../core/coa-oss-authorization-plan.md)能直接复用哪些授权模块。
 
 ## 1. 要做的决定
 
 **首选 ExtendDB，DynamoDB Local 仅作对照。** 先验证能否仅通过 SDK 端点、区域、签名凭据和表名配置，在 ExtendDB 上离线运行原生 `DynamoDBDAO → resolve_profile → load_policies_for_roles → evaluate`。再用 DynamoDB Local 复测相同用例，定位差异。两轮均要求稳定状态下 Bob 在零售域获准、物流域被拒。撤销唯一组授权后，分别测量索引何时更新、授权何时转为拒绝。
 
-**兼容性与产品验收分开记录。** POC 测量原生路径的实际行为，确定哪些模块可以复用、哪些需要外围适配。撤权确认后的下一次请求必须拒绝且不读图，由 [VS-AUTH-01 C07](./coa-oss-local-authorization.md#c-namespace-隔离) 验收。F01 若观察到索引短暂滞后，记录风险和适配需求，不据此判定后端不兼容。
+**兼容性与产品验收分开记录。** POC 测量原生路径的实际行为，确定哪些模块可以复用、哪些需要外围适配。撤权确认后的下一次请求必须拒绝且不读图，由 [VS-AUTH-01 C07](../../core/coa-oss-local-authorization.md#c-namespace-隔离) 验收。F01 若观察到索引短暂滞后，记录风险和适配需求，不据此判定后端不兼容。
 
 ## 2. 最小验证边界
 
@@ -117,7 +117,7 @@ P07、P08 均按主键强一致读回，记录原始错误类型与 DAO 映射�
 
 ## 4. 双域基准矩阵
 
-R 为 `11111111-1111-4111-8111-111111111111`（retail），L 为 `22222222-2222-4222-8222-222222222222`（logistics）。身份沿用 [VS-AUTH-01 双域样例](./coa-oss-local-authorization.md#双域测试数据)。每个身份均请求两域。除专门验证令牌限制的用例外，测试身份的域声明为空，避免令牌预筛选掩盖角色判权。
+R 为 `11111111-1111-4111-8111-111111111111`（retail），L 为 `22222222-2222-4222-8222-222222222222`（logistics）。身份沿用 [VS-AUTH-01 双域样例](../../core/coa-oss-local-authorization.md#双域测试数据)。每个身份均请求两域。除专门验证令牌限制的用例外，测试身份的域声明为空，避免令牌预筛选掩盖角色判权。
 
 | 测试主体 | 授权 | R · viewOntology | L · viewOntology |
 |---|---|---|---|

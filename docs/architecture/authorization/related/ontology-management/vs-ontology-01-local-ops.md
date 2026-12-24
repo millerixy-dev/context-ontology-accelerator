@@ -1,6 +1,6 @@
 # VS-ONTOLOGY-01 本地环境操作手册（任务 1.10）
 
-本地本体目录与发布链路的启动、回退、资源隔离与账号分工。与 [设计文档](./vs-ontology-01.md)、[存储验证报告](./vs-ontology-01-storage-validation.md) 互引；验收与回滚演练在任务 4.7 / 6.x 执行。
+本地本体目录与发布链路的启动、回退、资源隔离与账号分工。与 [设计文档](vs-ontology-01.md)、[存储验证报告](vs-ontology-01-storage-validation.md) 互引；验收与回滚演练在任务 4.7 / 6.x 执行。
 
 ## 1. 资源地图（本机实测 2026-12-21）
 
@@ -52,7 +52,7 @@
 
 - 本 change 全部资源按 RUN_ID 命名，回退 = `run_storage.py down` + `s3_env.py down`（只删清单登记资源）+ 删除证据目录；VS01/CONSOLE-01/02 的容器、卷、表零接触（预检断言）。
 - 控制面回退：关闭 `--enable-namespace-management` 开关即回到四读 Profile 模式；`control.sqlite3` 保留原样。
-- 存储选型回退：见[存储验证报告 §6](./vs-ontology-01-storage-validation.md)——直接复用为主，外围适配条件写；未出现需要独立 SQLite 目录库的阻断。
+- 存储选型回退：见[存储验证报告 §6](vs-ontology-01-storage-validation.md)——直接复用为主，外围适配条件写；未出现需要独立 SQLite 目录库的阻断。
 
 ## 6. 测试账号分工（与 6.x 验收一致）
 

@@ -5,6 +5,7 @@
 ## 工作方式
 
 - 默认用中文沟通，代码、注释和面向上游的文档沿用所在文件的语言与风格。
+- 描述自行部署和运行的架构、服务及扩展时，统一使用“自托管”，尽量避免使用含义模糊的“本地”；确需描述单机环境、回环地址或文件位置时，使用“本机”等具体表述。既有代码标识和名称按原样引用。
 - 先用 `git status -sb` 查看当前分支和已有改动。编辑前列出目标文件和 3–6 条计划，执行命令前说明具体命令及用途。
 - 先查现有实现、测试和配置，再决定如何修改。保持差异小且易于审查，保留用户已有改动，避免无关重构和全仓格式化。
 - 行为变更要在对应模块补充或更新测试。优先使用明确的类型和错误处理，只为不明显的设计意图添加注释。
@@ -16,9 +17,9 @@
 
 ### 当前交付边界
 
-- **已归档的本地能力**　VS-AUTH-01/02 完成本地授权与 OIDC 接入，VS-CONSOLE-01/02 覆盖 Profile 和命名空间管理，VS-MCP-01 验收了 HTTP MCP 本体发现，VS-ONTOLOGY-01 已归档本体上传、修订、发布和部署。行为查 [主规格](openspec/specs/)，运行环境和实测范围查 [本地操作说明](docs/architecture/authorization/vs-ontology-01-local-ops.md)及[验收报告](docs/architecture/authorization/vs-ontology-01-acceptance-report.md)。
+- **已归档的本地能力**　VS-AUTH-01/02 完成本地授权与 OIDC 接入，VS-CONSOLE-01/02 覆盖 Profile 和命名空间管理，VS-MCP-01 验收了 HTTP MCP 本体发现，VS-ONTOLOGY-01 已归档本体上传、修订、发布和部署。行为查 [主规格](openspec/specs/)，运行环境和实测范围查 [本地操作说明](docs/architecture/authorization/related/ontology-management/vs-ontology-01-local-ops.md)及[验收报告](docs/architecture/authorization/related/ontology-management/vs-ontology-01-acceptance-report.md)。
 - **Neo4j 已验证范围**　VS01 提供模型发现与图源核验。VS02 已用真实 Neo4j 合成图、进程内传输和固定测试主体跑通单订单查询。VS02A 的 5.1 已在正式激活的本地 S2 上通过独立只读账号的跨服务验收。参见 [M2 记录](openspec/changes/archive/2026-12-20-vs02-neo4j-order-query/m2-acceptance.md)和 [S2 词表、映射与图结构](deploy/vs01/s2/)。
-- **当前主线 VS02A**　先读[设计与 UML](openspec/changes/vs02a-authorized-first-order-query/design.md)，再对照[任务清单](openspec/changes/vs02a-authorized-first-order-query/tasks.md)、[验收记录](openspec/changes/vs02a-authorized-first-order-query/acceptance.md)和[首单验收矩阵](docs/architecture/authorization/first-order-query/vs02a-first-order.md)。A1–A4 已实施并按组提交打 tag（`vs02a-group1/2/3/4a/4b/5-2026-12-21`），18/19 项已勾选。5.1、5.2 已通过真实 OIDC 与 Neo4j 双进程验收，仅剩 1.3 专项矩阵（见 acceptance.md）。本地查询入口：MCP `--query-endpoint` + `coa-local-query-serve`，部署与回退见 [deploy/vs02a/README.md](deploy/vs02a/README.md)。A 归档后再推进 [VS02B 在途撤权](docs/architecture/authorization/first-order-query/vs02b-revocation.md)。
+- **当前主线 VS02A**　先读[设计与 UML](openspec/changes/vs02a-authorized-first-order-query/design.md)，再对照[任务清单](openspec/changes/vs02a-authorized-first-order-query/tasks.md)、[验收记录](openspec/changes/vs02a-authorized-first-order-query/acceptance.md)和[首单验收矩阵](docs/architecture/authorization/implementation/first-order-query/vs02a-first-order.md)。A1–A4 已实施并按组提交打 tag（`vs02a-group1/2/3/4a/4b/5-2026-12-21`），18/19 项已勾选。5.1、5.2 已通过真实 OIDC 与 Neo4j 双进程验收，仅剩 1.3 专项矩阵（见 acceptance.md）。本地查询入口：MCP `--query-endpoint` + `coa-local-query-serve`，部署与回退见 [deploy/vs02a/README.md](deploy/vs02a/README.md)。A 归档后再推进 [VS02B 在途撤权](docs/architecture/authorization/implementation/first-order-query/vs02b-revocation.md)。
 - **并行待办 VS00**　按[移除清单](openspec/changes/vs00-local-schema-patch/tasks.md)追踪临时合成 schema 补丁，真实发现验收应停用 `SCL_VS00_SCHEMA_FILE`。
 
 ### 本地开发代码地图
@@ -67,7 +68,7 @@ COA 按 Scan → Model → Serve 组织业务。先读 [README.md](README.md) �
 
 ### 原生 COA v0.4.0 · 权限体系与本地化
 
-先读[原生 COA 权限体系与 OSS 本地化建议](docs/architecture/authorization/coa-native-authorization.md)。原生采用身份认证 + RBAC + Cedar 策略授权 + 数据访问限制：Cognito/OIDC/SAML 签发 JWT，DynamoDB 保存 `ResourceRoleMappings` 与 `Roles`，`cedarpy` 在本地进程完成策略求值，无需调用 Amazon Verified Permissions。
+先读[权限文档目录](docs/architecture/authorization/README.md)，再看[原生 COA 权限体系与 OSS 本地化建议](docs/architecture/authorization/core/coa-native-authorization.md)。原生采用身份认证 + RBAC + Cedar 策略授权 + 数据访问限制：Cognito/OIDC/SAML 签发 JWT，DynamoDB 保存 `ResourceRoleMappings` 与 `Roles`，`cedarpy` 在本地进程完成策略求值，无需调用 Amazon Verified Permissions。
 
 区分平台级（`platform-admin`、`platform-viewer`）与 Namespace 级（`namespace-owner`、`namespace-maintainer`、`data-steward`、`data-analyst`）六类内置角色，同一用户在不同 Namespace 可有不同角色；授权入口分为平台级 `POST /grants` 与 Namespace 级 `POST /namespaces/{namespaceId}/grants`，初始平台管理员由部署配置建立，创建 Namespace 时登记 `namespace-owner`。核对策略语义时以 [Cedar 内置策略目录](libs/common/src/coa_authorization/seed)和当前源码为准，权限矩阵仅为默认策略下的整理结果。
 
@@ -90,7 +91,7 @@ COA 按 Scan → Model → Serve 组织业务。先读 [README.md](README.md) �
 
 ## OpenSpec 工作流的开闭原则
 
-所有 OpenSpec 变更在新建、更新、评审、实施和归档时都必须遵守开闭原则（OCP）。通过仓库 skill 或直接调用 CLI 时适用同一规则。以[OSS 授权设计的跨切片约定](docs/architecture/authorization/coa-oss-authorization-plan.md#3-跨切片约定)为依据，保护原生 COA 的默认启动路径、公开契约、Cedar 策略和既有调用方行为。
+所有 OpenSpec 变更在新建、更新、评审、实施和归档时都必须遵守开闭原则（OCP）。通过仓库 skill 或直接调用 CLI 时适用同一规则。以[OSS 授权设计的跨切片约定](docs/architecture/authorization/core/coa-oss-authorization-plan.md#3-跨切片约定)为依据，保护原生 COA 的默认启动路径、公开契约、Cedar 策略和既有调用方行为。
 
 **扩展顺序**　先核对源码、契约和测试，依次评估端点或配置替换、协议兼容服务、已有依赖注入或注册接口、外围适配器。只有已证实无法复用的操作才单独实现。本地依赖由独立入口装配，原生处理器不得新增本地模式、特定部署或验收样例分支。业务域、图源、映射和样例授权由配置、发布制品或测试夹具提供。
 

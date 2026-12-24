@@ -1,6 +1,6 @@
 # VS-MCP-01 HTTP MCP 本地化
 
-**设计草案** · [权限体系开发规划](./coa-oss-authorization-plan.md) · 前置切片 [VS-AUTH-02](./vs-auth-02.md) · [共用权限架构](./coa-oss-authorization-plan.md#本地权限架构)
+**设计草案** · [权限体系开发规划](../../core/coa-oss-authorization-plan.md) · 前置切片 [VS-AUTH-02](vs-auth-02.md) · [共用权限架构](../../core/coa-oss-authorization-plan.md#本地权限架构)
 
 ## 用户流程
 
@@ -8,10 +8,10 @@ Alice 和 David 通过同一个 Streamable HTTP MCP 服务调用 `describe_schem
 
 ## 接口与执行
 
-1. 复用[原生 HTTP MCP 入口](../../../packages/mcp-server/src/coa_mcp/server.py)的无状态请求处理和[工具结果契约](../../../packages/mcp-server/src/coa_mcp/contracts.py)。首个工具为 `describe_schema`，沿用 `namespaceId`、`maxResults`、`includeProperties`、`classFilter`。
-2. 调用 `OidcIdentityProvider.resolve(context)` 取得当次身份。校验公开 UUID 和已验证令牌的域限制，使用[原生动作映射](../../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py)执行 `require(identity, "viewOntology", namespace_id)`。HTTP 与受控 stdio 通过共享授权服务读取同一 ExtendDB 端点的角色映射与策略。禁止通过连接或会话 ID 继承前一个请求的身份。
-3. 获准后调用共用 `SchemaDiscoveryService`，按同一 UUID 解析当前部署和完整图清单，用只读身份查询 Fuseki。错误映射沿用 [VS-AUTH-01 第 5.3 节](./coa-oss-local-authorization.md#53-错误契约与审计)。
-4. 验收沿用 [VS-AUTH-01 的双域数据](./coa-oss-local-authorization.md#双域测试数据)。先确认两域均有可读部署，再比较用户授权结果。
+1. 复用[原生 HTTP MCP 入口](../../../../../packages/mcp-server/src/coa_mcp/server.py)的无状态请求处理和[工具结果契约](../../../../../packages/mcp-server/src/coa_mcp/contracts.py)。首个工具为 `describe_schema`，沿用 `namespaceId`、`maxResults`、`includeProperties`、`classFilter`。
+2. 调用 `OidcIdentityProvider.resolve(context)` 取得当次身份。校验公开 UUID 和已验证令牌的域限制，使用[原生动作映射](../../../../../packages/mcp-server/src/coa_mcp/auth/grant_resolver.py)执行 `require(identity, "viewOntology", namespace_id)`。HTTP 与受控 stdio 通过共享授权服务读取同一 ExtendDB 端点的角色映射与策略。禁止通过连接或会话 ID 继承前一个请求的身份。
+3. 获准后调用共用 `SchemaDiscoveryService`，按同一 UUID 解析当前部署和完整图清单，用只读身份查询 Fuseki。错误映射沿用 [VS-AUTH-01 第 5.3 节](../../core/coa-oss-local-authorization.md#53-错误契约与审计)。
+4. 验收沿用 [VS-AUTH-01 的双域数据](../../core/coa-oss-local-authorization.md#双域测试数据)。先确认两域均有可读部署，再比较用户授权结果。
 
 ## G. HTTP MCP 兼容性验收
 

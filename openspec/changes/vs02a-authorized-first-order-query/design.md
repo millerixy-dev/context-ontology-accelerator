@@ -8,7 +8,7 @@
 
 **目标**　让每次查询中的用户、域、模型版本、图源、允许读取的字段和实际返回列一一对应。用真实 HTTP 请求及独立运行的 Serve 验证受限的 S2 单键查询。
 
-**范围外**　[VS02B](../../../docs/architecture/authorization/first-order-query/vs02b-revocation.md) 负责业务授权在读取期间变化的复核与并发测试。既有图绑定和只读证明的交付前复查仍生效。多跳、聚合、自动选引擎、角色管理界面与本体发布流程另行规划。
+**范围外**　[VS02B](../../../docs/architecture/authorization/implementation/first-order-query/vs02b-revocation.md) 负责业务授权在读取期间变化的复核与并发测试。既有图绑定和只读证明的交付前复查仍生效。多跳、聚合、自动选引擎、角色管理界面与本体发布流程另行规划。
 
 ## UML 设计视图
 
@@ -342,5 +342,5 @@ flowchart TD
 ## Migration Plan
 
 1. 准备可复核的 S2 快照、正式激活报告、两端 OIDC 配置及最小规则，先启动独立本地 Serve 检查版本和能力开关。
-2. 显式启用本地 HTTP 查询，按[验收矩阵](../../../docs/architecture/authorization/first-order-query/vs02a-first-order.md)执行正反例，留存脱敏请求号与真实执行证据。
+2. 显式启用本地 HTTP 查询，按[验收矩阵](../../../docs/architecture/authorization/implementation/first-order-query/vs02a-first-order.md)执行正反例，留存脱敏请求号与真实执行证据。
 3. 回退时先停止本地查询转发，恢复仅发现模式，再关闭本地 Serve Cypher 能力并移除扩展配置。复测发现、原生路由和关闭扩展时的依赖隔离。

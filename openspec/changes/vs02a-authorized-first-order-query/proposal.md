@@ -2,14 +2,14 @@
 
 ## Why
 
-[VS02 隔离验收](../archive/2026-12-20-vs02-neo4j-order-query/m2-acceptance.md)使用固定测试主体和进程内传输，本地 HTTP MCP 目前只开放本体发现。[首单计划](../../../docs/architecture/authorization/first-order-query/vs02a-first-order.md)需要证明真实登录用户能通过独立 Serve 读取获准的 O001 支付状态，并在金额、其他订单或域越权时于业务读取前终止。
+[VS02 隔离验收](../archive/2026-12-20-vs02-neo4j-order-query/m2-acceptance.md)使用固定测试主体和进程内传输，本地 HTTP MCP 目前只开放本体发现。[首单计划](../../../docs/architecture/authorization/implementation/first-order-query/vs02a-first-order.md)需要证明真实登录用户能通过独立 Serve 读取获准的 O001 支付状态，并在金额、其他订单或域越权时于业务读取前终止。
 
 ## What Changes
 
 - 在本地 HTTP MCP 显式启用已有 `query` 契约的固定 Tier 2 Cypher 查询。沿用 OIDC 绑定和域级 `query` 判权，发现与查询分别授权。
 - 通过独立本地 Serve 入口装配已有编排器和 Cypher 策略。用本地传输适配器与请求级执行适配器传递主体、域、模型快照标识、请求号和剩余时限。
 - 校验最终返回的全部字段，包括编译器自动加入的业务键。按请求号区分成功、授权拒绝和依赖故障。
-- 用真实 S2 部署验证“订单 O001 的支付状态是什么？”仅返回 O001 和 PAID，再验证相邻拒绝场景。执行期间业务规则变更与交付前撤权由 [VS02B](../../../docs/architecture/authorization/first-order-query/vs02b-revocation.md)承接。
+- 用真实 S2 部署验证“订单 O001 的支付状态是什么？”仅返回 O001 和 PAID，再验证相邻拒绝场景。执行期间业务规则变更与交付前撤权由 [VS02B](../../../docs/architecture/authorization/implementation/first-order-query/vs02b-revocation.md)承接。
 
 ## Capabilities
 

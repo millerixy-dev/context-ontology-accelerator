@@ -1,6 +1,6 @@
 # VS-AUTH-02 本地 OIDC 身份认证
 
-**设计草案** · [权限体系开发规划](./coa-oss-authorization-plan.md) · 前置切片 [VS-AUTH-01](./coa-oss-local-authorization.md)
+**设计草案** · [权限体系开发规划](../../core/coa-oss-authorization-plan.md) · 前置切片 [VS-AUTH-01](../../core/coa-oss-local-authorization.md)
 
 ## 用户流程
 
@@ -8,9 +8,9 @@
 
 ## 接口与数据
 
-1. 本地 Keycloak 提供 OIDC 签发方、登录页和公钥。登记允许的客户端、回调地址和 API 受众。浏览器复用现有[授权码与 PKCE 流程](../../../packages/web-app/src/auth/OIDCProvider.ts)。
-2. `OidcIdentityProvider.resolve(context)` 从请求中取出 Bearer Token，校验签名、签发方、目标受众、令牌用途及有效期。参考[原生身份提取](../../../packages/mcp-server/src/coa_mcp/auth/claims.py)。联调时逐个确认 Web 与 MCP 实际发送的令牌类型及对应校验规则。
-3. 通过 VS-AUTH-01 共用的 ExtendDB 端点保存 `(issuer, sub) → principal_id` 唯一绑定。沿用 [VS-POC-01](./vs-poc-01.md#33-验证顺序) 的条件更新验证方法，在本切片单独验证首次绑定的并发写入。受控初始化将指定的本地管理员与已确认的外部身份关联。姓名和邮箱用于展示，邮箱变更不会迁移权限。未绑定或被禁用的主体无法访问受保护资源。
+1. 本地 Keycloak 提供 OIDC 签发方、登录页和公钥。登记允许的客户端、回调地址和 API 受众。浏览器复用现有[授权码与 PKCE 流程](../../../../../packages/web-app/src/auth/OIDCProvider.ts)。
+2. `OidcIdentityProvider.resolve(context)` 从请求中取出 Bearer Token，校验签名、签发方、目标受众、令牌用途及有效期。参考[原生身份提取](../../../../../packages/mcp-server/src/coa_mcp/auth/claims.py)。联调时逐个确认 Web 与 MCP 实际发送的令牌类型及对应校验规则。
+3. 通过 VS-AUTH-01 共用的 ExtendDB 端点保存 `(issuer, sub) → principal_id` 唯一绑定。沿用 [VS-POC-01](vs-poc-01.md#33-验证顺序) 的条件更新验证方法，在本切片单独验证首次绑定的并发写入。受控初始化将指定的本地管理员与已确认的外部身份关联。姓名和邮箱用于展示，邮箱变更不会迁移权限。未绑定或被禁用的主体无法访问受保护资源。
 4. 输出请求级 `PrincipalIdentity`。从可信身份源取得有效组，VS-AUTH-01 根据主体和组解析角色，令牌携带的域限制只能收窄访问范围。服务日志排除原始令牌。
 
 ## 验收

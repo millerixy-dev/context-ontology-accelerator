@@ -1,6 +1,6 @@
 # VS-CONSOLE-01 Web 登录与 Profile
 
-**设计草案** · [权限体系开发规划](./coa-oss-authorization-plan.md) · 前置切片 [VS-AUTH-02](./vs-auth-02.md)
+**设计草案** · [权限体系开发规划](../../core/coa-oss-authorization-plan.md) · 前置切片 [VS-AUTH-02](vs-auth-02.md)
 
 ## 用户流程
 
@@ -10,9 +10,9 @@
 
 | 页面依赖 | 本地接入 |
 |---|---|
-| [OIDCProvider](../../../packages/web-app/src/auth/OIDCProvider.ts) 和 [UserContext](../../../packages/web-app/src/auth/UserContext.tsx) | 使用本地运行时配置进入真实登录、回调与退出流程。页面从已登录用户读取姓名和邮箱 |
-| [当前用户授权](../../../packages/web-app/src/api-hooks/use-list-principal-grants.ts) | 本地 API 适配层用已验证身份确定主体，优先复用原生 `ListPrincipalGrants`，从 ExtendDB 的 `PrincipalIndex` 分页汇总本人的直接与组授权，保留 GLOBAL 和域内作用域 |
-| [ProfilePage](../../../packages/web-app/src/pages/ProfilePage.tsx) | 对接平台角色列表、当前用户可见的 Namespace 列表和域内角色详情，以公开 UUID 关联空间名称 |
+| [OIDCProvider](../../../../../packages/web-app/src/auth/OIDCProvider.ts) 和 [UserContext](../../../../../packages/web-app/src/auth/UserContext.tsx) | 使用本地运行时配置进入真实登录、回调与退出流程。页面从已登录用户读取姓名和邮箱 |
+| [当前用户授权](../../../../../packages/web-app/src/api-hooks/use-list-principal-grants.ts) | 本地 API 适配层用已验证身份确定主体，优先复用原生 `ListPrincipalGrants`，从 ExtendDB 的 `PrincipalIndex` 分页汇总本人的直接与组授权，保留 GLOBAL 和域内作用域 |
+| [ProfilePage](../../../../../packages/web-app/src/pages/ProfilePage.tsx) | 对接平台角色列表、当前用户可见的 Namespace 列表和域内角色详情，以公开 UUID 关联空间名称 |
 
 本切片验证原生 `ListPrincipalGrants` 的复用范围。控制台仅调用原生 API 客户端，ExtendDB 连接配置由服务端持有。授权读取只允许本人范围。用户退出或身份切换时清除上一主体的授权、角色详情和已选空间缓存。请求失败显示可重试错误，成功返回空授权时显示空状态。
 

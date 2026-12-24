@@ -1,6 +1,6 @@
 # VS02A 本地首序查询（authorized first-order query）
 
-`openspec/changes/vs02a-authorized-first-order-query` 的部署物：独立本地 Serve 查询入口（`coa-local-query-serve`）+ 本地 HTTP MCP 的显式 `query` 工具转发。设计见 [design.md](../../openspec/changes/vs02a-authorized-first-order-query/design.md)，验收矩阵见 [vs02a-first-order.md](../../docs/architecture/authorization/first-order-query/vs02a-first-order.md)。
+`openspec/changes/vs02a-authorized-first-order-query` 的部署物：独立本地 Serve 查询入口（`coa-local-query-serve`）+ 本地 HTTP MCP 的显式 `query` 工具转发。设计见 [design.md](../../openspec/changes/vs02a-authorized-first-order-query/design.md)，验收矩阵见 [vs02a-first-order.md](../../docs/architecture/authorization/implementation/first-order-query/vs02a-first-order.md)。
 
 ## 组成
 

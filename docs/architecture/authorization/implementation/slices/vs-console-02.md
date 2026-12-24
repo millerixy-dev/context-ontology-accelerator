@@ -1,6 +1,6 @@
 # VS-CONSOLE-02 Namespace 管理
 
-**设计草案** · [权限体系开发规划](./coa-oss-authorization-plan.md) · 前置切片 [VS-CONSOLE-01](./vs-console-01.md)
+**设计草案** · [权限体系开发规划](../../core/coa-oss-authorization-plan.md) · 前置切片 [VS-CONSOLE-01](vs-console-01.md)
 
 ## 用户流程
 
@@ -8,12 +8,12 @@
 
 ## 接口与事务
 
-1. 对接[原生创建调用](../../../packages/web-app/src/api-hooks/use-create-namespace.ts)和[Namespace 管理契约](../../../external-docs/content/namespaces.md)。创建采用平台级授权，按默认策略仅允许 `platform-admin`。列表按当前用户可见范围过滤，详情按目标 UUID 判权。
+1. 对接[原生创建调用](../../../../../packages/web-app/src/api-hooks/use-create-namespace.ts)和[Namespace 管理契约](../../../../../external-docs/content/namespaces.md)。创建采用平台级授权，按默认策略仅允许 `platform-admin`。列表按当前用户可见范围过滤，详情按目标 UUID 判权。
 2. 将 Owner 邮箱唯一解析到已确认且有效的本地主体。未匹配或匹配多条时返回可定位到表单字段的错误。操作者与 Owner 可以是不同用户。
-3. 按[方案 C 的创建和恢复流程](./coa-oss-authorization-plan.md#权限与模型数据的归属)，在 ExtendDB 中按 `clientToken` 和请求内容预留唯一名称与 UUID。用 [LocalControl](../../../libs/model-runtime/src/coa_model_runtime/control.py) 幂等登记 SQLite 域键并核对映射。随后通过同一 ExtendDB 端点的 `TransactWriteItems` 原子写入域内角色副本和 Owner 授权、激活空间并保存请求结果。未激活记录对用户不可见。
+3. 按[方案 C 的创建和恢复流程](../../core/coa-oss-authorization-plan.md#权限与模型数据的归属)，在 ExtendDB 中按 `clientToken` 和请求内容预留唯一名称与 UUID。用 [LocalControl](../../../../../libs/model-runtime/src/coa_model_runtime/control.py) 幂等登记 SQLite 域键并核对映射。随后通过同一 ExtendDB 端点的 `TransactWriteItems` 原子写入域内角色副本和 Owner 授权、激活空间并保存请求结果。未激活记录对用户不可见。
 4. 提交成功后刷新空间列表、选择器和本人授权。保留创建时选定的语言。权限表使用公开 UUID，域键仅用于内部数据定位。
 
-创建路径依赖 [VS-POC-01 的 P07、P08](./vs-poc-01.md#33-验证顺序) 在 ExtendDB 上通过。本切片再验证实际业务条件和跨表事务。SQLite 登记在事务之外，中断后按原 UUID 恢复，遇到映射冲突暂停并报告。不得通过切换后端或拆成无保护的多次写入绕过事务失败。
+创建路径依赖 [VS-POC-01 的 P07、P08](vs-poc-01.md#33-验证顺序) 在 ExtendDB 上通过。本切片再验证实际业务条件和跨表事务。SQLite 登记在事务之外，中断后按原 UUID 恢复，遇到映射冲突暂停并报告。不得通过切换后端或拆成无保护的多次写入绕过事务失败。
 
 **读写配置**　[控制面创建授权](https://github.com/aws/context-ontology-accelerator/blob/v0.4.0/packages/control-plane/src/coa_control_plane/grants/create_handler.py#L73)使用 `ROLES_TABLE` 和 `RESOURCE_ROLE_MAPPINGS_TABLE`。本地入口分别将其与 MCP 读侧的 `ROLES_TABLE_NAME` 和 `RRM_TABLE_NAME` 映射到相同的表。端点或表名冲突时禁止启动写入。
 

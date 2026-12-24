@@ -71,7 +71,7 @@ pnpm --filter coa-web-app exec playwright test -c tests/vs-console-01
 
 ## 6. 预存失败对照
 
-`coa-web-app:build` 的失败可在基线提交 `8499cfe` 上以相同命令复现，错误清单与 [VS-AUTH-02 报告 §6.3](./vs-auth-02-acceptance-report.md#63-回归汇总) 一致（`step-labels.ts`）。按任务 6.6 约定单列为预存失败，不计入本次新增回归；新增或归因不明的失败为零。
+`coa-web-app:build` 的失败可在基线提交 `8499cfe` 上以相同命令复现，错误清单与 [VS-AUTH-02 报告 §6.3](vs-auth-02-acceptance-report.md#63-回归汇总) 一致（`step-labels.ts`）。按任务 6.6 约定单列为预存失败，不计入本次新增回归；新增或归因不明的失败为零。
 
 ## 7. 未验证项与后续入口责任
 

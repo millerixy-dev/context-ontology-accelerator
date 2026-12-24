@@ -2,7 +2,7 @@
 
 ## Why
 
-[受控 stdio](../../../docs/architecture/authorization/vs-auth-01-acceptance-report.md) 已验证单主体、单域的本体发现，[本地 OIDC](../../../docs/architecture/authorization/vs-auth-02-acceptance-report.md) 已验证 Keycloak 登录和只读探针。按[权限规划](../../../docs/architecture/authorization/coa-oss-authorization-plan.md)和 [VS-MCP-01](../../../docs/architecture/authorization/vs-mcp-01.md)，下一步要让 Alice、David 和 Bob 通过同一个本地 MCP 地址发现各自获准的本体，并在撤权后立即阻止读取。
+[受控 stdio](../../../../docs/architecture/authorization/implementation/slices/vs-auth-01-acceptance-report.md) 已验证单主体、单域的本体发现，[本地 OIDC](../../../../docs/architecture/authorization/implementation/slices/vs-auth-02-acceptance-report.md) 已验证 Keycloak 登录和只读探针。按[权限规划](../../../../docs/architecture/authorization/core/coa-oss-authorization-plan.md)和 [VS-MCP-01](../../../../docs/architecture/authorization/implementation/slices/vs-mcp-01.md)，下一步要让 Alice、David 和 Bob 通过同一个本地 MCP 地址发现各自获准的本体，并在撤权后立即阻止读取。
 
 ## What Changes
 

@@ -2,7 +2,7 @@
 
 ## Context
 
-[VS-ONTOLOGY-01 草案](../../../docs/architecture/authorization/vs-ontology-01.md)以 sales 的 Owner 为例。[方案 C](../../../docs/architecture/authorization/coa-oss-authorization-plan.md#L128)要求保留原生 API 契约，授权数据与模型状态分开存储。评审时 VS-CONSOLE-01 已有[验收记录](../../../docs/architecture/authorization/vs-console-01-acceptance-report.md#L6)，[VS-CONSOLE-02](../../../docs/architecture/authorization/vs-console-02.md) 尚未归档。当前工作区的管理路由不能充当前置验收证据。
+[VS-ONTOLOGY-01 草案](../../../../docs/architecture/authorization/related/ontology-management/vs-ontology-01.md)以 sales 的 Owner 为例。[方案 C](../../../../docs/architecture/authorization/core/coa-oss-authorization-plan.md#L128)要求保留原生 API 契约，授权数据与模型状态分开存储。评审时 VS-CONSOLE-01 已有[验收记录](../../../../docs/architecture/authorization/implementation/slices/vs-console-01-acceptance-report.md#L6)，[VS-CONSOLE-02](../../../../docs/architecture/authorization/implementation/slices/vs-console-02.md) 尚未归档。当前工作区的管理路由不能充当前置验收证据。
 
 | 已有能力 | 本切片要补的衔接 |
 | --- | --- |
@@ -20,7 +20,7 @@
 
 ### 1. 先验证 ExtendDB，再决定目录存储
 
-[VS-POC-01](../../../docs/architecture/authorization/vs-poc-01-compatibility-report.md#L28) 验证过授权表相关路径。下表各项均为**待验证**。实施第 1 组先在真实 ExtendDB 验证原生读写，再测试新增约束。结果以调用和读回证据为准，不能用连接成功、模拟库或 DynamoDB Local 代替。
+[VS-POC-01](../../../../docs/architecture/authorization/related/local-engine-backend/vs-poc-01-compatibility-report.md#L28) 验证过授权表相关路径。下表各项均为**待验证**。实施第 1 组先在真实 ExtendDB 验证原生读写，再测试新增约束。结果以调用和读回证据为准，不能用连接成功、模拟库或 DynamoDB Local 代替。
 
 **隔离环境**　以 COA 0.4.0 的 `9318d98a` 为行为基线，记录实施提交与差异。固定 ExtendDB 镜像摘要、卷、区域、表名和依赖版本，使用测试凭据和两个 UUID。新进程在导入前设置 `AWS_ENDPOINT_URL_DYNAMODB`、`DYNAMODB_TABLE`、`DYNAMODB_REGION`、`IDEMPOTENCY_TABLE` 与 `ONTOLOGY_ARTIFACTS_BUCKET`，禁用实例元数据及外网。[dynamo_store](../../../packages/ontology-engine/src/coa_ontology/dynamo_store.py#L41) 在导入时读取表名和区域，[桶名未配置时会查询 STS](../../../packages/ontology-engine/src/coa_ontology/dynamo_store.py#L57)。确认实际目标全是指定回环服务，禁止通过修改原生模块全局变量来模拟通过。存储验证使用隔离表和合成对象引用，无须先启动图或向量服务。
 
@@ -68,7 +68,7 @@
 
 采用事务时按实际表集合验证提交和整笔取消。采用分步写时在各持久化边界中断，验证操作 ID、条件写及读者可见性。任务 3.5 另在真实快照写入后、登记前中断，核对对象摘要与引用，仅回收确认无引用的对象。
 
-**决策规则**　任务 1.7 汇总 D1–D4 的配置、复现命令、脱敏输入、原始异常、实际读回、重启结果、结论与影响范围，写入 `docs/architecture/authorization/vs-ontology-01-storage-validation.md`。未完成验证前不得建立独立 SQLite 目录库或开始依赖选型的持久化实现。
+**决策规则**　任务 1.7 汇总 D1–D4 的配置、复现命令、脱敏输入、原始异常、实际读回、重启结果、结论与影响范围，写入 `docs/architecture/authorization/related/ontology-management/vs-ontology-01-storage-validation.md`。未完成验证前不得建立独立 SQLite 目录库或开始依赖选型的持久化实现。
 
 1. **直接复用**　以操作为单位保留通过验证且满足业务约束的实现。Registry 与 IngestJob 优先使用 ExtendDB 同一本体表，幂等存储使用独立表。
 2. **需外围适配**　[登记写入](../../../packages/ontology-engine/src/coa_ontology/dynamo_store.py#L1567) 是普通 put，[任务更新](../../../packages/ontology-engine/src/coa_ontology/dynamo_store.py#L526) 没有代次条件。沿用原生键和契约，在本地控制面组合可信读取、条件写或事务、上传意图、租约、来源索引和结果恢复，复测失败项及 D4。不得为本地模式修改原生 DAO、Registry、任务助手、幂等框架或 AWS 执行路径。确需改变原生接口时另行评审。
@@ -80,7 +80,7 @@
 
 在 [coa-local-api](../../../packages/local-control-plane/src/coa_local_control_plane/cli.py#L153) 增加显式启用的本体功能，依赖已启用的 Namespace 管理和同一状态目录。沿用回环监听、同源 `/local-api` 代理、[请求校验](../../../packages/local-control-plane/src/coa_local_control_plane/app.py#L84)、审计与受限执行器。保留仅 Profile 模式和 Namespace 管理模式的操作集合。不开第二个对外服务，不做任意 Lambda 事件转发。
 
-以下路由相对 `/namespaces/{namespaceId}`。六项均已在 ControlPlaneService OpenAPI 核对。扩展[现有显式绑定](../../../packages/local-control-plane/src/coa_local_control_plane/contract.py#L141)，对照两份生成物验证方法和参数模板，补充请求及响应平价测试。按[开闭原则](../../../docs/architecture/authorization/coa-oss-authorization-plan.md#L306)在本地入口装配依赖，原生处理器不引入本地模式分支。
+以下路由相对 `/namespaces/{namespaceId}`。六项均已在 ControlPlaneService OpenAPI 核对。扩展[现有显式绑定](../../../packages/local-control-plane/src/coa_local_control_plane/contract.py#L141)，对照两份生成物验证方法和参数模板，补充请求及响应平价测试。按[开闭原则](../../../../docs/architecture/authorization/core/coa-oss-authorization-plan.md#L306)在本地入口装配依赖，原生处理器不引入本地模式分支。
 
 | 原生操作 | 方法与路径 | 本地成功响应和限制 |
 | --- | --- | --- |
