@@ -74,6 +74,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 # The native handlers import heavy packages (FastAPI, boto3, cedarpy). Import
@@ -101,6 +102,40 @@ _LOCAL_PING = "/ping"
 # before/instead of the Lambda: an unmatched route and a Deny policy.
 _MISSING_TOKEN_BODY = {"message": "Missing Authentication Token"}
 _EXPLICIT_DENY_BODY = {"message": "User is not authorized to access this resource with an explicit deny"}
+
+# Native preflight truth: the Smithy @cors trait of the two native services
+# generates one OPTIONS MOCK integration per REST path in the merged API
+# (smithy-generated OpenAPI). Each carries the path's real methods and the
+# fixed Allow-Headers list, so the table below cannot drift from the native
+# contract the browser observes.
+_OPENAPI_DIR = Path(__file__).resolve().parents[2] / "smithy-generated" / "openapi" / "openapi"
+_PREFLIGHT_SPECS = ("ControlPlaneService", "DataLayerService")
+_PREFLIGHT_MAX_AGE = "3600"
+
+
+def _load_mock_preflight(spec_dir: Path = _OPENAPI_DIR) -> dict[str, tuple[str, str]]:
+    """Preflight ``(Allow-Methods, Allow-Headers)`` per OpenAPI path.
+
+    Read from the native generated OpenAPI MOCK integrations; paths without an
+    OPTIONS operation (or without a default response) are absent, and OPTIONS
+    on them keeps routing through the authorizer like any other request.
+    """
+    table: dict[str, tuple[str, str]] = {}
+    for spec_name in _PREFLIGHT_SPECS:
+        spec = json.loads((spec_dir / f"{spec_name}.openapi.json").read_text(encoding="utf-8"))
+        for path, operations in spec.get("paths", {}).items():
+            params = (
+                operations.get("options", {})
+                .get("x-amazon-apigateway-integration", {})
+                .get("responses", {})
+                .get("default", {})
+                .get("responseParameters", {})
+            )
+            methods = str(params.get("method.response.header.Access-Control-Allow-Methods", "")).strip("'")
+            allow_headers = str(params.get("method.response.header.Access-Control-Allow-Headers", "")).strip("'")
+            if methods:
+                table[path] = (methods, allow_headers)
+    return table
 
 
 class ControlPlaneRoutes:
@@ -480,8 +515,14 @@ class ApiGatewayEventAdapter:
         # templates of the same length (e.g. ``/rules/dry-run`` vs ``/{ruleId}``).
         templates = set(native_proxy._PATH_MAP) | {_SYSTEM_HEALTH}
         self._templates = sorted(templates, key=lambda t: (-t.count("/"), t))
+        self._mock_preflight = _load_mock_preflight()
         self._control_plane = control_plane
-        _log.info("route_table_loaded routes=%s control_plane=%s", len(self._templates), control_plane is not None)
+        _log.info(
+            "route_table_loaded routes=%s control_plane=%s preflight=%s",
+            len(self._templates),
+            control_plane is not None,
+            len(self._mock_preflight),
+        )
 
     # -- routing -----------------------------------------------------------
 
@@ -586,6 +627,20 @@ class ApiGatewayEventAdapter:
             _log.info("no_route method=%s path=%s", method, raw_path)
             return 403, _json_headers(), json.dumps(_MISSING_TOKEN_BODY).encode()
         template, raw_params = matched
+
+        # Smithy @cors MOCK integration: like the native REST API, OPTIONS on a
+        # @cors path is answered by the gateway itself (security: [] — no
+        # authorizer, no handler). Allow-Origin reuses the proxy's own header
+        # value so a preflight and its follow-up request always agree.
+        if method == "OPTIONS" and template in self._mock_preflight:
+            methods, allow_headers = self._mock_preflight[template]
+            preflight_headers = [
+                ("Access-Control-Allow-Origin", native_proxy._CORS_HEADERS["Access-Control-Allow-Origin"]),
+                ("Access-Control-Allow-Methods", methods),
+                ("Access-Control-Allow-Headers", allow_headers),
+                ("Access-Control-Max-Age", _PREFLIGHT_MAX_AGE),
+            ]
+            return 200, preflight_headers, b""
 
         # 1) Native REQUEST authorizer (fails closed: every internal error is
         #    already a Deny policy from the handler itself).
