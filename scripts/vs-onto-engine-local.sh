@@ -20,6 +20,10 @@
 #                      the PrincipalIndex GSI read-back
 #   authz-env          print the entry-side environment (native authorizer +
 #                      native API proxy + idempotency + grants table)
+#   jdbc-credentials   generate deploy/vs-onto-engine-local/jdbc-credentials.json
+#                      (gitignored, mode 600) whose entries carry the
+#                      coa:namespace binding tag for the acceptance namespace
+#                      (vs-jdbc-source-local task 1.3)
 #   engine             run the native ontology Engine FastAPI on 127.0.0.1:8001
 #                      (foreground; Ctrl-C stops it)
 #   entry              run the ApiGatewayEventAdapter on 127.0.0.1:8337
@@ -226,6 +230,46 @@ cmd_status() {
   else
     note "probe jdbc-postgres 127.0.0.1:$PG_PORT -> not ready"
   fi
+}
+
+cmd_jdbc_credentials() {
+  # vs-jdbc-source-local task 1.3: generate the local credentials file that the
+  # Secrets Manager compat endpoint (group 2) serves. Gitignored; each entry
+  # binds to the acceptance namespace via the native binding tag. The password
+  # is the COA_JDBC_PG_PASSWORD from .env — the same secret the jdbc-postgres
+  # container was initialized with.
+  local file="$DEPLOY_DIR/jdbc-credentials.json"
+  local ns="${VS_ONTO_ENGINE_JDBC_NAMESPACE:-33333333-3333-4333-8333-333333333333}"
+  [ -n "${COA_JDBC_PG_PASSWORD:-}" ] || fail "COA_JDBC_PG_PASSWORD missing in $ENV_FILE"
+  COA_JDBC_PG_PASSWORD="$COA_JDBC_PG_PASSWORD" \
+  COA_JDBC_CREDENTIALS_FILE="$file" \
+  COA_JDBC_NAMESPACE="$ns" \
+    "$PYTHON" - <<'PYCODE'
+import json
+import os
+
+doc = {
+    "version": 1,
+    "secrets": [
+        {
+            "arn": "arn:aws:secretsmanager:us-east-1:000000000000:secret:vsjdbc/pc-insurance-pcapp-L0cal01",
+            "username": "pc_app",
+            "password": os.environ["COA_JDBC_PG_PASSWORD"],
+            "tags": {"coa:namespace": os.environ["COA_JDBC_NAMESPACE"]},
+        }
+    ],
+}
+with open(os.environ["COA_JDBC_CREDENTIALS_FILE"], "w") as f:
+    json.dump(doc, f, indent=2)
+    f.write("\n")
+PYCODE
+  [ $? -eq 0 ] || fail "writing $file failed"
+  chmod 600 "$file"
+  local perms
+  perms="$(stat -f '%Lp' "$file" 2>/dev/null || stat -c '%a' "$file" 2>/dev/null)"
+  [ "$perms" = "600" ] || fail "$file has mode $perms; refusing (must be 600)"
+  note "jdbc-credentials: wrote $file (mode 600)"
+  note "jdbc-credentials: entry bound to namespace $ns via tag coa:namespace"
 }
 
 cmd_env() {
@@ -541,6 +585,7 @@ case "${1:-}" in
   authz-seed) cmd_authz_seed ;;
   cp-seed) cmd_cp_seed ;;
   authz-env) cmd_authz_env ;;
+  jdbc-credentials) cmd_jdbc_credentials ;;
   engine) cmd_engine ;;
   entry) cmd_entry ;;
   api-cases) cmd_api_cases ;;

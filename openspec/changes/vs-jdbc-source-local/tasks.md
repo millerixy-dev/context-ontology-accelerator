@@ -4,7 +4,7 @@
 
 - [x] 1.1 用原生 sources DAO 对 ExtendDB 做读写冒烟：创建 `vs-onto-engine-local-sources` 与扫描任务表，执行数据源与扫描任务记录的写入、查询和条件更新，并把 ExtendDB 不支持的操作记入 `deploy/vs-onto-engine-local/README.md` 的兼容说明，验证方式为新增 `scripts/vs-onto-engine-local/case_sources_ddb.py` 通过
 - [x] 1.2 在 `deploy/vs-onto-engine-local/compose.yaml` 增加只绑定回环地址的 PostgreSQL 服务，首次启动执行 `pc_insurance` 子集的 DDL 与样例数据，验证方式为 `bash scripts/vs-onto-engine-local.sh up` 后容器就绪且原生 `psycopg`/`pg8000` 驱动可连到该库并列出预期表
-- [ ] 1.3 在 `scripts/vs-onto-engine-local.sh` 增加凭据文件生成项，产出已加入 `.gitignore` 的本机凭据文件及不含凭据的示例文件，并把凭据条目绑定到验收 Namespace，验证方式为示例文件可被解析、真实文件不在 `git status` 中出现
+- [x] 1.3 在 `scripts/vs-onto-engine-local.sh` 增加凭据文件生成项，产出已加入 `.gitignore` 的本机凭据文件及不含凭据的示例文件，并把凭据条目绑定到验收 Namespace，验证方式为示例文件可被解析、真实文件不在 `git status` 中出现
 
 ## 2. Secrets Manager 协议兼容端点
 
