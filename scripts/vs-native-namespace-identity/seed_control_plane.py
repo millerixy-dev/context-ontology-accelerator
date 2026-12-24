@@ -197,14 +197,16 @@ def ensure_keycloak_fixtures(password: str) -> dict:
             "enabled": True,
             "firstName": username,
             "lastName": "nni",
-            "credentials": [{"type": "password", "value": password, "temporary": False}],
         }
+        credentials = {"type": "password", "value": password, "temporary": False}
         if existing_user:
             user_id = existing_user[0]["id"]
             admin["put"](f"{realm}/users/{user_id}", payload)
-            log(f"keycloak user {username} updated in place ({email})")
+            # PUT ignores "credentials"; only reset-password converges an existing user.
+            admin["put"](f"{realm}/users/{user_id}/reset-password", credentials)
+            log(f"keycloak user {username} updated in place ({email}), password reset")
         else:
-            resp = admin["post"](f"{realm}/users", payload)
+            resp = admin["post"](f"{realm}/users", {**payload, "credentials": [credentials]})
             if resp.status_code != 201:
                 raise SystemExit(f"user creation failed for {username}: {resp.status_code} {resp.text}")
             created.append(username)
