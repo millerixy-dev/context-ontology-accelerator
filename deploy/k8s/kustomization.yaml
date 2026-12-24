@@ -7,6 +7,7 @@ resources:
   - fuseki.yaml
   - neo4j.yaml
   - coa-serve.yaml
+  - coa-mcp.yaml
   - coa-ontology-engine.yaml
   - coa-vkg.yaml
 # CI sets the image tag per build: kubectl apply -k deploy/k8s after

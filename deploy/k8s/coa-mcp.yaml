@@ -1,0 +1,92 @@
+# Native MCP server: same coa-serve image, entrypoint switched via SCL_MCP_MODE
+# (packages/context-manager/Dockerfile). Environment mirrors the AWS mcp-stack.
+#
+# Backend addressing note: execution tools call the Context Manager through
+# CM_RUNTIME_ARN (the AgentCore-managed runtime). In a plain cluster there is no
+# AgentCore endpoint, and the MCP client builds that URL from the ARN without an
+# override (packages/mcp-server/src/coa_mcp/clients/context_manager.py), so a
+# direct route to the in-cluster coa-serve is not wired yet. Until that lands —
+# or the VS02A sidecar pattern from the deployment checklist is used — this
+# workload serves tools/list and authorization; execution tools answer the
+# controlled SERVICE_UNAVAILABLE envelope instead of reaching a backend.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coa-mcp
+  namespace: coa
+  labels: { app: coa-mcp }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: coa-mcp } }
+  template:
+    metadata: { labels: { app: coa-mcp } }
+    spec:
+      serviceAccountName: coa-runtime
+      containers:
+        - name: mcp
+          # Same image as coa-serve; the kustomization images entry retags both.
+          image: registry-3rd.xhszjs.com/szcx_yypt/coa-serve:IMAGE_TAG
+          ports: [{ containerPort: 8000 }]
+          envFrom:
+            - configMapRef: { name: coa-config }
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: { secretKeyRef: { name: coa-secrets, key: AWS_ACCESS_KEY_ID } }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: coa-secrets, key: AWS_SECRET_ACCESS_KEY } }
+            # Entrypoint: MCP protocol on :8000 (config.py refuses auth-off under this mode).
+            - name: SCL_MCP_MODE
+              value: "true"
+            - name: SCL_MCP_HOST
+              value: "0.0.0.0"
+            - name: SCL_MCP_PORT
+              value: "8000"
+            - name: SCL_AUTH_ENABLED
+              value: "true"
+            # Grant resolver tables in ExtendDB (DynamoDB-compatible; endpoint
+            # comes from coa-config's AWS_ENDPOINT_URL_DYNAMODB).
+            - name: ROLES_TABLE_NAME
+              value: "FILL_ROLES_TABLE"
+            - name: RRM_TABLE_NAME
+              value: "FILL_RRM_TABLE"
+            - name: NAMESPACES_TABLE_NAME
+              value: "FILL_NAMESPACES_TABLE"
+            # Independent JWT verification behind the ingress; issuer must be the
+            # realm the MCP clients log in to (COA_KEYCLOAK_BASE + realm).
+            - name: JWT_ISSUER_URL
+              value: "FILL_JWT_ISSUER_URL"
+            - name: JWT_CLIENT_ID
+              value: "coa-local-mcp"
+            # Execution backend (AgentCore runtime ARN) — see header note.
+            - name: CM_RUNTIME_ARN
+              value: "FILL_CM_RUNTIME_ARN"
+            # Discovery backends are AWS Lambdas in the native deployment; the
+            # in-cluster replacements are pending (see deploy/k8s/README.md).
+            - name: NAMESPACE_API_LAMBDA_ARN
+              value: "FILL_NAMESPACE_API_LAMBDA_ARN"
+            - name: METRIC_SERVICE_LAMBDA_ARN
+              value: "FILL_METRIC_SERVICE_LAMBDA_ARN"
+            - name: ONTOLOGY_PROXY_LAMBDA_ARN
+              value: "FILL_ONTOLOGY_PROXY_LAMBDA_ARN"
+          # The MCP process has no HTTP /ping (that is the AgentCore wrapper's
+          # contract), so probes watch the MCP listener itself.
+          readinessProbe:
+            tcpSocket: { port: 8000 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: 8000 }
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coa-mcp
+  namespace: coa
+spec:
+  selector: { app: coa-mcp }
+  ports: [{ name: mcp, port: 8000, targetPort: 8000 }]
