@@ -29,6 +29,12 @@ The Secrets Manager/STS endpoint vars point at a closed loopback port on
 purpose: none of these cases may resolve credentials, and if a regression ever
 made one try, it must fail fast locally rather than reach real AWS.
 
+Task 3.3 adds the unauthorized-access section: authenticated principals
+without ``manageSource`` on the namespace (an outsider with no roles, and a
+steward of a different namespace) get the authorizer's explicit-deny 403 on
+create, rescan and delete — which, with the secrets chain closed, is also the
+proof that no credentials resolution or database connection happened.
+
 Evidence lands in ~/.coa-vs-onto-engine-local/evidence/sources-api-cases.jsonl.
 """
 
@@ -66,10 +72,20 @@ ENGINE = "http://127.0.0.1:8001"
 EXTENDDB = os.getenv("VS_ONTO_ENGINE_DDB_ENDPOINT", "http://127.0.0.1:18080")
 
 NS_A = "33333333-3333-4333-8333-333333333333"
+NS_B = "44444444-4444-4444-8444-444444444444"
 STEWARD = "onto-steward"
+OUTSIDER = "onto-outsider"
+CROSS = "onto-cross"
 
 SOURCES_PATH = f"/namespaces/{NS_A}/sources"
+# Syntactically valid source id for deny cases: the authorizer runs before
+# any handler, so existence is irrelevant — a deny here is authorization,
+# not a 404 from the business handler.
+DENY_SOURCE_ID = "00000000-0000-4000-8000-000000000000"
+DENY_RESCAN_PATH = f"/namespaces/{NS_A}/sources/{DENY_SOURCE_ID}/rescan"
+DENY_DELETE_PATH = f"/namespaces/{NS_A}/sources/{DENY_SOURCE_ID}"
 MISSING_TOKEN = "Missing Authentication Token"
+EXPLICIT_DENY_PREFIX = "User is not authorized"
 
 # Closed port: a credentials call here is a bug and must fail fast, locally.
 NO_SECRETS = "http://127.0.0.1:1"
@@ -372,11 +388,56 @@ def run_both_on(base: str, token: str) -> None:
         ) else case.fail(status=r.status_code, body=r.text[:200])
 
 
+def run_unauthorized(base: str, _token: str) -> None:
+    """Task 3.3: authenticated principals without manageSource on NS_A.
+
+    The secrets chain points at a closed port (SOURCES_ENV) for every spawn:
+    any credentials resolution or database connection attempt would surface
+    as a 5xx, so the explicit-deny 403s below are themselves the evidence
+    that the authorizer stopped the request before the handler ran.
+    """
+    outsider = login(OUTSIDER)
+    cross = login(CROSS)
+
+    def explicit_deny(r: requests.Response) -> bool:
+        return r.status_code == 403 and r.json().get("message", "").startswith(EXPLICIT_DENY_PREFIX)
+
+    with Case(
+        "E1-outsider-create-deny", "outsider POST .../sources -> 403 explicit deny (no handler side effects)"
+    ) as case:
+        r = entry_request(base, "POST", SOURCES_PATH, outsider, body={"sourceType": "DATABASE"})
+        case.ok(status=r.status_code, body=r.json()) if explicit_deny(r) else case.fail(
+            status=r.status_code, body=r.text[:200]
+        )
+
+    with Case("E2-outsider-rescan-deny", "outsider POST .../rescan -> 403 explicit deny") as case:
+        r = entry_request(base, "POST", DENY_RESCAN_PATH, outsider, body={})
+        case.ok(status=r.status_code, body=r.json()) if explicit_deny(r) else case.fail(
+            status=r.status_code, body=r.text[:200]
+        )
+
+    with Case("E3-outsider-delete-deny", "outsider DELETE .../sources/{id} -> 403 explicit deny") as case:
+        r = entry_request(base, "DELETE", DENY_DELETE_PATH, outsider)
+        case.ok(status=r.status_code, body=r.json()) if explicit_deny(r) else case.fail(
+            status=r.status_code, body=r.text[:200]
+        )
+
+    with Case(
+        "E4-cross-namespace-create-deny",
+        "cross (data-steward on B) POST create on A -> 403 explicit deny",
+    ) as case:
+        r = entry_request(base, "POST", SOURCES_PATH, cross, body={"sourceType": "DATABASE"})
+        case.ok(status=r.status_code, body=r.json()) if explicit_deny(r) else case.fail(
+            status=r.status_code, body=r.text[:200]
+        )
+
+
 COMBOS: list[tuple[str, bool, bool]] = [
     ("both-off", False, False),
     ("cp-only", True, False),
     ("sources-only", False, True),
     ("both-on", True, True),
+    ("unauthorized", True, True),
 ]
 
 RUNNERS = {
@@ -384,6 +445,7 @@ RUNNERS = {
     "cp-only": run_cp_only,
     "sources-only": run_sources_only,
     "both-on": run_both_on,
+    "unauthorized": run_unauthorized,
 }
 
 

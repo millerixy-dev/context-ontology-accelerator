@@ -16,7 +16,7 @@
 
 - [x] 3.1 在 `deploy/vs-onto-engine-local/api_entry.py` 把适配器改为按序询问的路由组协议（`match`、`preflight_response`、`dispatch`），`ControlPlaneRoutes` 保持不变并作为首个实现，新增由 `SOURCES_ROUTES=1` 开启的 `SourceRoutes`，把原生 OpenAPI 中 sources 模板绑定到未修改的 `coa_sources.api.sources_handler.handler`，验证方式为未开启时 `POST /namespaces/{id}/sources` 返回 403，开启后返回原生契约响应，且两个路由组同时启用与单独关闭时各自可用
 - [x] 3.2 在启动脚本为入口配置 sources 表、扫描任务表、桶名与本机兼容端点环境，验证方式为 `nni-admin` 通过浏览器流程创建 JDBC 数据源按原生语义返回 202，`ListSources` 读回相同记录
-- [ ] 3.3 验证无授权访问：无 `manageSource` 权限的账号创建、重新扫描与删除均返回 403，且没有凭据解析或数据库连接，验证方式为新增 `scripts/vs-onto-engine-local/case_sources_api.py` 通过
+- [x] 3.3 验证无授权访问：无 `manageSource` 权限的账号创建、重新扫描与删除均返回 403，且没有凭据解析或数据库连接，验证方式为新增 `scripts/vs-onto-engine-local/case_sources_api.py` 通过
 
 ## 4. 本机扫描工作进程
 
