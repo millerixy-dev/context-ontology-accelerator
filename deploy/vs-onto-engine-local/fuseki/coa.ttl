@@ -1,0 +1,36 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# vs-ontology-engine-local-backend: the ONE Fuseki service for the ONE
+# persistent TDB2 dataset. Unlike the vs-onto01 slot configs there is no
+# online/deploy split: the native deployer runs stage (GSP write + marker
+# INSERT) and swap (SPARQL MOVE) against the same dataset, so the service
+# exposes both update and the read/write Graph Store Protocol.
+#
+# Endpoint names chosen so the process-external Neptune adapter
+# (deploy/vs-onto-engine-local/neptune_adapter.py) can map the native
+# Neptune DB paths:
+#   POST /sparql        (form query=)  -> /coa/query
+#   POST /sparql        (form update=) -> /coa/update  (MOVE / INSERT DATA / DROP SILENT GRAPH)
+#   /sparql/gsp/?graph= -> /coa/data?graph= (GSP read/write; GET reads, POST/PUT replace, DELETE drops)
+#
+# Authentication is Shiro basic auth: the adapter forwards as the deploy
+# identity (coa-deploy); verification scripts read as coa-reader. Neither is
+# an administrator (/** deny). See shiro.ini template + vs-onto-engine-local.sh.
+
+@prefix fuseki: <http://jena.apache.org/fuseki#> .
+@prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix tdb2:   <http://jena.apache.org/2016/tdb#> .
+
+<#service> rdf:type fuseki:Service ;
+    rdfs:label "COA native engine single persistent TDB2 dataset" ;
+    fuseki:name "coa" ;
+    fuseki:serviceQuery "sparql", "query" ;
+    fuseki:serviceUpdate "update" ;
+    fuseki:serviceReadWriteGraphStore "data" ;
+    fuseki:serviceReadGraphStore "get" ;
+    fuseki:dataset <#dataset> .
+
+<#dataset> rdf:type tdb2:DatasetTDB2 ;
+    tdb2:location "/fuseki/databases/coa" .

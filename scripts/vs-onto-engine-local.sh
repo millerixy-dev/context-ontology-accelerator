@@ -1,0 +1,471 @@
+#!/usr/bin/env bash
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Usage: vs-onto-engine-local.sh <command> [args]
+#
+#   up [--vector]      start SeaweedFS + Fuseki (single TDB2), seed shiro.ini,
+#                      create the demo bucket; the neptune adapter, the
+#                      invoke_model-compatible embed server, the PutEvents
+#                      endpoint and the VKG consumers run as compose services
+#                      (same project, ports 8182/8183/8334-8336).
+#                      --vector additionally starts OpenSearch (docker profile).
+#   down               stop the compose stack; volumes are KEPT (persistent
+#                      TDB2 + object data).
+#   status             compose ps + endpoint health probes
+#   env                print the Engine-side environment for this stack
+#   authz-seed         create the native-shaped authorization tables on
+#                      ExtendDB (roles/rrm+GSIs/namespaces) and the Keycloak
+#                      fixtures (users, group, code+PKCE client), then verify
+#                      the PrincipalIndex GSI read-back
+#   authz-env          print the entry-side environment (native authorizer +
+#                      native API proxy + idempotency + grants table)
+#   engine             run the native ontology Engine FastAPI on 127.0.0.1:8001
+#                      (foreground; Ctrl-C stops it)
+#   entry              run the ApiGatewayEventAdapter on 127.0.0.1:8337
+#                      (foreground; Ctrl-C stops it)
+#   api-cases          task 1.3 acceptance cases through the entry
+#   ...-cases          the Phase-2 case suites (dynamo/storage/events/vector)
+#
+# Ports are dedicated to this change and never overlap earlier rounds:
+#   3035 Fuseki (dataset coa), 8333 SeaweedFS S3, 9333 master,
+#   8182 neptune adapter, 8183 embed server, 8334 eventbridge, 8335 vkg
+#   consumer, 8336 vkg demo, 9200 OpenSearch (profile), 8001 Engine,
+#   8337 ApiGatewayEventAdapter entry.
+# 3031-3034 and 18080 belong to vs-onto01 / vs-console01 and are untouched.
+#
+# Credentials live in deploy/vs-onto-engine-local/.env (gitignored, generated
+# on first run). Object-store credentials are demo-only (SeaweedFS ships with
+# auth disabled locally). The Engine and the entry authenticate to ExtendDB
+# with the shared AKIAIOSFODNN7EXAMPLE fixture pair, which SeaweedFS accepts
+# as-is (any key works while its IAM layer is off).
+set -uo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DEPLOY_DIR="$REPO_ROOT/deploy/vs-onto-engine-local"
+COMPOSE_FILE="$DEPLOY_DIR/compose.yaml"
+TEMPLATE="$DEPLOY_DIR/fuseki/shiro.ini"
+ENV_FILE="$DEPLOY_DIR/.env"
+FUSEKI_IMAGE="openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2"
+
+PROJECT="coa-vs-onto-engine-local"
+STATE_DIR="${COA_VS_ONTO_ENGINE_STATE:-$HOME/.coa-vs-onto-engine-local}"
+FUSEKI_PORT="${VS_ONTO_ENGINE_FUSEKI_PORT:-3035}"
+S3_PORT="${VS_ONTO_ENGINE_S3_PORT:-8333}"
+S3_BUCKET="${VS_ONTO_ENGINE_S3_BUCKET:-coa-ontology-artifacts-local}"
+ADAPTER_PORT="${VS_ONTO_ENGINE_ADAPTER_PORT:-8182}"
+EMBED_PORT="${VS_ONTO_ENGINE_EMBED_PORT:-8183}"
+ENGINE_PORT="${VS_ONTO_ENGINE_ENGINE_PORT:-8001}"
+ENTRY_PORT="${VS_ONTO_ENGINE_ENTRY_PORT:-8337}"
+PYTHON="${VS_ONTO_ENGINE_PYTHON:-$REPO_ROOT/.venv/bin/python}"
+[ -x "$PYTHON" ] || PYTHON=python3
+
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+note() { printf '      %s\n' "$*"; }
+
+[ -f "$COMPOSE_FILE" ] || fail "compose file not found: $COMPOSE_FILE"
+[ -f "$TEMPLATE" ] || fail "shiro template not found: $TEMPLATE"
+
+if [ ! -f "$ENV_FILE" ]; then
+  note "no $ENV_FILE; generating random credentials (gitignored)"
+  mkdir -p "$DEPLOY_DIR"
+  READER="$(LC_ALL=C openssl rand -base64 30 2>/dev/null || LC_ALL=C openssl rand -hex 24)"
+  DEPLOY_PW="$(LC_ALL=C openssl rand -base64 30 2>/dev/null || LC_ALL=C openssl rand -hex 24)"
+  TEST_PW="$(LC_ALL=C openssl rand -base64 30 2>/dev/null || LC_ALL=C openssl rand -hex 24)"
+  [ "$READER" != "$DEPLOY_PW" ] || fail "generated identical passwords; rerun"
+  umask 177
+  printf 'COA_READER_PASSWORD=%s\nCOA_DEPLOY_PASSWORD=%s\nCOA_ONTO_LOCAL_TEST_PASSWORD=%s\n' \
+    "$READER" "$DEPLOY_PW" "$TEST_PW" > "$ENV_FILE"
+  umask 022
+fi
+
+set -a
+# shellcheck disable=SC1090 # path is fixed and operator-owned
+. "$ENV_FILE"
+set +a
+[ -n "${COA_READER_PASSWORD:-}" ] || fail "COA_READER_PASSWORD is empty in $ENV_FILE"
+[ -n "${COA_DEPLOY_PASSWORD:-}" ] || fail "COA_DEPLOY_PASSWORD is empty in $ENV_FILE"
+if [ -z "${COA_ONTO_LOCAL_TEST_PASSWORD:-}" ]; then
+  note "adding COA_ONTO_LOCAL_TEST_PASSWORD to $ENV_FILE (pre-existing file)"
+  umask 177
+  printf 'COA_ONTO_LOCAL_TEST_PASSWORD=%s\n' \
+    "$(LC_ALL=C openssl rand -base64 30 2>/dev/null || LC_ALL=C openssl rand -hex 24)" >> "$ENV_FILE"
+  umask 022
+  set -a; . "$ENV_FILE"; set +a
+fi
+
+RENDER_DIR="$STATE_DIR"
+mkdir -p "$RENDER_DIR" || fail "cannot create $RENDER_DIR"
+RENDERED="$RENDER_DIR/shiro.ini"
+
+render_shiro() {
+  sed \
+    -e "s|\${COA_READER_PASSWORD}|$COA_READER_PASSWORD|g" \
+    -e "s|\${COA_DEPLOY_PASSWORD}|$COA_DEPLOY_PASSWORD|g" \
+    "$TEMPLATE" > "$RENDERED.tmp" || fail "rendering shiro.ini failed"
+  if grep -q '\${COA_' "$RENDERED.tmp"; then
+    rm -f "$RENDERED.tmp"
+    fail "rendered shiro.ini still contains placeholders"
+  fi
+  chmod 600 "$RENDERED.tmp"
+  mv "$RENDERED.tmp" "$RENDERED"
+}
+
+compose() {
+  docker compose --project-name "$PROJECT" --file "$COMPOSE_FILE" "$@"
+}
+
+seed_shiro() {
+  local volume="${PROJECT}_fuseki-coa"
+  docker volume create "$volume" >/dev/null 2>&1 || fail "cannot create volume $volume"
+  docker run --rm --user 1000:1000 \
+    -v "$volume:/fuseki" \
+    -v "$RENDERED:/seed/shiro.ini:ro" \
+    --entrypoint sh \
+    "$FUSEKI_IMAGE" \
+    -c 'cp /seed/shiro.ini /fuseki/shiro.ini && chmod 640 /fuseki/shiro.ini' \
+    || fail "seeding shiro.ini into $volume failed"
+}
+
+create_bucket() {
+  # SeaweedFS starts master -> volume -> S3; wait until the S3 API answers.
+  local ready=0
+  for _ in $(seq 1 30); do
+    if curl --noproxy '*' --silent --max-time 2 --output /dev/null "http://127.0.0.1:$S3_PORT/" 2>/dev/null; then
+      ready=1; break
+    fi
+    sleep 1
+  done
+  [ "$ready" = "1" ] || fail "SeaweedFS S3 API on 127.0.0.1:$S3_PORT did not become ready"
+  NO_PROXY='127.0.0.1,localhost' no_proxy='127.0.0.1,localhost' HTTP_PROXY= HTTPS_PROXY= \
+    "$PYTHON" - "$S3_PORT" "$S3_BUCKET" <<'PYCODE'
+import sys
+import boto3
+from botocore.config import Config
+port, bucket = sys.argv[1], sys.argv[2]
+s3 = boto3.client(
+    "s3",
+    region_name="us-east-1",
+    endpoint_url=f"http://127.0.0.1:{port}",
+    aws_access_key_id="demo",
+    aws_secret_access_key="demo",
+    config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 2}),
+)
+try:
+    s3.create_bucket(Bucket=bucket)
+    print(f"bucket {bucket} created")
+except s3.exceptions.BucketAlreadyExists:
+    print(f"bucket {bucket} exists (BucketAlreadyExists)")
+except s3.exceptions.BucketAlreadyOwnedByYou:
+    print(f"bucket {bucket} exists (BucketAlreadyOwnedByYou)")
+PYCODE
+  [ $? -eq 0 ] || fail "bucket setup failed"
+}
+
+cmd_up() {
+  local vector=""
+  if [ "${1:-}" = "--vector" ]; then
+    vector="--profile vector"
+  elif [ -n "${1:-}" ]; then
+    fail "usage: vs-onto-engine-local.sh up [--vector]"
+  fi
+  render_shiro
+  compose up -d $vector || fail "compose up failed"
+  sleep 2
+  seed_shiro
+  # Restart fuseki once so the seeded shiro.ini is read on boot.
+  compose restart fuseki || fail "fuseki restart failed"
+  create_bucket
+  note "up: fuseki=127.0.0.1:$FUSEKI_PORT (dataset coa) seaweedfs-s3=127.0.0.1:$S3_PORT bucket=$S3_BUCKET"
+  note "up: neptune-adapter=127.0.0.1:$ADAPTER_PORT embed-server=127.0.0.1:$EMBED_PORT"
+}
+
+cmd_down() {
+  compose down || fail "compose down failed"
+  note "containers stopped; volumes kept (persistent TDB2 + objects survive)"
+}
+
+cmd_status() {
+  compose ps
+  for url in \
+    "http://127.0.0.1:$FUSEKI_PORT/\$/ping" \
+    "http://127.0.0.1:$EMBED_PORT/ping"; do
+    code="$(curl --noproxy '*' --silent --output /dev/null --max-time 3 --write-out '%{http_code}' "$url" 2>/dev/null || echo unreachable)"
+    note "probe $url -> $code"
+  done
+  # The adapter only maps POST /sparql and GSP paths; a 404 proves it is serving.
+  code="$(curl --noproxy '*' --silent --output /dev/null --max-time 3 --write-out '%{http_code}' "http://127.0.0.1:$ADAPTER_PORT/ping" 2>/dev/null || echo unreachable)"
+  note "probe http://127.0.0.1:$ADAPTER_PORT/ping -> $code (404 expected: only mapped paths exist)"
+}
+
+cmd_env() {
+  cat <<EOF
+AWS_ENDPOINT_URL_DYNAMODB=http://127.0.0.1:18080
+DYNAMODB_TABLE=vs-onto-engine-local-ontology
+IDEMPOTENCY_TABLE=vs-onto-engine-local-idempotency
+DYNAMODB_REGION=us-east-1
+AWS_DEFAULT_REGION=us-east-1
+AWS_REGION=us-east-1
+AWS_ACCESS_KEY_ID=demo
+AWS_SECRET_ACCESS_KEY=demo
+AWS_EC2_METADATA_DISABLED=true
+ONTOLOGY_ARTIFACTS_BUCKET=$S3_BUCKET
+AWS_ENDPOINT_URL_S3=http://127.0.0.1:$S3_PORT
+AWS_ENDPOINT_URL_BEDROCK_RUNTIME=http://127.0.0.1:$EMBED_PORT
+AWS_ENDPOINT_URL_EVENTBRIDGE=http://127.0.0.1:8334
+BEDROCK_EMBED_MODEL_ID=local.demo-embed-v1
+BEDROCK_EMBED_DIMENSIONS=1024
+WORKBENCH_BACKEND=opensearch_neptune
+NDB_ENDPOINT=http://127.0.0.1:$ADAPTER_PORT
+NDB_IAM_AUTH=false
+NDB_REGION=us-east-1
+OSS_ENDPOINT=http://127.0.0.1:9200
+OSS_REGION=us-east-1
+OSS_DIMENSIONS=1024
+NO_PROXY=127.0.0.1,localhost
+no_proxy=127.0.0.1,localhost
+EOF
+}
+
+# ExtendDB fixture pair; the native clients use it for every phase-2 endpoint
+# (SeaweedFS accepts any key while its IAM layer is off locally).
+# AWS_ENDPOINT_URL_DYNAMODB is included unconditionally: without it the native
+# clients silently hit real AWS DynamoDB and fail auth there.
+EXTENDDB_ENV=(
+  NO_PROXY='127.0.0.1,localhost' no_proxy='127.0.0.1,localhost'
+  HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy=
+  AWS_EC2_METADATA_DISABLED=true
+  AWS_DEFAULT_REGION=us-east-1 AWS_REGION=us-east-1
+  AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
+  AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+  AWS_ENDPOINT_URL_DYNAMODB="${VS_ONTO_ENGINE_DDB_ENDPOINT:-http://127.0.0.1:18080}"
+)
+
+cmd_authz_seed() {
+  # tasks 1.3/1.4 configuration step: native authorization tables on ExtendDB
+  # + Keycloak fixtures, verified via PrincipalIndex read-back.
+  env "${EXTENDDB_ENV[@]}" \
+  COA_KEYCLOAK_BASE="http://127.0.0.1:8081" \
+  COA_VS_ONTO_DDB_ENDPOINT="${VS_ONTO_ENGINE_DDB_ENDPOINT:-http://127.0.0.1:18080}" \
+  COA_ONTO_LOCAL_TEST_PASSWORD="$COA_ONTO_LOCAL_TEST_PASSWORD" \
+  COA_VS_ONTO_ENGINE_STATE="$STATE_DIR" \
+  uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/seed_authz.py"
+}
+
+cmd_authz_env() {
+  # The entry process needs the authorizer's native env (issuer/JWKS, role
+  # tables, namespaces table) AND the proxy's native env (engine endpoint,
+  # idempotency, grants table). Values mirror the native Lambda configuration
+  # in infra/lib/stacks/services/api-stack.ts.
+  cat <<EOF
+JWKS_ISSUER=http://127.0.0.1:8081/realms/coa-local-test
+JWKS_URI=http://127.0.0.1:8081/realms/coa-local-test/protocol/openid-connect/certs
+CLIENT_ID=coa-local-api
+GROUP_CLAIM_NAME=groups
+AWS_REGION=us-east-1
+AWS_DEFAULT_REGION=us-east-1
+AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
+AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+AWS_EC2_METADATA_DISABLED=true
+AWS_ENDPOINT_URL_DYNAMODB=http://127.0.0.1:18080
+RESOURCE_ROLE_MAPPINGS_TABLE_NAME=vs-onto-engine-local-rrm
+ROLES_TABLE_NAME=vs-onto-engine-local-roles
+NAMESPACES_TABLE_NAME=vs-onto-engine-local-namespaces
+RRM_TABLE_NAME=vs-onto-engine-local-rrm
+IDEMPOTENCY_TABLE=vs-onto-engine-local-idempotency
+ONTOLOGY_ENGINE_ENDPOINT=http://127.0.0.1:$ENGINE_PORT
+API_ENTRY_HOST=127.0.0.1
+API_ENTRY_PORT=$ENTRY_PORT
+LOG_LEVEL=INFO
+NO_PROXY=127.0.0.1,localhost
+no_proxy=127.0.0.1,localhost
+EOF
+}
+
+cmd_engine() {
+  # The native Engine FastAPI exactly as the ECS task runs it (uvicorn,
+  # opensearch_neptune backend), pointed at this stack's compatible services.
+  # Fails fast at startup when a dependency is missing (build_stores runs on
+  # import), matching the native readiness behavior.
+  env "${EXTENDDB_ENV[@]}" \
+  DYNAMODB_TABLE=vs-onto-engine-local-ontology \
+  DYNAMODB_REGION=us-east-1 \
+  ONTOLOGY_ARTIFACTS_BUCKET="$S3_BUCKET" \
+  AWS_ENDPOINT_URL_S3="http://127.0.0.1:$S3_PORT" \
+  AWS_ENDPOINT_URL_BEDROCK_RUNTIME="http://127.0.0.1:$EMBED_PORT" \
+  AWS_ENDPOINT_URL_EVENTBRIDGE="http://127.0.0.1:8334" \
+  BEDROCK_EMBED_MODEL_ID=local.demo-embed-v1 \
+  BEDROCK_EMBED_DIMENSIONS=1024 \
+  WORKBENCH_BACKEND=opensearch_neptune \
+  NDB_ENDPOINT="http://127.0.0.1:$ADAPTER_PORT" \
+  NDB_IAM_AUTH=false \
+  NDB_REGION=us-east-1 \
+  NDB_TIMEOUT=30 \
+  OSS_ENDPOINT="http://127.0.0.1:9200" \
+  OSS_REGION=us-east-1 \
+  OSS_DIMENSIONS=1024 \
+  NAMESPACES_TABLE=vs-onto-engine-local-namespaces \
+  INDUCE_OUTPUT_DIR="$STATE_DIR/engine-output" \
+  PYTHONPATH="$DEPLOY_DIR/os_compat" \
+  OSS_INSECURE=true \
+  LOG_LEVEL=INFO \
+  uv run uvicorn coa_ontology.main:app --host 127.0.0.1 --port "$ENGINE_PORT"
+}
+
+cmd_entry() {
+  # The ApiGatewayEventAdapter: local HTTP -> native authorizer + proxy
+  # handlers (same process) -> Engine. Foreground on purpose: Ctrl-C is the
+  # operator's stop, no daemon to clean up.
+  env "${EXTENDDB_ENV[@]}" \
+  JWKS_ISSUER="http://127.0.0.1:8081/realms/coa-local-test" \
+  JWKS_URI="http://127.0.0.1:8081/realms/coa-local-test/protocol/openid-connect/certs" \
+  CLIENT_ID=coa-local-api \
+  GROUP_CLAIM_NAME=groups \
+  RESOURCE_ROLE_MAPPINGS_TABLE_NAME=vs-onto-engine-local-rrm \
+  ROLES_TABLE_NAME=vs-onto-engine-local-roles \
+  NAMESPACES_TABLE_NAME=vs-onto-engine-local-namespaces \
+  RRM_TABLE_NAME=vs-onto-engine-local-rrm \
+  IDEMPOTENCY_TABLE=vs-onto-engine-local-idempotency \
+  ONTOLOGY_ENGINE_ENDPOINT="http://127.0.0.1:$ENGINE_PORT" \
+  API_ENTRY_HOST=127.0.0.1 \
+  API_ENTRY_PORT="$ENTRY_PORT" \
+  ROLES_CACHE_TTL_SECONDS=1 \
+  LOG_LEVEL=INFO \
+  uv run python "$DEPLOY_DIR/api_entry.py"
+}
+
+cmd_api_cases() {
+  # task 1.3: path/event/context/principal/status/conflict/receipt cases plus
+  # deny paths (unauthorized, cross-domain, archived domain, dependency
+  # outage) and the write-receipt replay, through the real entry process.
+  env "${EXTENDDB_ENV[@]}" \
+  COA_KEYCLOAK_BASE="http://127.0.0.1:8081" \
+  COA_ONTO_LOCAL_TEST_PASSWORD="$COA_ONTO_LOCAL_TEST_PASSWORD" \
+  COA_VS_ONTO_ENGINE_STATE="$STATE_DIR" \
+  ENTRY_URL="http://127.0.0.1:$ENTRY_PORT" \
+  DYNAMODB_TABLE=vs-onto-engine-local-ontology \
+  IDEMPOTENCY_TABLE=vs-onto-engine-local-idempotency \
+  DYNAMODB_REGION=us-east-1 \
+  uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_api_entry.py"
+}
+
+e2e_env() {
+  env "${EXTENDDB_ENV[@]}" \
+  COA_KEYCLOAK_BASE="http://127.0.0.1:8081" \
+  COA_ONTO_LOCAL_TEST_PASSWORD="$COA_ONTO_LOCAL_TEST_PASSWORD" \
+  COA_VS_ONTO_ENGINE_STATE="$STATE_DIR" \
+  ENTRY_URL="http://127.0.0.1:$ENTRY_PORT" \
+  VS_ONTO_ENGINE_S3_BUCKET="$S3_BUCKET" \
+  VS_ONTO_ENGINE_S3_ENDPOINT="http://127.0.0.1:$S3_PORT" \
+  DYNAMODB_TABLE=vs-onto-engine-local-ontology \
+  IDEMPOTENCY_TABLE=vs-onto-engine-local-idempotency \
+  DYNAMODB_REGION=us-east-1
+}
+
+cmd_e2e_aba() { e2e_env; uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_e2e.py" aba; }
+cmd_e2e_failures() { e2e_env; uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_e2e.py" failures; }
+cmd_e2e_rebuild() { e2e_env; uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_e2e.py" rebuild; }
+
+cmd_aws_audit() {
+  # task 3.1: prove the running chain reaches no AWS-managed endpoint
+  # (process env audit + live connection window on engine+entry PIDs).
+  env "${EXTENDDB_ENV[@]}" \
+  COA_VS_ONTO_ENGINE_STATE="$STATE_DIR" \
+  VS_ONTO_ENGINE_S3_BUCKET="$S3_BUCKET" \
+  VS_ONTO_ENGINE_S3_ENDPOINT="http://127.0.0.1:$S3_PORT" \
+  uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/audit_no_aws.py"
+}
+
+cmd_dynamo_cases() {
+  # tasks 2.1 + 2.6: native registry ops against ExtendDB, dedicated tables.
+  NO_PROXY='127.0.0.1,localhost' no_proxy='127.0.0.1,localhost' \
+  HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= \
+  AWS_EC2_METADATA_DISABLED=true \
+  AWS_DEFAULT_REGION=us-east-1 AWS_REGION=us-east-1 \
+  AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE \
+  AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY \
+  AWS_ENDPOINT_URL_DYNAMODB="${VS_ONTO_ENGINE_DDB_ENDPOINT:-http://127.0.0.1:18080}" \
+  DYNAMODB_TABLE=vs-onto-engine-local-ontology \
+  IDEMPOTENCY_TABLE=vs-onto-engine-local-idempotency \
+  DYNAMODB_REGION=us-east-1 \
+  ONTOLOGY_ARTIFACTS_BUCKET="$S3_BUCKET" \
+  AWS_ENDPOINT_URL_S3="http://127.0.0.1:$S3_PORT" \
+  uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_dynamo.py"
+}
+
+cmd_storage_cases() {
+  # tasks 2.2 + 2.3: native storage.py + deploy graph transport cases.
+  NO_PROXY='127.0.0.1,localhost' no_proxy='127.0.0.1,localhost' \
+  HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= \
+  AWS_EC2_METADATA_DISABLED=true \
+  AWS_DEFAULT_REGION=us-east-1 AWS_REGION=us-east-1 \
+  AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE \
+  AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY \
+  AWS_ENDPOINT_URL_S3="http://127.0.0.1:$S3_PORT" \
+  ONTOLOGY_ARTIFACTS_BUCKET="$S3_BUCKET" \
+  AWS_ENDPOINT_URL_DYNAMODB="${VS_ONTO_ENGINE_DDB_ENDPOINT:-http://127.0.0.1:18080}" \
+  DYNAMODB_TABLE=vs-onto-engine-local-ontology \
+  DYNAMODB_REGION=us-east-1 \
+  NDB_ENDPOINT="http://127.0.0.1:$ADAPTER_PORT" \
+  NDB_IAM_AUTH=false \
+  NDB_REGION=us-east-1 \
+  uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_storage.py"
+}
+
+cmd_events_cases() {
+  # task 2.5: native notify step -> PutEvents adapter -> consumer -> VKG reload.
+  NO_PROXY='127.0.0.1,localhost' no_proxy='127.0.0.1,localhost' \
+  HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= \
+  AWS_EC2_METADATA_DISABLED=true \
+  AWS_DEFAULT_REGION=us-east-1 AWS_REGION=us-east-1 \
+  AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE \
+  AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY \
+  AWS_ENDPOINT_URL_DYNAMODB="${VS_ONTO_ENGINE_DDB_ENDPOINT:-http://127.0.0.1:18080}" \
+  DYNAMODB_TABLE=vs-onto-engine-local-ontology \
+  DYNAMODB_REGION=us-east-1 \
+  ONTOLOGY_ARTIFACTS_BUCKET="$S3_BUCKET" \
+  AWS_ENDPOINT_URL_S3="http://127.0.0.1:$S3_PORT" \
+  AWS_ENDPOINT_URL_EVENTBRIDGE="http://127.0.0.1:8334" \
+  uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_events.py"
+}
+
+cmd_vector_cases() {
+  # task 2.4: native OpenSearchVectorStore + BedrockEmbeddingClient contracts.
+  # The os_compat sitecustomize adapts the AOSS client transport to the plain-
+  # HTTP self-hosted OpenSearch (native sources stay untouched).
+  PYTHONPATH="$REPO_ROOT/deploy/vs-onto-engine-local/os_compat${PYTHONPATH:+:$PYTHONPATH}" \
+  OSS_INSECURE=true \
+  NO_PROXY='127.0.0.1,localhost' no_proxy='127.0.0.1,localhost' \
+  HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= \
+  AWS_EC2_METADATA_DISABLED=true \
+  AWS_DEFAULT_REGION=us-east-1 AWS_REGION=us-east-1 \
+  AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE \
+  AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY \
+  OSS_ENDPOINT="http://127.0.0.1:9200" \
+  OSS_REGION=us-east-1 \
+  OSS_DIMENSIONS=1024 \
+  AWS_ENDPOINT_URL_BEDROCK_RUNTIME="http://127.0.0.1:$EMBED_PORT" \
+  BEDROCK_EMBED_DIMENSIONS=1024 \
+  uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_vector.py"
+}
+
+case "${1:-}" in
+  up) cmd_up "${2:-}" ;;
+  down) cmd_down ;;
+  status) cmd_status ;;
+  env) cmd_env ;;
+  authz-seed) cmd_authz_seed ;;
+  authz-env) cmd_authz_env ;;
+  engine) cmd_engine ;;
+  entry) cmd_entry ;;
+  api-cases) cmd_api_cases ;;
+  e2e-aba) cmd_e2e_aba ;;
+  e2e-failures) cmd_e2e_failures ;;
+  e2e-rebuild) cmd_e2e_rebuild ;;
+  aws-audit) cmd_aws_audit ;;
+  dynamo-cases) cmd_dynamo_cases ;;
+  storage-cases) cmd_storage_cases ;;
+  events-cases) cmd_events_cases ;;
+  vector-cases) cmd_vector_cases ;;
+  *) fail "usage: vs-onto-engine-local.sh <up [--vector]|down|status|env|authz-seed|authz-env|engine|entry|api-cases|dynamo-cases|storage-cases|events-cases|vector-cases>" ;;
+esac

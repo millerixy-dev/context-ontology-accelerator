@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "principals": {
+    "onto-steward": {
+      "user_id": "onto-steward",
+      "email": "onto-steward@example.com",
+      "email_verified": true,
+      "enabled": true
+    },
+    "onto-cross": {
+      "user_id": "onto-cross",
+      "email": "onto-cross@example.com",
+      "email_verified": true,
+      "enabled": true
+    },
+    "onto-outsider": {
+      "user_id": "onto-outsider",
+      "email": "onto-outsider@example.com",
+      "email_verified": true,
+      "enabled": true
+    }
+  },
+  "groups": {
+    "onto-a-group": {
+      "group_id": "onto-a-group",
+      "members": ["onto-steward@example.com"]
+    }
+  }
+}

@@ -1,0 +1,160 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# vs-ontology-engine-local-backend: self-hosted demonstration infrastructure.
+#
+# One SeaweedFS (S3-compatible) and ONE Fuseki instance holding ONE persistent
+# TDB2 dataset ("coa") — no second slot, no slot pointer (design.md Decision 3).
+# Ports 3031-3034 and 18080 belong to earlier change rounds and are never
+# touched; this stack uses 3035 (Fuseki), 8333/9333 (SeaweedFS) and, via the
+# "vector" profile, 9200 (OpenSearch).
+#
+# Managed by scripts/vs-onto-engine-local.sh:
+#   up      render shiro.ini, seed it into the volume, create buckets, start
+#   down    stop containers, KEEP volumes (persistent TDB2 + SeaweedFS data)
+#   status  show containers
+
+name: coa-vs-onto-engine-local
+
+services:
+  seaweedfs:
+    # 4.59: S3 conditional PUT (If-None-Match: *) verified against this version;
+    # 3.80 silently overwrote (gap confirmed by test, see inventory doc §3).
+    image: chrislusf/seaweedfs:latest
+    command:
+      [
+        "server",
+        "-dir=/data",
+        "-ip=seaweedfs",
+        "-master.volumeSizeLimitMB=1024",
+        "-filer=true",
+        "-s3",
+        "-s3.port=8333",
+      ]
+    ports:
+      - "127.0.0.1:8333:8333" # S3 API (path-style against 127.0.0.1)
+      - "127.0.0.1:9333:9333" # master UI (operational only)
+    volumes:
+      - seaweed-data:/data
+    restart: unless-stopped
+
+  fuseki:
+    image: openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
+    command: ["/jena-fuseki/fuseki-server", "--config=/etc/coa-fuseki/coa.ttl"]
+    ports:
+      - "127.0.0.1:3035:3030"
+    volumes:
+      - fuseki-coa:/fuseki
+      - ./fuseki/coa.ttl:/etc/coa-fuseki/coa.ttl:ro
+    environment:
+      OPENMETADATA_EXTENSION_ENABLED: "false"
+      OPENMETADATA_REASONING_ENABLED: "false"
+      FUSEKI_UNION_DEFAULT_GRAPH: "false"
+      FUSEKI_DATASETS: ""
+      FUSEKI_MANAGE_SHIRO: "false"
+      FUSEKI_HEAP: ${VS_ONTO_ENGINE_FUSEKI_HEAP:-1g}
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --max-time 2 --output /dev/null http://localhost:3030/\\$/ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  neptune-adapter:
+    image: python:3.12-slim
+    command: ["python3", "-u", "/opt/coa/neptune_adapter.py"]
+    ports:
+      - "127.0.0.1:8182:8182"
+    volumes:
+      - ./neptune_adapter.py:/opt/coa/neptune_adapter.py:ro
+    environment:
+      FUSEKI_ENDPOINT: http://fuseki:3030
+      FUSEKI_DEPLOY_USER: coa-deploy
+      FUSEKI_DEPLOY_PASSWORD: ${COA_DEPLOY_PASSWORD:?set COA_DEPLOY_PASSWORD via vs-onto-engine-local.sh up}
+      NEPTUNE_ADAPTER_HOST: 0.0.0.0
+    depends_on:
+      - fuseki
+    restart: unless-stopped
+
+  embed-server:
+    image: python:3.12-slim
+    command: ["python3", "-u", "/opt/coa/embed_server.py"]
+    ports:
+      - "127.0.0.1:8183:8183"
+    volumes:
+      - ./embed_server.py:/opt/coa/embed_server.py:ro
+    environment:
+      EMBED_SERVER_HOST: 0.0.0.0
+    restart: unless-stopped
+
+  eventbridge:
+    image: python:3.12-slim
+    command: ["python3", "-u", "/opt/coa/eventbridge_endpoint.py"]
+    ports:
+      - "127.0.0.1:8334:8334"
+    volumes:
+      - ./eventbridge_endpoint.py:/opt/coa/eventbridge_endpoint.py:ro
+    environment:
+      VKG_CONSUMER_URL: http://vkg-consumer:8335/events
+    depends_on:
+      - vkg-consumer
+    restart: unless-stopped
+
+  vkg-consumer:
+    build: { context: ., dockerfile: Dockerfile.sidecars }
+    command: ["python3", "-u", "/opt/coa/vkg_consumer.py"]
+    ports:
+      - "127.0.0.1:8335:8335"
+    volumes:
+      - ./vkg_consumer.py:/opt/coa/vkg_consumer.py:ro
+    environment:
+      VKG_DEMO_URL: http://vkg-demo:8336
+      AWS_ENDPOINT_URL_DYNAMODB: http://host.docker.internal:18080
+      DYNAMODB_TABLE: vs-onto-engine-local-ontology
+      DYNAMODB_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
+      AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+      AWS_ENDPOINT_URL_S3: http://seaweedfs:8333
+      ONTOLOGY_ARTIFACTS_BUCKET: coa-ontology-artifacts-local
+      NO_PROXY: "*"
+    depends_on:
+      - vkg-demo
+    restart: unless-stopped
+
+  vkg-demo:
+    build: { context: ., dockerfile: Dockerfile.sidecars }
+    command: ["python3", "-u", "/opt/coa/vkg_demo.py"]
+    ports:
+      - "127.0.0.1:8336:8336"
+    volumes:
+      - ./vkg_demo.py:/opt/coa/vkg_demo.py:ro
+    environment:
+      VKG_DEMO_NAMESPACE: ${VKG_DEMO_NAMESPACE:-}
+      ONTOLOGY_ARTIFACTS_BUCKET: coa-ontology-artifacts-local
+      AWS_ENDPOINT_URL_S3: http://seaweedfs:8333
+      AWS_ACCESS_KEY_ID: demo
+      AWS_SECRET_ACCESS_KEY: demo
+      NO_PROXY: "*"
+    depends_on:
+      - seaweedfs
+    restart: unless-stopped
+
+  opensearch:
+    profiles: ["vector"]
+    image: opensearchproject/opensearch:2.19.1
+    ports:
+      - "127.0.0.1:9200:9200"
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true" # demo only: no TLS, no auth; the SigV4 headers sent by AossVectorClient are ignored
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: "Demo-Not-Used1!" # regex-validated; security itself is disabled below
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    restart: unless-stopped
+
+volumes:
+  seaweed-data:
+  fuseki-coa:
+  opensearch-data:

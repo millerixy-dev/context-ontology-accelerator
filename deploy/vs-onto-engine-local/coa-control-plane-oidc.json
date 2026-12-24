@@ -1,0 +1,1 @@
+{"version": 1, "issuers": [{"issuer": "http://127.0.0.1:8081/realms/coa-local-test", "jwks_uri": "http://127.0.0.1:8081/realms/coa-local-test/protocol/openid-connect/certs", "clients": ["coa-local-web", "coa-local-mcp"], "audience": "coa-local-api"}]}

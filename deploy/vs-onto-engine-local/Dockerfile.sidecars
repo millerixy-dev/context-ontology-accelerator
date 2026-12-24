@@ -1,0 +1,6 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Base image for the compose sidecars that need the AWS SDK
+# (vkg-consumer reads the registry + latest/, vkg-demo reads latest/).
+FROM python:3.12-slim
+RUN pip install --no-cache-dir "boto3>=1.34,<2"
