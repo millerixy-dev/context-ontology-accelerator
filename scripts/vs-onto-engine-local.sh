@@ -33,6 +33,9 @@
 #                      self-check at startup)
 #   datazone           run the DataZone asset compat endpoint on 127.0.0.1:8340
 #                      (foreground; Ctrl-C stops it; assets persist on ExtendDB)
+#   data-catalog       run the data catalog endpoint on 127.0.0.1:8341 — the
+#                      engine's native GET /api/v1/catalogs/{id} contract
+#                      (foreground; Ctrl-C stops it; approved tables only)
 #   scan-worker        run the local scan worker (foreground; Ctrl-C stops it):
 #                      polls the scan-jobs table and drives the native
 #                      discovery + enrichment handlers in the state machine's
@@ -47,7 +50,7 @@
 #   8182 neptune adapter, 8183 embed server, 8334 eventbridge, 8335 vkg
 #   consumer, 8336 vkg demo, 9200 OpenSearch (profile), 8001 Engine,
 #   8337 ApiGatewayEventAdapter entry, 8339 secrets compat, 8340 datazone
-#   compat, 15432 jdbc-postgres (vs-jdbc-source-local).
+#   compat, 8341 data catalog, 15432 jdbc-postgres (vs-jdbc-source-local).
 # 3031-3034 and 18080 belong to vs-onto01 / vs-console01 and are untouched.
 #
 # Credentials live in deploy/vs-onto-engine-local/.env (gitignored, generated
@@ -76,6 +79,7 @@ ENTRY_PORT="${VS_ONTO_ENGINE_ENTRY_PORT:-8337}"
 PG_PORT="${VS_ONTO_ENGINE_PG_PORT:-15432}"
 SECRETS_PORT="${VS_ONTO_ENGINE_SECRETS_PORT:-8339}"
 DATAZONE_PORT="${VS_ONTO_ENGINE_DATAZONE_PORT:-8340}"
+CATALOG_PORT="${VS_ONTO_ENGINE_CATALOG_PORT:-8341}"
 PYTHON="${VS_ONTO_ENGINE_PYTHON:-$REPO_ROOT/.venv/bin/python}"
 [ -x "$PYTHON" ] || PYTHON=python3
 
@@ -419,6 +423,20 @@ else
   SOURCES_ENV=()
 fi
 
+# vs-jdbc-source-local data catalog group (task 5.3): OFF by default — without
+# VS_ONTO_ENGINE_DATA_CATALOG=1 the engine command stays byte-for-byte the
+# native assembly and catalog reads use the native DATA_CATALOG_URL default.
+# When enabled the engine's induction reads approved tables from the `catalog`
+# endpoint (which must be running); CATALOG_SOURCE keeps its native `http`
+# default, so only the URL is injected.
+if [ "${VS_ONTO_ENGINE_DATA_CATALOG:-}" = "1" ]; then
+  CATALOG_ENV=(
+    DATA_CATALOG_URL="http://127.0.0.1:$CATALOG_PORT"
+  )
+else
+  CATALOG_ENV=()
+fi
+
 cmd_authz_seed() {
   # tasks 1.3/1.4 configuration step: native authorization tables on ExtendDB
   # + Keycloak fixtures, verified via PrincipalIndex read-back.
@@ -499,6 +517,7 @@ cmd_engine() {
   PYTHONPATH="$DEPLOY_DIR/os_compat" \
   OSS_INSECURE=true \
   LOG_LEVEL=INFO \
+  ${CATALOG_ENV[@]:+"${CATALOG_ENV[@]}"} \
   uv run uvicorn coa_ontology.main:app --host 127.0.0.1 --port "$ENGINE_PORT"
 }
 
@@ -567,6 +586,23 @@ cmd_datazone() {
   DATAZONE_ENDPOINT_PORT="$DATAZONE_PORT" \
   DATAZONE_ASSETS_TABLE=vs-onto-engine-local-datazone-assets \
   uv run python "$DEPLOY_DIR/datazone_endpoint.py"
+}
+
+cmd_data_catalog() {
+  # vs-jdbc-source-local task 5.2/5.3: serve the engine's native catalog
+  # contract, GET /api/v1/catalogs/{datasourceId} (foreground; Ctrl-C stops
+  # it). Approved tables come through the native asset reader pointed at the
+  # `datazone` endpoint and the sources table lives on ExtendDB, so both must
+  # be running; the startup self-check exits non-zero when either is
+  # unreachable. Only tables whose review status is APPROVED are delivered.
+  env "${EXTENDDB_ENV[@]}" \
+  "${DATAZONE_ENV[@]}" \
+  SOURCES_TABLE=vs-onto-engine-local-sources \
+  NAMESPACES_TABLE=vs-onto-engine-local-namespaces \
+  DATA_CATALOG_HOST=127.0.0.1 \
+  DATA_CATALOG_PORT="$CATALOG_PORT" \
+  LOG_LEVEL=INFO \
+  uv run python "$DEPLOY_DIR/data_catalog_endpoint.py"
 }
 
 cmd_scan_worker() {
@@ -736,6 +772,7 @@ case "${1:-}" in
   secrets) cmd_secrets ;;
   secrets-cases) cmd_secrets_cases ;;
   datazone) cmd_datazone ;;
+  data-catalog) cmd_data_catalog ;;
   scan-worker) cmd_scan_worker ;;
   sources-cases) cmd_sources_cases ;;
   engine) cmd_engine ;;
