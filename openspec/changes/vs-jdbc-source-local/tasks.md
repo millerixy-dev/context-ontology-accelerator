@@ -20,7 +20,7 @@
 
 ## 4. 本机扫描工作进程
 
-- [ ] 4.1 实现 `deploy/vs-onto-engine-local/scan_worker.py`：轮询扫描任务表、构造原生发现事件、调用未修改的发现处理器、在内存中记录在途任务，单元测试覆盖事件构造与任务筛选，验证方式为 `tests/unit/test_vs_onto_engine_local_scan_worker.py` 通过
+- [x] 4.1 实现 `deploy/vs-onto-engine-local/scan_worker.py`：轮询扫描任务表、构造原生发现事件、调用未修改的发现处理器、在内存中记录在途任务，单元测试覆盖事件构造与任务筛选，验证方式为 `tests/unit/test_vs_onto_engine_local_scan_worker.py` 通过
 - [ ] 4.2 核实原生"无富化"分支在发现后的状态推进位置，并让工作进程在不执行富化的情况下把数据源推进到待评审，验证方式为对 PostgreSQL 数据源扫描后，`GetSource` 显示待评审、已发现表数与实际一致，且没有富化调用
 - [ ] 4.3 验证过滤、系统 schema 排除、不可达与认证失败三类行为：配置过滤条件后只记录匹配的表，`pg_catalog` 与 `information_schema` 不出现，错误的凭据或主机使扫描记录标记为失败，验证方式为扩展 `case_sources_api.py` 的断言通过
 - [x] 4.4 实现 `deploy/vs-onto-engine-local/datazone_endpoint.py`（实施核实：原生表记录经 boto3 `datazone` 客户端读写，需协议兼容端点承载）：提供本装配触达的资产操作子集（Search、CreateAsset、CreateAssetRevision、GetAsset、DeleteAsset）与命名空间流的项目操作，资产持久到 ExtendDB 专表，单元测试覆盖资产读写往返、表单形态、搜索分页与项目操作，验证方式为 `tests/unit/test_vs_onto_engine_local_datazone_endpoint.py` 通过
