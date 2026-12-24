@@ -9,7 +9,7 @@
 ## 2. Secrets Manager 协议兼容端点
 
 - [x] 2.1 实现 `deploy/vs-onto-engine-local/secrets_endpoint.py`（`GetSecretValue`、`DescribeSecret`、`ListTags`，仅绑定回环地址，凭据内容不写日志），单元测试覆盖解析、缺失凭据、标签过滤与日志脱敏，验证方式为 `tests/unit/test_vs_onto_engine_local_secrets_endpoint.py` 通过
-- [ ] 2.2 在启动脚本增加端点启动项，并通过 boto3 服务级端点环境变量把入口与扫描进程的 Secrets Manager 调用指向该端点，启动时执行一次 `GetSecretValue` 自检，验证方式为原生 `check_secret_namespace_binding` 对绑定与未绑定的凭据分别给出通过和拒绝
+- [x] 2.2 在启动脚本增加端点启动项，并通过 boto3 服务级端点环境变量把入口与扫描进程的 Secrets Manager 调用指向该端点，启动时执行一次 `GetSecretValue` 自检，验证方式为原生 `check_secret_namespace_binding` 对绑定与未绑定的凭据分别给出通过和拒绝
 - [ ] 2.3 核实原生凭据绑定校验是否调用 STS 解析账号；若调用则提供返回固定账号的 STS 兼容响应，并在 README 的已知降级项中记录，验证方式为创建请求对未绑定凭据返回 400 而非 503
 
 ## 3. 数据源路由组

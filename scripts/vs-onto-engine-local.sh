@@ -28,6 +28,11 @@
 #                      (foreground; Ctrl-C stops it)
 #   entry              run the ApiGatewayEventAdapter on 127.0.0.1:8337
 #                      (foreground; Ctrl-C stops it)
+#   secrets            run the Secrets Manager compat endpoint on 127.0.0.1:8339
+#                      (foreground; Ctrl-C stops it; one GetSecretValue
+#                      self-check at startup)
+#   secrets-cases      task 2.2: native check_secret_namespace_binding verdicts
+#                      against the compat endpoint (bound/unbound/unknown)
 #   api-cases          task 1.3 acceptance cases through the entry
 #   ...-cases          the Phase-2 case suites (dynamo/storage/events/vector)
 #
@@ -62,6 +67,7 @@ EMBED_PORT="${VS_ONTO_ENGINE_EMBED_PORT:-8183}"
 ENGINE_PORT="${VS_ONTO_ENGINE_ENGINE_PORT:-8001}"
 ENTRY_PORT="${VS_ONTO_ENGINE_ENTRY_PORT:-8337}"
 PG_PORT="${VS_ONTO_ENGINE_PG_PORT:-15432}"
+SECRETS_PORT="${VS_ONTO_ENGINE_SECRETS_PORT:-8339}"
 PYTHON="${VS_ONTO_ENGINE_PYTHON:-$REPO_ROOT/.venv/bin/python}"
 [ -x "$PYTHON" ] || PYTHON=python3
 
@@ -315,6 +321,16 @@ EXTENDDB_ENV=(
   AWS_ENDPOINT_URL_DYNAMODB="${VS_ONTO_ENGINE_DDB_ENDPOINT:-http://127.0.0.1:18080}"
 )
 
+# vs-jdbc-source-local task 2.2: attach to any process that calls Secrets
+# Manager or STS (the entry once SourceRoutes is on, the scan worker). The
+# boto3 service-level endpoint env vars redirect those clients; credentials
+# come from the generated, gitignored file the compat endpoint serves.
+SECRETS_ENV=(
+  AWS_ENDPOINT_URL_SECRETS_MANAGER="http://127.0.0.1:$SECRETS_PORT"
+  AWS_ENDPOINT_URL_STS="http://127.0.0.1:$SECRETS_PORT"
+  JDBC_CREDENTIALS_FILE="$DEPLOY_DIR/jdbc-credentials.json"
+)
+
 # vs-native-namespace-identity control-plane group (its task 2.1): OFF by
 # default — without VS_ONTO_ENGINE_CP_ROUTES=1 the entry is the ontology-only
 # assembly. When enabled it binds the native namespace/roles/grants routes,
@@ -448,7 +464,29 @@ cmd_entry() {
   ROLES_CACHE_TTL_SECONDS="${VS_ONTO_ENGINE_ROLES_CACHE_TTL:-1}" \
   LOG_LEVEL=INFO \
   ${CP_ENV[@]:+"${CP_ENV[@]}"} \
+  ${SECRETS_ENV[@]:+"${SECRETS_ENV[@]}"} \
   uv run python "$DEPLOY_DIR/api_entry.py"
+}
+
+cmd_secrets() {
+  # vs-jdbc-source-local task 2.2: serve the Secrets Manager compat endpoint
+  # (foreground; Ctrl-C stops it). One wire-level GetSecretValue self-check
+  # runs at startup and the process exits non-zero when it fails.
+  local file="$DEPLOY_DIR/jdbc-credentials.json"
+  [ -f "$file" ] || fail "$file missing; run: vs-onto-engine-local.sh jdbc-credentials"
+  env "${EXTENDDB_ENV[@]}" \
+  "${SECRETS_ENV[@]}" \
+  SECRETS_ENDPOINT_HOST=127.0.0.1 \
+  SECRETS_ENDPOINT_PORT="$SECRETS_PORT" \
+  uv run python "$DEPLOY_DIR/secrets_endpoint.py"
+}
+
+cmd_secrets_cases() {
+  # vs-jdbc-source-local task 2.2: spawn the compat endpoint on an ephemeral
+  # port and assert the native binding verdicts (bound/unbound/unknown ARN/
+  # no-secret) plus the STS-resolved deployment account.
+  env "${EXTENDDB_ENV[@]}" \
+  uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_secrets_binding.py"
 }
 
 cmd_api_cases() {
@@ -586,6 +624,8 @@ case "${1:-}" in
   cp-seed) cmd_cp_seed ;;
   authz-env) cmd_authz_env ;;
   jdbc-credentials) cmd_jdbc_credentials ;;
+  secrets) cmd_secrets ;;
+  secrets-cases) cmd_secrets_cases ;;
   engine) cmd_engine ;;
   entry) cmd_entry ;;
   api-cases) cmd_api_cases ;;

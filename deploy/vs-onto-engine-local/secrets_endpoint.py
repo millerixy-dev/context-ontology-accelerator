@@ -24,7 +24,8 @@ fails registration with 400 rather than 503.
 
 Binds 127.0.0.1 only. Credential values never reach the logs: request bodies are
 never logged, and ``CredentialRedactingFilter`` scrubs any known password value
-out of records that other code routes to this module's logger. Stdlib only.
+out of records that other code routes to this module's logger. Stdlib only;
+boto3 is imported just for the one-shot wire self-check at startup (task 2.2).
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ import json
 import logging
 import os
 import stat
+import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -122,6 +124,10 @@ class SecretStore:
     def passwords(self) -> list[str]:
         """Credential values that must never appear in a log record."""
         return [e["password"] for e in self._entries if isinstance(e.get("password"), str) and e["password"]]
+
+    def first_arn(self) -> str:
+        """ARN of the first entry — the startup self-check's target."""
+        return self._entries[0]["arn"]
 
     def _resolve(self, secret_id: str) -> dict:
         entry = self._by_id.get(secret_id)
@@ -307,8 +313,30 @@ class Handler(BaseHTTPRequestHandler):
             self._send_error_json("AccessDeniedException", f"operation not supported here: {action or 'unknown'}", 400)
 
 
+def _startup_selfcheck(endpoint: str, arn: str) -> None:
+    """One wire-level GetSecretValue through a real boto3 client (task 2.2).
+
+    Proves the served contract is the one botocore parses before an operator
+    relies on it. boto3 is imported lazily so loading this module stays stdlib.
+    """
+    import boto3
+
+    client = boto3.client(
+        "secretsmanager",
+        region_name=STS_REGION,
+        endpoint_url=endpoint,
+        aws_access_key_id="local",
+        aws_secret_access_key="local",
+    )
+    resp = client.get_secret_value(SecretId=arn)
+    payload = json.loads(resp["SecretString"])
+    if "username" not in payload or "password" not in payload:
+        raise RuntimeError(f"self-check SecretString lacks username/password keys ({arn})")
+    logger.info("startup self-check ok: GetSecretValue %s answered with the expected shape", arn)
+
+
 def main() -> None:
-    """Load the credentials file, install log redaction, serve until interrupted."""
+    """Load the credentials file, install log redaction, self-check, serve."""
     store = SecretStore.load(CREDENTIALS_FILE)
     handler = logging.StreamHandler()
     handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
@@ -318,10 +346,19 @@ def main() -> None:
     server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
     server.daemon_threads = True
     server.store = store  # type: ignore[attr-defined]
-    print(
-        f"secrets endpoint: http://{LISTEN_HOST}:{LISTEN_PORT} file={CREDENTIALS_FILE} ({len(store._entries)} entries)"
-    )
-    server.serve_forever()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    endpoint = f"http://{LISTEN_HOST}:{LISTEN_PORT}"
+    try:
+        _startup_selfcheck(endpoint, store.first_arn())
+    except Exception as exc:  # fail fast with the endpoint down, before serving
+        server.shutdown()
+        raise SystemExit(f"secrets endpoint self-check failed: {exc}") from exc
+    print(f"secrets endpoint: {endpoint} file={CREDENTIALS_FILE} ({len(store._entries)} entries)")
+    try:
+        thread.join()
+    except KeyboardInterrupt:
+        server.shutdown()
 
 
 if __name__ == "__main__":
