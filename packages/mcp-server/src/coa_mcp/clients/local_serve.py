@@ -97,6 +97,7 @@ class LocalServeClient:
                 transport=self._transport,
                 timeout=self._timeout_s,
                 follow_redirects=False,
+                trust_env=False,
             ) as client:
                 response = await client.post(self._endpoint, json=payload, headers=headers)
         except httpx.HTTPError as error:

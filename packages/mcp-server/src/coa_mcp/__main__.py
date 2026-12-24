@@ -18,12 +18,20 @@ if __name__ == "__main__":
 
     import structlog
 
+    # The local dispatch (SCL_LOCAL_*) must be assembled before the port is
+    # bound: any invalid local configuration stops the process here instead of
+    # silently serving the AWS backends with local settings present.
+    from . import local_native
+
+    local_native.install(config)
+
     logger = structlog.get_logger(__name__)
     logger.info(
         "mcp_server_starting",
         host=config.mcp_host,
         port=config.mcp_port,
         auth_enabled=config.auth_enabled,
+        local_mode=local_native.enabled(),
         tools=[
             "list_metrics",
             "describe_schema",

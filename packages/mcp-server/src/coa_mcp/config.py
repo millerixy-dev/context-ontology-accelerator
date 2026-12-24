@@ -64,6 +64,47 @@ class MCPConfig(BaseSettings):
     # VS00-AUTH-01: optional, single-namespace fixture for local schema discovery only.
     vs00_schema_file: Path | None = None
 
+    # Native-MCP local mode (macOS VS02A): when any SCL_LOCAL_* value is set,
+    # coa_mcp.local_native dispatches describe_schema and the explicit Cypher
+    # query to the local assembly (loopback Serve, Fuseki discovery) instead of
+    # the AWS backends. All four values are required together; see
+    # _require_complete_local_mode.
+    local_oidc_config: Path | None = None
+    local_trust_config: Path | None = None
+    local_state_dir: Path | None = None
+    local_query_endpoint: str | None = None
+
+    @model_validator(mode="after")
+    def _require_complete_local_mode(self) -> MCPConfig:
+        """The local assembly is all-or-nothing and never runs unauthenticated."""
+        settings: dict[str, object] = {
+            "SCL_LOCAL_OIDC_CONFIG": self.local_oidc_config,
+            "SCL_LOCAL_TRUST_CONFIG": self.local_trust_config,
+            "SCL_LOCAL_STATE_DIR": self.local_state_dir,
+            "SCL_LOCAL_QUERY_ENDPOINT": self.local_query_endpoint,
+        }
+        if not any(value is not None for value in settings.values()):
+            return self
+        missing = sorted(name for name, value in settings.items() if value is None)
+        if missing:
+            raise ValueError(
+                "local native mode requires SCL_LOCAL_OIDC_CONFIG, SCL_LOCAL_TRUST_CONFIG, "
+                f"SCL_LOCAL_STATE_DIR and SCL_LOCAL_QUERY_ENDPOINT together; missing: {', '.join(missing)}"
+            )
+        if not self.auth_enabled:
+            raise ValueError(
+                "SCL_AUTH_ENABLED=false cannot be combined with SCL_LOCAL_*: the local mode "
+                "always authenticates each request against the trusted OIDC configuration."
+            )
+        if self.vs00_schema_file is not None:
+            raise ValueError("SCL_VS00_SCHEMA_FILE (the VS00 fixture) is mutually exclusive with SCL_LOCAL_*")
+        if not _is_loopback(self.mcp_host):
+            raise ValueError(
+                "local native mode serves local identity data, so SCL_MCP_HOST must be a loopback "
+                f"address (for example 127.0.0.1), not {self.mcp_host!r}"
+            )
+        return self
+
     @model_validator(mode="after")
     def _refuse_auth_disabled_in_container(self) -> MCPConfig:
         # SCL_MCP_MODE=true is what makes the shared container image start the MCP

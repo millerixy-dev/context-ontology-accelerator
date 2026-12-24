@@ -41,7 +41,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field, model_validator
 
-from . import cypher_gate
+from . import cypher_gate, local_native
 from .audit import log_tool_invocation
 from .auth.claims import CallerIdentity, ClaimsExtractionError, extract_caller_identity
 from .auth.grant_resolver import (
@@ -715,6 +715,14 @@ async def describe_schema(
     start = time.perf_counter()
     caller = None
     try:
+        # Local mode (SCL_LOCAL_*): the tool contract is unchanged, but discovery
+        # is dispatched to the local assembly's authorize-then-read discipline.
+        # Inside the try, so the dispatch's native exception types keep the
+        # handler's caller-safe error envelopes.
+        local_dispatch = local_native.instance()
+        if local_dispatch is not None:
+            return await local_dispatch.describe_schema(ctx, namespaceId, maxResults, includeProperties, classFilter)
+
         caller, profile = await _resolve_caller_and_profile(
             namespaceId, ctx, cedar_action=TOOL_CEDAR_ACTION["describe_schema"], require_metric_identity=True
         )
@@ -958,6 +966,30 @@ async def query(
             )
 
     try:
+        # Local mode (SCL_LOCAL_*): a pinned Cypher request that passed the
+        # raw-argument and capability gates above is dispatched to the local
+        # assembly, which runs its own identity, restriction and Cedar query
+        # check before forwarding this request's bearer token to the loopback
+        # Serve entry. Every other strategy keeps the native dispatch below
+        # (default-assembly contract). Inside the try, so the dispatch's
+        # native exception types keep the handler's caller-safe envelopes.
+        local_dispatch = local_native.instance()
+        if local_dispatch is not None and strategy == cypher_capability.STRATEGY:
+            return await local_dispatch.query(
+                ctx,
+                query,
+                namespaceId,
+                execute=execute,
+                tier_override=tierOverride,
+                mode=mode,
+                strategy=strategy,
+                include_debug_info=include_debug_info,
+                max_results=maxResults,
+                timeout_ms=timeoutMs,
+                allow_clarification=allowClarification,
+                request_id=correlation_id,
+            )
+
         caller, profile = await _resolve_caller_and_profile(namespaceId, ctx, cedar_action=TOOL_CEDAR_ACTION["query"])
         token = _extract_bearer_token(ctx)
         cm = _get_cm_client()
