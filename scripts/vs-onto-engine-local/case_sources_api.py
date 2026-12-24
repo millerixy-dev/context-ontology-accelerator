@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Task 3.1 verification: route-group matrix for the sources API.
+"""Task 3.1/3.3 verification: route-group matrix for the sources API.
 
 Spawns ``deploy/vs-onto-engine-local/api_entry.py`` once per
 ``CONTROL_PLANE_ROUTES`` x ``SOURCES_ROUTES`` combination, each on its own
@@ -28,6 +28,18 @@ Matrix (task 3.1 acceptance):
 The Secrets Manager/STS endpoint vars point at a closed loopback port on
 purpose: none of these cases may resolve credentials, and if a regression ever
 made one try, it must fail fast locally rather than reach real AWS.
+
+Task 4.3 adds the scan-behaviors combo: it spawns its own entry with the REAL
+secrets/datazone endpoints (creation resolves the credential binding), creates
+four JDBC sources through the native create route — ``tableFilter: Claim*``,
+unfiltered, unreachable host port, wrong-password secret — and runs the local
+scan worker (the start script's ``scan-worker`` command) until every scan job
+is terminal. The recorded outcomes are asserted through the same API:
+the filtered source lands in PENDING_REVIEW with exactly the matching tables
+listed, the unfiltered one lists exactly the pc_insurance tables with no
+``pg_catalog`` / ``information_schema`` rows, and the unreachable and
+auth-failure sources land in SCAN_FAILED with the handler's client-safe
+scan-job errorMessage.
 
 Task 3.3 adds the unauthorized-access section: authenticated principals
 without ``manageSource`` on the namespace (an outsider with no roles, and a
@@ -60,6 +72,7 @@ import requests
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ENTRY_SCRIPT = REPO_ROOT / "deploy" / "vs-onto-engine-local" / "api_entry.py"
+SCAN_WORKER_SCRIPT = REPO_ROOT / "scripts" / "vs-onto-engine-local.sh"
 EVIDENCE = Path.home() / ".coa-vs-onto-engine-local" / "evidence" / "sources-api-cases.jsonl"
 
 KEYCLOAK = os.getenv("COA_KEYCLOAK_BASE", "http://127.0.0.1:8081")
@@ -266,13 +279,17 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def spawn_entry(port: int, cp: bool, sources: bool) -> tuple[subprocess.Popen[Any], str]:
+def spawn_entry(
+    port: int, cp: bool, sources: bool, extra_env: dict[str, str] | None = None
+) -> tuple[subprocess.Popen[Any], str]:
     """One entry process for one combination; caller terminates it."""
     env = {**os.environ, **BASE_ENV, "API_ENTRY_HOST": "127.0.0.1", "API_ENTRY_PORT": str(port)}
     if cp:
         env.update(CP_ENV)
     if sources:
         env.update(SOURCES_ENV)
+    if extra_env:
+        env.update(extra_env)
     base = f"http://127.0.0.1:{port}"
     fd, log_name = tempfile.mkstemp(prefix="vsjdbc-entry-", suffix=".log")
     os.close(fd)
@@ -449,6 +466,201 @@ RUNNERS = {
 }
 
 
+# --- vs-jdbc-source-local task 4.3: scan behaviors through the local worker --
+
+GOOD_SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:vsjdbc/pc-insurance-pcapp-L0cal01"
+BAD_PASSWORD_SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:vsjdbc/pc-insurance-badpass-L0cal01"
+# Native create binds one secret ARN per host/port/engine per namespace, so the
+# unreachable-host case carries its own (real-password) fixture secret instead
+# of sharing the healthy sources' one — sharing would be a native 400.
+UNREACHABLE_SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:vsjdbc/pc-insurance-unreach-L0cal01"
+SECRETS_BASE = os.getenv("VS_ONTO_ENGINE_SECRETS_BASE", "http://127.0.0.1:8339")
+DATAZONE_BASE = os.getenv("VS_ONTO_ENGINE_DATAZONE_BASE", "http://127.0.0.1:8340")
+DDB_ENDPOINT = os.getenv("VS_ONTO_ENGINE_DDB_ENDPOINT", "http://127.0.0.1:18080")
+WORKER_TIMEOUT_SECONDS = 180
+PC_INSURANCE_TABLES = {"Claim", "Claim_Amount", "Policy", "Policy_Amount", "Premium"}
+SYSTEM_SCHEMA_PREFIXES = ("pg_catalog.", "information_schema.")
+TERMINAL_JOB_STATUSES = {"COMPLETED", "FAILED"}
+
+# Overrides for the scan-behaviors combo's entry spawn: creation resolves the
+# credential binding (real secrets endpoint), and the sources handler's table
+# routes read discovered tables through the datazone asset endpoint. These win
+# over SOURCES_ENV's deliberately-closed-port values and CP_ENV's 8338 datazone.
+SCAN_ENV = {
+    "AWS_ENDPOINT_URL_SECRETS_MANAGER": SECRETS_BASE,
+    "AWS_ENDPOINT_URL_STS": SECRETS_BASE,
+    "AWS_ENDPOINT_URL_DATAZONE": DATAZONE_BASE,
+    "RESOURCE_PREFIX": "vs-onto-engine-local-",
+    "SMUS_DOMAIN_ID": "coa-local-domain",
+}
+
+
+def _jdbc_body(name: str, *, port: int, secret_arn: str, table_filter: str | None) -> dict[str, Any]:
+    config: dict[str, Any] = {
+        "engine": "POSTGRESQL",
+        "host": "127.0.0.1",
+        "port": port,
+        "databaseName": "pc_insurance",
+        "credentialSecretArn": secret_arn,
+    }
+    if table_filter:
+        config["tableFilter"] = table_filter
+    return {
+        "sourceType": "DATABASE",
+        "databaseSource": {
+            "name": name,
+            "jdbcConfiguration": config,
+            "metadataEnrichmentEnabled": False,
+        },
+    }
+
+
+def _scan_job_row(table: Any, source_id: str) -> dict[str, Any] | None:
+    """Newest scan-job row for a source (PK=SRC#<id>, newest SK wins)."""
+    from boto3.dynamodb.conditions import Key  # noqa: PLC0415 — local to the scan section
+
+    rows = table.query(KeyConditionExpression=Key("PK").eq(f"SRC#{source_id}")).get("Items", [])
+    if not rows:
+        return None
+    return max(rows, key=lambda item: str(item.get("SK", "")))
+
+
+def run_scan_behaviors(base: str, token: str) -> None:
+    """Task 4.3: filter / system-schema exclusion / unreachable / auth failure.
+
+    Creation runs through the native create route with the REAL secrets
+    endpoint (binding resolution is part of create), then the local scan worker
+    — spawned via the start script's ``scan-worker`` command, exactly as an
+    operator runs it — drains the four scan jobs. Outcomes are asserted
+    through GetSource and ListSourceTables, never by touching the tables the
+    worker writes behind the API's back.
+    """
+    import boto3  # noqa: PLC0415 — local to the scan section
+
+    scan_jobs = boto3.resource(
+        "dynamodb",
+        region_name="us-east-1",
+        endpoint_url=DDB_ENDPOINT,
+        aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
+        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    ).Table("vs-onto-engine-local-source-scan-jobs")
+
+    created: dict[str, str] = {}
+    scan_bodies = {
+        "filtered": _jdbc_body("vsjdbc-case-filtered", port=15432, secret_arn=GOOD_SECRET_ARN, table_filter="Claim*"),
+        "unfiltered": _jdbc_body("vsjdbc-case-unfiltered", port=15432, secret_arn=GOOD_SECRET_ARN, table_filter=None),
+        "unreachable": _jdbc_body(
+            "vsjdbc-case-unreachable", port=19999, secret_arn=UNREACHABLE_SECRET_ARN, table_filter=None
+        ),
+        "bad-auth": _jdbc_body(
+            "vsjdbc-case-badauth", port=15432, secret_arn=BAD_PASSWORD_SECRET_ARN, table_filter=None
+        ),
+    }
+    for key, label in (
+        ("filtered", "F1-create-filtered-202"),
+        ("unfiltered", "F2-create-unfiltered-202"),
+        ("unreachable", "F3-create-unreachable-202"),
+        ("bad-auth", "F4-create-bad-auth-202"),
+    ):
+        with Case(label, f"POST .../sources ({key}) -> 202 with a sourceId and a scanJobId") as case:
+            r = entry_request(base, "POST", SOURCES_PATH, token, body=scan_bodies[key])
+            payload = r.json()
+            passed = r.status_code == 202 and payload.get("sourceId") and payload.get("scanJobId")
+            if passed:
+                created[key] = str(payload["sourceId"])
+            case.ok(status=r.status_code, sourceId=payload.get("sourceId")) if passed else case.fail(
+                status=r.status_code, body=r.text[:300]
+            )
+    if len(created) < 4:
+        return  # the create cases above already recorded the failure
+
+    with Case("F5-worker-drains-jobs", "local scan worker drives all four jobs to a terminal status") as case:
+        fd, log_name = tempfile.mkstemp(prefix="vsjdbc-worker-", suffix=".log")
+        os.close(fd)
+        worker_log = Path(log_name)
+        with worker_log.open("wb") as log:
+            worker = subprocess.Popen(["bash", str(SCAN_WORKER_SCRIPT), "scan-worker"], stdout=log, stderr=log)
+            statuses: dict[str, str] = {}
+            try:
+                deadline = time.monotonic() + WORKER_TIMEOUT_SECONDS
+                while time.monotonic() < deadline:
+                    statuses = {}
+                    for key, source_id in created.items():
+                        row = _scan_job_row(scan_jobs, source_id)
+                        statuses[key] = str(row.get("status", "")) if row else ""
+                    if statuses and all(s in TERMINAL_JOB_STATUSES for s in statuses.values()):
+                        break
+                    time.sleep(2)
+            finally:
+                worker.terminate()
+                try:
+                    worker.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    worker.kill()
+        drained = all(s in TERMINAL_JOB_STATUSES for s in statuses.values())
+        case.ok(statuses=statuses) if drained else case.fail(
+            statuses=statuses, log=worker_log.read_text(errors="replace")[-1500:]
+        )
+    if not drained:
+        return
+
+    # F6: the filtered source only recorded the tables the glob matches.
+    with Case("F6-filtered-tables", "filtered source: PENDING_REVIEW, ListTables == the Claim* matches only") as case:
+        get_r = entry_request(base, "GET", f"{SOURCES_PATH}/{created['filtered']}", token)
+        list_r = entry_request(base, "GET", f"{SOURCES_PATH}/{created['filtered']}/tables", token)
+        items = list_r.json().get("items", []) if list_r.status_code == 200 else []
+        names = {str(item.get("name", "")) for item in items}
+        ids = [str(item.get("tableId", "")) for item in items]
+        passed = (
+            get_r.status_code == 200
+            and get_r.json().get("status") == "PENDING_REVIEW"
+            and list_r.status_code == 200
+            and names == {"Claim", "Claim_Amount"}
+            and not any(i.startswith(SYSTEM_SCHEMA_PREFIXES) for i in ids)
+        )
+        case.ok(status=get_r.json().get("status"), names=sorted(names)) if passed else case.fail(
+            getStatus=get_r.status_code, listStatus=list_r.status_code, names=sorted(names), ids=ids
+        )
+
+    # F7: the unfiltered source lists exactly the acceptance tables, and no
+    # system schema (pg_catalog / information_schema) is ever recorded.
+    with Case(
+        "F7-system-schemas-excluded", "unfiltered source: exactly the pc_insurance tables, no system schemas"
+    ) as case:
+        list_r = entry_request(base, "GET", f"{SOURCES_PATH}/{created['unfiltered']}/tables", token)
+        items = list_r.json().get("items", []) if list_r.status_code == 200 else []
+        names = {str(item.get("name", "")) for item in items}
+        ids = [str(item.get("tableId", "")) for item in items]
+        passed = (
+            list_r.status_code == 200
+            and names == PC_INSURANCE_TABLES
+            and not any(i.startswith(SYSTEM_SCHEMA_PREFIXES) for i in ids)
+        )
+        case.ok(names=sorted(names)) if passed else case.fail(
+            listStatus=list_r.status_code, names=sorted(names), ids=ids
+        )
+
+    # F8/F9: unreachable host and wrong-password secret both mark the scan job
+    # FAILED with the handler's client-safe message on the scan-job record.
+    for key, label in (
+        ("unreachable", "F8-unreachable-scan-failed"),
+        ("bad-auth", "F9-bad-auth-scan-failed"),
+    ):
+        with Case(label, f"{key} source: SCAN_FAILED with a client-safe scan-job errorMessage") as case:
+            get_r = entry_request(base, "GET", f"{SOURCES_PATH}/{created[key]}", token)
+            row = _scan_job_row(scan_jobs, created[key]) or {}
+            message = str(row.get("errorMessage", ""))
+            passed = (
+                get_r.status_code == 200
+                and get_r.json().get("status") == "SCAN_FAILED"
+                and str(row.get("status", "")) == "FAILED"
+                and bool(message)
+            )
+            case.ok(sourceStatus=get_r.json().get("status"), jobStatus=row.get("status")) if passed else case.fail(
+                getStatus=get_r.status_code, jobStatus=row.get("status"), message=message[:120]
+            )
+
+
 def main() -> int:
     EVIDENCE.parent.mkdir(parents=True, exist_ok=True)
     token = login(STEWARD)
@@ -464,6 +676,20 @@ def main() -> int:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+
+    # Task 4.3: its own entry with the REAL secrets/datazone endpoints —
+    # create must resolve the credential binding, and the table routes read
+    # discovered tables through the datazone asset endpoint.
+    proc, base = spawn_entry(_free_port(), cp=True, sources=True, extra_env=SCAN_ENV)
+    try:
+        print(f"--- combo scan-behaviors (cp=True sources=True) at {base}", flush=True)
+        run_scan_behaviors(base, token)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
 
     failures = sum(1 for record in RUN_RECORDS if not record.get("pass"))
     if failures:

@@ -251,7 +251,12 @@ cmd_jdbc_credentials() {
   # Secrets Manager compat endpoint (group 2) serves. Gitignored; each entry
   # binds to the acceptance namespace via the native binding tag. The password
   # is the COA_JDBC_PG_PASSWORD from .env — the same secret the jdbc-postgres
-  # container was initialized with.
+  # container was initialized with. The second entry deliberately carries a
+  # wrong password so task 4.3's auth-failure case can prove the scan marks
+  # the job FAILED (it is a fixture value, not a real credential). The third
+  # entry carries the real password under a distinct ARN because the native
+  # create route allows one secret per host/port/engine per namespace — the
+  # unreachable-host case must not collide with the healthy sources' secret.
   local file="$DEPLOY_DIR/jdbc-credentials.json"
   local ns="${VS_ONTO_ENGINE_JDBC_NAMESPACE:-33333333-3333-4333-8333-333333333333}"
   [ -n "${COA_JDBC_PG_PASSWORD:-}" ] || fail "COA_JDBC_PG_PASSWORD missing in $ENV_FILE"
@@ -270,7 +275,19 @@ doc = {
             "username": "pc_app",
             "password": os.environ["COA_JDBC_PG_PASSWORD"],
             "tags": {"coa:namespace": os.environ["COA_JDBC_NAMESPACE"]},
-        }
+        },
+        {
+            "arn": "arn:aws:secretsmanager:us-east-1:000000000000:secret:vsjdbc/pc-insurance-badpass-L0cal01",
+            "username": "pc_app",
+            "password": "vsjdbc-auth-failure-fixture-not-a-real-password",
+            "tags": {"coa:namespace": os.environ["COA_JDBC_NAMESPACE"]},
+        },
+        {
+            "arn": "arn:aws:secretsmanager:us-east-1:000000000000:secret:vsjdbc/pc-insurance-unreach-L0cal01",
+            "username": "pc_app",
+            "password": os.environ["COA_JDBC_PG_PASSWORD"],
+            "tags": {"coa:namespace": os.environ["COA_JDBC_NAMESPACE"]},
+        },
     ],
 }
 with open(os.environ["COA_JDBC_CREDENTIALS_FILE"], "w") as f:
@@ -383,6 +400,9 @@ fi
 # datazone client env (task 4.4) points asset reads/writes AND the namespace
 # flow's project ops at the dedicated 8340 endpoint — with CP_ROUTES also on
 # this entry value wins (env processes the last assignment), SSM stays 8338.
+# SMUS_DOMAIN_ID backs the table routes' reader (ListTables/GetTable read
+# assets through a datazone client keyed by the same domain id the worker
+# writes under).
 if [ "${VS_ONTO_ENGINE_SOURCES_ROUTES:-}" = "1" ]; then
   SOURCES_ENV=(
     SOURCES_ROUTES=1
@@ -392,6 +412,7 @@ if [ "${VS_ONTO_ENGINE_SOURCES_ROUTES:-}" = "1" ]; then
     IDEMPOTENCY_TABLE=vs-onto-engine-local-idempotency
     BUCKET_NAME="$S3_BUCKET"
     RESOURCE_PREFIX="${VS_ONTO_ENGINE_RESOURCE_PREFIX:-vs-onto-engine-local-}"
+    SMUS_DOMAIN_ID="${VS_ONTO_ENGINE_DATAZONE_DOMAIN:-coa-local-domain}"
     AWS_ENDPOINT_URL_DATAZONE="http://127.0.0.1:$DATAZONE_PORT"
   )
 else
