@@ -13,13 +13,15 @@ code runs unchanged with ``AWS_ENDPOINT_URL_DATAZONE`` pointed here:
     POST /v2/domains/{d}/assets/{id}/revisions         CreateAssetRevision
     GET  /v2/domains/{d}/assets/{id}                   GetAsset      (formsOutput inline)
     DELETE /v2/domains/{d}/assets/{id}                 DeleteAsset
-    POST /v2/domains/{d}/search                        Search        (project-scoped, name match)
+    POST /v2/domains/{d}/search                        Search        (domain+project-scoped, name match)
     POST /v2/domains/{d}/projects                      CreateProject (namespace flow)
     POST /v2/domains/{d}/projects/{p}/createMembership CreateProjectMembership
     DELETE /v2/domains/{d}/projects/{p}                DeleteProject
 
 Assets persist in a dedicated ExtendDB table (PK = assetId) so review state
-survives restarts. Project semantics mirror the in-entry NNI compat listener
+survives restarts. Asset reads (get/revise/delete/search) are domain-scoped
+like real DataZone: a foreign ``domainIdentifier`` sees nothing. Project
+semantics mirror the in-entry NNI compat listener
 (project id derived from the namespace UUID), so ONE DataZone endpoint URL
 serves both the control-plane namespace flow and the sources routes. SSM keeps
 its own URL (``AWS_ENDPOINT_URL_SSM`` stays on the NNI listener).
@@ -181,6 +183,7 @@ class AssetStore:
             existing = self._table.get_item(Key={"assetId": asset_id}).get("Item")
             if not existing:
                 raise EndpointError("ResourceNotFoundException", f"Asset {asset_id} not found", status=404)
+            self._require_domain(existing, payload, asset_id)
             updated = {
                 "assetId": asset_id,
                 "domainId": existing.get("domainId", payload.get("domainIdentifier", "")),
@@ -194,6 +197,13 @@ class AssetStore:
             self._table.put_item(Item=updated)
         return self._asset_output(updated)
 
+    @staticmethod
+    def _require_domain(existing: dict, payload: dict, asset_id: str) -> None:
+        """DataZone is domain-scoped: another domain's asset id is simply not found."""
+        domain = payload.get("domainIdentifier", "")
+        if domain and existing.get("domainId", "") != domain:
+            raise EndpointError("ResourceNotFoundException", f"Asset {asset_id} not found", status=404)
+
     def get_asset(self, payload: dict) -> dict:
         """Return the asset payload, ``formsOutput`` inline."""
         asset_id = payload.get("identifier")
@@ -203,6 +213,7 @@ class AssetStore:
             item = self._table.get_item(Key={"assetId": asset_id}).get("Item")
         if not item:
             raise EndpointError("ResourceNotFoundException", f"Asset {asset_id} not found", status=404)
+        self._require_domain(item, payload, asset_id)
         return self._asset_output(item)
 
     def delete_asset(self, payload: dict) -> dict:
@@ -214,11 +225,13 @@ class AssetStore:
             existing = self._table.get_item(Key={"assetId": asset_id}).get("Item")
             if not existing:
                 raise EndpointError("ResourceNotFoundException", f"Asset {asset_id} not found", status=404)
+            self._require_domain(existing, payload, asset_id)
             self._table.delete_item(Key={"assetId": asset_id})
         return {}
 
     def search(self, payload: dict) -> dict:
-        """Project-scoped substring match over asset names, offset-token pages."""
+        """Domain+project-scoped substring match over asset names, offset-token pages."""
+        domain = payload.get("domainIdentifier", "")
         project = payload.get("owningProjectIdentifier")
         if not isinstance(project, str) or not project:
             raise EndpointError("ValidationException", "Search requires owningProjectIdentifier")
@@ -235,6 +248,8 @@ class AssetStore:
             items = list(response.get("Items", []))
         matched = []
         for item in items:
+            if domain and item.get("domainId", "") != domain:
+                continue
             if item.get("projectId") != project:
                 continue
             # The native callers match names (DS# prefix or exact-name lookups);

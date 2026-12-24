@@ -233,6 +233,30 @@ def test_revision_on_missing_asset_is_404(dz) -> None:
     assert excinfo.value.response["ResponseMetadata"]["HTTPStatusCode"] == 404
 
 
+def test_foreign_domain_sees_nothing(dz) -> None:
+    """Domain scoping mirrors DataZone: a foreign domainIdentifier finds no asset."""
+    asset_id = _create(dz, ORDERS)
+    with pytest.raises(ClientError) as get_exc:
+        dz.get_asset(domainIdentifier="other-domain", identifier=asset_id)
+    assert get_exc.value.response["Error"]["Code"] == "ResourceNotFoundException"
+    assert get_exc.value.response["ResponseMetadata"]["HTTPStatusCode"] == 404
+    with pytest.raises(ClientError) as rev_exc:
+        dz.create_asset_revision(domainIdentifier="other-domain", identifier=asset_id, name="renamed")
+    assert rev_exc.value.response["Error"]["Code"] == "ResourceNotFoundException"
+    with pytest.raises(ClientError) as del_exc:
+        dz.delete_asset(domainIdentifier="other-domain", identifier=asset_id)
+    assert del_exc.value.response["Error"]["Code"] == "ResourceNotFoundException"
+    page = dz.search(
+        domainIdentifier="other-domain",
+        owningProjectIdentifier=NS_A,
+        searchScope="ASSET",
+        searchText=ORDERS,
+    )
+    assert page["items"] == []
+    assert page["totalMatchCount"] == 0
+    assert dz.get_asset(domainIdentifier=DOMAIN, identifier=asset_id)["id"] == asset_id
+
+
 def test_search_is_project_scoped_and_matches_names(dz) -> None:
     """Substring name matching covers prefix lookups; other projects never leak."""
     orders_id = _create(dz, ORDERS)

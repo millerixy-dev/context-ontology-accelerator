@@ -41,6 +41,12 @@ listed, the unfiltered one lists exactly the pc_insurance tables with no
 auth-failure sources land in SCAN_FAILED with the handler's client-safe
 scan-job errorMessage.
 
+Task 5.1 adds the review-persistence cases on the unfiltered source: table
+detail, metadata override read-back, review approve (counted in
+tablesApproved), restart persistence via a fresh entry, explicit-deny 403
+for a steward of another namespace on every table operation, and domain
+isolation — an entry configured with another SMUS domain sees no tables.
+
 Task 3.3 adds the unauthorized-access section: authenticated principals
 without ``manageSource`` on the namespace (an outsider with no roles, and a
 steward of a different namespace) get the authorizer's explicit-deny 403 on
@@ -659,6 +665,139 @@ def run_scan_behaviors(base: str, token: str) -> None:
             case.ok(sourceStatus=get_r.json().get("status"), jobStatus=row.get("status")) if passed else case.fail(
                 getStatus=get_r.status_code, jobStatus=row.get("status"), message=message[:120]
             )
+
+    run_review_cases(base, token, created["unfiltered"])
+
+
+def _concurrent_spawn(extra: dict[str, str] | None = None) -> tuple[subprocess.Popen[Any], str]:
+    """Spawn an entry while another entry may still hold the fixed compat port.
+
+    The in-process namespace-compat listener binds ``NNI_COMPAT_PORT`` (8338),
+    so a second concurrent entry moves it — together with the SSM URL pointed
+    at it — to a fresh loopback port. Review state lives in ExtendDB and the
+    datazone assets table, not in that listener, so this changes no observable
+    data-path behavior.
+    """
+    compat_port = _free_port()
+    compat_env = {"NNI_COMPAT_PORT": str(compat_port), "AWS_ENDPOINT_URL_SSM": f"http://127.0.0.1:{compat_port}"}
+    return spawn_entry(_free_port(), cp=True, sources=True, extra_env={**SCAN_ENV, **compat_env, **(extra or {})})
+
+
+def run_review_cases(base: str, token: str, source_id: str) -> None:
+    """Task 5.1: detail, metadata update, review, restart, cross-namespace, domain.
+
+    Runs against the freshly scanned unfiltered source. Every assertion goes
+    through the API; the restart case spins a brand-new entry process to prove
+    the review state survives an entry restart, and the isolation cases prove
+    both the namespace authorization boundary (Cedar explicit deny) and the
+    DataZone domain boundary (a foreign SMUS domain sees no assets).
+    """
+    table_id = "public.Claim"
+    detail_path = f"{SOURCES_PATH}/{source_id}/tables/{table_id}"
+
+    with Case("G1-table-detail-readable", "GET table detail -> 200, PENDING_REVIEW with columns") as case:
+        r = entry_request(base, "GET", detail_path, token)
+        body = r.json() if r.status_code == 200 else {}
+        passed = r.status_code == 200 and body.get("reviewStatus") == "PENDING_REVIEW" and bool(body.get("columns"))
+        case.ok(columns=len(body.get("columns", []))) if passed else case.fail(status=r.status_code, body=r.text[:200])
+
+    with Case(
+        "G2-metadata-update-persists", "PATCH metadata overrides the description, reviewStatus unchanged"
+    ) as case:
+        patch_r = entry_request(
+            base,
+            "PATCH",
+            f"{detail_path}/metadata",
+            token,
+            body={"overrides": {"description": "vsjdbc-case-updated-description"}},
+        )
+        r = entry_request(base, "GET", detail_path, token)
+        body = r.json() if r.status_code == 200 else {}
+        description = (body.get("businessMetadata") or {}).get("description", "")
+        passed = (
+            patch_r.status_code == 200
+            and body.get("reviewStatus") == "PENDING_REVIEW"
+            and description == "vsjdbc-case-updated-description"
+        )
+        case.ok(reviewStatus=body.get("reviewStatus")) if passed else case.fail(
+            patchStatus=patch_r.status_code, getStatus=r.status_code, description=description
+        )
+
+    with Case("G3-review-approved-counts", "PUT review APPROVED -> counted in tablesApproved, detail flips") as case:
+        review_r = entry_request(base, "PUT", f"{detail_path}/review", token, body={"decision": "APPROVED"})
+        r = entry_request(base, "GET", f"{SOURCES_PATH}/{source_id}", token)
+        details = (r.json().get("databaseDetails") or {}) if r.status_code == 200 else {}
+        detail = entry_request(base, "GET", detail_path, token).json()
+        passed = (
+            review_r.status_code == 200
+            and review_r.json().get("reviewStatus") == "APPROVED"
+            and int(details.get("tablesApproved") or 0) == 1
+            and detail.get("reviewStatus") == "APPROVED"
+        )
+        case.ok(tablesApproved=details.get("tablesApproved")) if passed else case.fail(
+            reviewStatus=review_r.status_code,
+            tablesApproved=details.get("tablesApproved"),
+            detail=detail.get("reviewStatus"),
+        )
+
+    with Case("G4-restart-reads-back", "a brand-new entry process reads the same review state") as case:
+        proc, restart_base = _concurrent_spawn()
+        try:
+            r = entry_request(restart_base, "GET", detail_path, token)
+            body = r.json() if r.status_code == 200 else {}
+            description = (body.get("businessMetadata") or {}).get("description", "")
+            get_r = entry_request(restart_base, "GET", f"{SOURCES_PATH}/{source_id}", token)
+            details = (get_r.json().get("databaseDetails") or {}) if get_r.status_code == 200 else {}
+            passed = (
+                r.status_code == 200
+                and body.get("reviewStatus") == "APPROVED"
+                and description == "vsjdbc-case-updated-description"
+                and int(details.get("tablesApproved") or 0) == 1
+            )
+            case.ok(reviewStatus=body.get("reviewStatus")) if passed else case.fail(
+                getStatus=r.status_code, reviewStatus=body.get("reviewStatus"), description=description
+            )
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+    cross_token = login(CROSS)
+    with Case(
+        "G5-cross-namespace-denied", "steward of another namespace: explicit-deny 403 on every table operation"
+    ) as case:
+        outcomes = {}
+        for method, path, body in (
+            ("GET", f"{SOURCES_PATH}/{source_id}/tables", None),
+            ("GET", detail_path, None),
+            ("PATCH", f"{detail_path}/metadata", {"overrides": {"description": "cross"}}),
+            ("PUT", f"{detail_path}/review", {"decision": "APPROVED"}),
+        ):
+            r = entry_request(base, method, path, cross_token, body=body)
+            outcomes[f"{method} {path.rsplit('/', 1)[-1]}"] = r.status_code
+        passed = all(code == 403 for code in outcomes.values())
+        case.ok(statuses=outcomes) if passed else case.fail(statuses=outcomes)
+
+    with Case(
+        "G6-foreign-domain-isolated", "entry with another SMUS domain sees no tables (list empty, detail 404)"
+    ) as case:
+        foreign_env = {"SMUS_DOMAIN_ID": "vsjdbc-foreign-domain"}
+        proc, foreign_base = _concurrent_spawn(foreign_env)
+        try:
+            list_r = entry_request(foreign_base, "GET", f"{SOURCES_PATH}/{source_id}/tables", token)
+            detail_r = entry_request(foreign_base, "GET", detail_path, token)
+            passed = list_r.status_code == 200 and list_r.json().get("items") == [] and detail_r.status_code == 404
+            case.ok(detailStatus=detail_r.status_code) if passed else case.fail(
+                listStatus=list_r.status_code, detailStatus=detail_r.status_code, listBody=list_r.text[:200]
+            )
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
 
 def main() -> int:
