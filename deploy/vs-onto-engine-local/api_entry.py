@@ -61,7 +61,10 @@ With ``CONTROL_PLANE_ROUTES=1`` the entry additionally serves the
 vs-native-namespace-identity control-plane route group and — in the same
 process — a private stateless DataZone/SSM compat listener on
 ``NNI_COMPAT_PORT`` (default 8338) that answers only the four SDK operations
-native namespace creation actually performs.
+native namespace creation actually performs. With ``SOURCES_ROUTES=1``
+(vs-jdbc-source-local) the entry also serves the native sources route group
+(``SourceRoutes``); both groups follow the same ``RouteGroup`` protocol and
+close independently.
 """
 
 from __future__ import annotations
@@ -75,6 +78,7 @@ import uuid
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 # The native handlers import heavy packages (FastAPI, boto3, cedarpy). Import
@@ -136,6 +140,216 @@ def _load_mock_preflight(spec_dir: Path = _OPENAPI_DIR) -> dict[str, tuple[str, 
             if methods:
                 table[path] = (methods, allow_headers)
     return table
+
+
+class RouteGroup(Protocol):
+    """EP-1 route-group protocol (design.md Decision 1), satisfied structurally.
+
+    The adapter asks each bound group in order: ``match`` claims a raw path,
+    ``preflight_response`` answers a CORS preflight for a claimed template,
+    ``dispatch`` runs one authorized request through the group's native
+    handler. ``ControlPlaneRoutes`` is the first implementation; later groups
+    (``SourceRoutes``) register themselves in ``main()`` without adapter
+    changes.
+    """
+
+    def match(self, path: str) -> tuple[str, dict[str, str]] | None:
+        """Claim one RAW (percent-encoded) path; ``None`` leaves it to the next group."""
+        ...
+
+    def preflight_response(self, template: str) -> tuple[int, list[tuple[str, str]], bytes]:
+        """Answer a CORS preflight for a template this group has claimed."""
+        ...
+
+    def dispatch(
+        self,
+        method: str,
+        raw_path: str,
+        query: str,
+        headers: dict[str, str],
+        body: str,
+        template: str,
+        raw_params: dict[str, str],
+    ) -> tuple[int, list[tuple[str, str]], bytes]:
+        """Authorize and dispatch one request claimed by ``match``."""
+        ...
+
+
+def _dispatch_authorized(
+    *,
+    method: str,
+    raw_path: str,
+    query: str,
+    headers: dict[str, str],
+    body: str,
+    template: str,
+    raw_params: dict[str, str],
+    allowed_methods: set[str],
+    handler: Callable[..., dict],
+    log_label: str,
+) -> tuple[int, list[tuple[str, str]], bytes]:
+    """Authorized Lambda-proxy dispatch shared by route groups.
+
+    Unbound method on a bound template and authorizer denies never reach the
+    business handler (API Gateway's 403 bodies); a native handler response
+    (``statusCode``/``headers``/``body``) converts to the HTTP triple. Same
+    semantics as ``ControlPlaneRoutes.dispatch``.
+    """
+    if method not in allowed_methods:
+        _log.info("no_route method=%s path=%s template=%s", method, raw_path, template)
+        return 403, _json_headers(), json.dumps(_MISSING_TOKEN_BODY).encode()
+
+    policy = native_authorizer.handler(build_authorizer_event(method, raw_path, headers, template, raw_params), None)
+    effect = (policy.get("policyDocument", {}).get("Statement") or [{}])[0].get("Effect", "Deny")
+    if effect != "Allow":
+        principal = policy.get("principalId", "")
+        _log.info("deny method=%s path=%s template=%s principal=%s", method, raw_path, template, principal)
+        return 403, _json_headers(), json.dumps(_EXPLICIT_DENY_BODY).encode()
+
+    event = {
+        "resource": template,
+        "path": raw_path,
+        "httpMethod": method,
+        "headers": dict(headers),
+        "queryStringParameters": {k: v for k, v in parse_qsl(query, keep_blank_values=True)},
+        "pathParameters": {k: unquote(v) for k, v in raw_params.items()},
+        "requestContext": {
+            "authorizer": {"principalId": policy.get("principalId", ""), **policy.get("context", {})},
+            "httpMethod": method,
+            "path": raw_path,
+            "requestId": str(uuid.uuid4()),
+        },
+        "body": body,
+        "isBase64Encoded": False,
+    }
+    response = handler(event, None)
+    status = int(response.get("statusCode", 500))
+    out_headers = [
+        (str(k), str(v)) for k, v in (response.get("headers") or {}).items() if k.lower() != "content-length"
+    ]
+    resp_body = str(response.get("body", "")).encode("utf-8")
+    _log.info("%s method=%s path=%s template=%s status=%s", log_label, method, raw_path, template, status)
+    return status, out_headers, resp_body
+
+
+class SourceRoutes:
+    """vs-jdbc-source-local sources route group (EP-1 extension, closable).
+
+    Bound only when ``SOURCES_ROUTES`` is enabled. The (template, methods) table
+    is read from the native generated ControlPlaneService OpenAPI — every path
+    under ``/namespaces/{namespaceId}/sources`` — so the entry keeps no route
+    knowledge of its own; each template is bound to the UNMODIFIED
+    ``coa_sources.api.sources_handler.handler`` (Lambda-proxy dispatch on
+    ``event["resource"]``) behind the same native REQUEST authorizer the
+    ontology map and the control-plane group use. Every template must exist in
+    the authorizer's own ``_PATH_MAPPING`` with the OpenAPI's methods (startup
+    failure on drift), and the ontology-side ``induce/datasources`` path stays
+    with the ontology map. Out-of-scope operations keep API Gateway's "Missing
+    Authentication Token" 403 without touching the sources handler.
+    """
+
+    _OPENAPI_NAME = "ControlPlaneService"
+    _TEMPLATE_PREFIX = "/namespaces/{namespaceId}/sources"
+
+    def __init__(self, spec_dir: Path = _OPENAPI_DIR) -> None:
+        """Load sources templates from the generated OpenAPI and bind the handler."""
+        spec = json.loads((spec_dir / f"{self._OPENAPI_NAME}.openapi.json").read_text(encoding="utf-8"))
+        mapping = native_authorizer._PATH_MAPPING  # noqa: SLF001 — native route truth
+        self._handlers: dict[str, tuple[set[str], Callable[..., dict]]] = {}
+        self._preflight: dict[str, tuple[str, str]] = {}
+        for path, operations in spec.get("paths", {}).items():
+            if not path.startswith(self._TEMPLATE_PREFIX):
+                continue
+            methods = {m.upper() for m in operations if m != "options"}
+            unmapped = methods - set(mapping.get(path, {}))
+            if not mapping.get(path) or unmapped:
+                raise SystemExit(f"sources routes not mapped by the native authorizer: {path} {sorted(unmapped)}")
+            mock = (
+                operations.get("options", {})
+                .get("x-amazon-apigateway-integration", {})
+                .get("responses", {})
+                .get("default", {})
+                .get("responseParameters", {})
+            )
+            self._handlers[path] = (methods, self._load_handler())
+            self._preflight[path] = (
+                str(mock.get("method.response.header.Access-Control-Allow-Methods", "")).strip("'"),
+                str(mock.get("method.response.header.Access-Control-Allow-Headers", "")).strip("'"),
+            )
+        if not self._handlers:
+            raise SystemExit(f"no {self._TEMPLATE_PREFIX} templates in the generated OpenAPI")
+        self._templates = sorted(self._handlers, key=lambda t: (-t.count("/"), t))
+        _log.info("source_routes_bound routes=%s", len(self._templates))
+
+    @staticmethod
+    def _load_handler() -> Callable[..., dict]:
+        # The native sources Lambda, imported unmodified and lazy so the
+        # disabled group keeps the ontology-only assembly unchanged.
+        from coa_sources.api import sources_handler
+
+        return sources_handler.handler
+
+    def match(self, path: str) -> tuple[str, dict[str, str]] | None:
+        """Match one RAW (percent-encoded) path against the sources templates."""
+        wanted = path.split("/")
+        for template in self._templates:
+            parts = template.split("/")
+            if len(parts) != len(wanted):
+                continue
+            params: dict[str, str] = {}
+            found = True
+            for part, seg in zip(parts, wanted, strict=False):
+                if part.startswith("{") and part.endswith("}"):
+                    if seg == "":
+                        found = False
+                        break
+                    params[part[1:-1]] = seg
+                elif part != seg:
+                    found = False
+                    break
+            if found:
+                return template, params
+        return None
+
+    def preflight_response(self, template: str) -> tuple[int, list[tuple[str, str]], bytes]:
+        """Answer CORS preflights from the Smithy @cors MOCK integration.
+
+        ``security: []``: 200 + CORS headers, no authorizer, no handler. The
+        (methods, headers) pair comes from the same OpenAPI as the templates.
+        """
+        methods, allow_headers = self._preflight[template]
+        headers = [
+            ("Access-Control-Allow-Origin", os.environ["ALLOWED_ORIGIN"]),
+            ("Access-Control-Allow-Headers", allow_headers),
+            ("Access-Control-Allow-Methods", methods),
+            ("Access-Control-Max-Age", _PREFLIGHT_MAX_AGE),
+        ]
+        return 200, headers, b""
+
+    def dispatch(
+        self,
+        method: str,
+        raw_path: str,
+        query: str,
+        headers: dict[str, str],
+        body: str,
+        template: str,
+        raw_params: dict[str, str],
+    ) -> tuple[int, list[tuple[str, str]], bytes]:
+        """Authorize one sources request and dispatch it to the native handler."""
+        allowed, handler = self._handlers[template]
+        return _dispatch_authorized(
+            method=method,
+            raw_path=raw_path,
+            query=query,
+            headers=headers,
+            body=body,
+            template=template,
+            raw_params=raw_params,
+            allowed_methods=allowed,
+            handler=handler,
+            log_label="source_routes",
+        )
 
 
 class ControlPlaneRoutes:
@@ -508,19 +722,24 @@ def build_authorizer_event(
 class ApiGatewayEventAdapter:
     """HTTP -> native Lambda events -> native handlers -> HTTP."""
 
-    def __init__(self, control_plane: ControlPlaneRoutes | None = None) -> None:
-        """Build the ontology route table and bind the optional control-plane group."""
+    def __init__(self, route_groups: list[RouteGroup] | None = None) -> None:
+        """Build the ontology route table and register the optional route groups.
+
+        ``route_groups`` are asked in order before the ontology map; each is
+        structurally a ``RouteGroup`` (EP-1), so the adapter gains groups
+        without new branches (design.md Decision 1).
+        """
         # Native proxy routes are the entry's route table. Sorted by descending
         # segment count so a more specific template always wins a tie between
         # templates of the same length (e.g. ``/rules/dry-run`` vs ``/{ruleId}``).
         templates = set(native_proxy._PATH_MAP) | {_SYSTEM_HEALTH}
         self._templates = sorted(templates, key=lambda t: (-t.count("/"), t))
         self._mock_preflight = _load_mock_preflight()
-        self._control_plane = control_plane
+        self._route_groups = list(route_groups or [])
         _log.info(
-            "route_table_loaded routes=%s control_plane=%s preflight=%s",
+            "route_table_loaded routes=%s route_groups=%s preflight=%s",
             len(self._templates),
-            control_plane is not None,
+            [type(group).__name__ for group in self._route_groups],
             len(self._mock_preflight),
         )
 
@@ -612,15 +831,16 @@ class ApiGatewayEventAdapter:
                 json.dumps({"ok": True, "engineEndpoint": native_proxy.ENDPOINT}).encode(),
             )
 
-        # Control-plane group (vs-native-namespace-identity), when enabled:
-        # its templates never overlap the ontology map (deeper literal paths).
-        if self._control_plane is not None:
-            cp_match = self._control_plane.match(raw_path)
-            if cp_match is not None:
-                template, raw_params = cp_match
+        # Route groups (vs-native-namespace-identity control plane,
+        # vs-jdbc-source-local sources), in registration order: their templates
+        # never overlap the ontology map or each other.
+        for group in self._route_groups:
+            group_match = group.match(raw_path)
+            if group_match is not None:
+                template, raw_params = group_match
                 if method == "OPTIONS" and "origin" in headers and "access-control-request-method" in headers:
-                    return self._control_plane.preflight_response(template)
-                return self._control_plane.dispatch(method, raw_path, query, headers, body, template, raw_params)
+                    return group.preflight_response(template)
+                return group.dispatch(method, raw_path, query, headers, body, template, raw_params)
 
         matched = self.match(raw_path)
         if matched is None:
@@ -733,7 +953,7 @@ def main() -> None:
         raise SystemExit(f"api_entry: missing required environment: {', '.join(missing)}")
 
     compat: NamespaceCompatServer | None = None
-    control_plane: ControlPlaneRoutes | None = None
+    route_groups: list[RouteGroup] = []
     if os.getenv("CONTROL_PLANE_ROUTES", "").lower() in {"1", "true", "yes"}:
         cp_missing = [
             var
@@ -749,12 +969,29 @@ def main() -> None:
         ]
         if cp_missing:
             raise SystemExit(f"api_entry: control-plane routes require environment: {', '.join(cp_missing)}")
-        control_plane = ControlPlaneRoutes()
+        route_groups.append(ControlPlaneRoutes())
         compat = NamespaceCompatServer()
         # The compat listener runs beside the entry's own accept loop.
         threading.Thread(target=compat.httpd.serve_forever, name="namespace-compat", daemon=True).start()
 
-    adapter = ApiGatewayEventAdapter(control_plane)
+    if os.getenv("SOURCES_ROUTES", "").lower() in {"1", "true", "yes"}:
+        sources_missing = [
+            var
+            for var in (
+                "ALLOWED_ORIGIN",
+                "SOURCES_TABLE",
+                "SOURCE_SCAN_JOBS_TABLE",
+                "NAMESPACES_TABLE",
+                "IDEMPOTENCY_TABLE",
+                "BUCKET_NAME",
+            )
+            if not os.getenv(var)
+        ]
+        if sources_missing:
+            raise SystemExit(f"api_entry: sources routes require environment: {', '.join(sources_missing)}")
+        route_groups.append(SourceRoutes())
+
+    adapter = ApiGatewayEventAdapter(route_groups)
     _Handler.adapter = adapter
     server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), _Handler)
     _log.info(
