@@ -24,6 +24,13 @@ Native contracts reproduced here (verified against the COA 0.4 baseline
   the ontology API gets API Gateway's "Missing Authentication Token" 403 —
   namespace/sources/metrics CRUD belong to the control-plane API, which this
   assembly does not serve (tasks 1.3/3.2).
+* ``system-health`` is served from the proxy's own route map. Control-plane
+  routes (namespaces/roles/grants/principals) are NOT part of that map: they
+  belong to the vs-native-namespace-identity slice and are bound only when
+  ``CONTROL_PLANE_ROUTES`` is enabled (see ``ControlPlaneRoutes`` below).
+  Unbound paths keep API Gateway's "Missing Authentication Token" 403 —
+  out-of-scope operations (namespace PUT/DELETE, status PATCH, ...) must not
+  reach a business handler.
 * Headers are lowercased (REST API v1 event behavior). ``pathParameters`` are
   delivered percent-encoded to the proxy event — the proxy's ``_forward``
   expects exactly that and normalizes encoding itself — and decoded to the
@@ -50,6 +57,11 @@ Usage: run with the environment printed by ``scripts/vs-onto-engine-local.sh
 authz-env`` and listen on 127.0.0.1:8337 (the port dedicated to this change).
 ``GET /ping`` is a LOCAL-ONLY probe (documented; not part of the native
 contract) returning the configured engine endpoint without calling it.
+With ``CONTROL_PLANE_ROUTES=1`` the entry additionally serves the
+vs-native-namespace-identity control-plane route group and — in the same
+process — a private stateless DataZone/SSM compat listener on
+``NNI_COMPAT_PORT`` (default 8338) that answers only the four SDK operations
+native namespace creation actually performs.
 """
 
 from __future__ import annotations
@@ -57,7 +69,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import threading
 import uuid
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, unquote, urlsplit
 
@@ -88,17 +103,385 @@ _MISSING_TOKEN_BODY = {"message": "Missing Authentication Token"}
 _EXPLICIT_DENY_BODY = {"message": "User is not authorized to access this resource with an explicit deny"}
 
 
+class ControlPlaneRoutes:
+    """vs-native-namespace-identity control-plane route group (closable).
+
+    Bound only when ``CONTROL_PLANE_ROUTES`` is enabled. The (template,
+    method) pairs reproduce the design.md route list, which mirrors the
+    generated ControlPlaneService OpenAPI and the native CDK bindings
+    (infra/lib/api-routes.ts): the three combined Lambda handlers dispatch on
+    ``event["resource"]`` themselves, so this table only fixes which paths and
+    methods may reach them — everything else (out-of-scope operations like
+    namespace PUT/DELETE or status PATCH, unknown paths) stays unbound and
+    keeps API Gateway's "Missing Authentication Token" 403 without touching a
+    business handler. Every bound template must exist in the authorizer's own
+    ``_PATH_MAPPING``; a mismatch is a startup failure, so the entry can never
+    route a path the native Cedar mapping does not know.
+    """
+
+    # template -> (allowed methods, native combined handler loader)
+    _BINDINGS: dict[str, tuple[set[str], str]] = {
+        "/namespaces": ({"GET", "POST"}, "namespace"),
+        "/namespaces/{namespaceId}": ({"GET"}, "namespace"),
+        "/roles": ({"GET"}, "platform_roles"),
+        "/namespaces/{namespaceId}/roles": ({"GET"}, "namespace_roles"),
+        "/namespaces/{namespaceId}/roles/{roleId}": ({"GET"}, "namespace_roles"),
+        "/namespaces/{namespaceId}/grants": ({"GET", "POST"}, "grants"),
+        "/namespaces/{namespaceId}/grants/{grantId}": ({"DELETE"}, "grants"),
+        "/principals/{principalId}/grants": ({"GET"}, "grants"),
+        "/grants": ({"GET", "POST"}, "grants"),
+        "/grants/{grantId}": ({"DELETE"}, "grants"),
+    }
+
+    # The exact Allow-Headers string of the native Smithy @cors MOCK
+    # integration (generated ControlPlaneService.openapi.json) — the native
+    # web client sends X-Amz-User-Agent and Amz-Sdk-Request on every call.
+    _PREFLIGHT_HEADERS = (
+        "Amz-Sdk-Invocation-Id,Amz-Sdk-Request,Authorization,Content-Length,"
+        "Content-Type,x-amz-content-sha256,X-Amz-User-Agent,X-Amzn-Trace-Id"
+    )
+    _PREFLIGHT_MAX_AGE = "3600"
+
+    def __init__(self) -> None:
+        """Validate bindings against the native authorizer map and load handlers."""
+        mapping = native_authorizer._PATH_MAPPING  # noqa: SLF001 — native route truth
+        unknown = sorted(set(self._BINDINGS) - set(mapping))
+        if unknown:
+            raise SystemExit(f"control-plane bindings not mapped by the native authorizer: {unknown}")
+        self._handlers: dict[str, tuple[set[str], Callable[..., dict]]] = {
+            template: (methods, self._load_handler(kind)) for template, (methods, kind) in self._BINDINGS.items()
+        }
+        self._templates = sorted(self._handlers, key=lambda t: (-t.count("/"), t))
+        _log.info("control_plane_routes_bound routes=%s", len(self._templates))
+
+    @staticmethod
+    def _load_handler(kind: str):
+        # Native control-plane handlers, imported unmodified and lazy so the
+        # disabled group keeps the ontology-only assembly unchanged.
+        from coa_control_plane.grants import grants_handler
+        from coa_control_plane.namespace import namespace_api_handler
+        from coa_control_plane.roles import list_platform_roles_handler, namespace_roles_handler
+
+        loaders = {
+            "namespace": namespace_api_handler.handler,
+            "platform_roles": list_platform_roles_handler.handler,
+            "namespace_roles": namespace_roles_handler.handler,
+            "grants": grants_handler.handler,
+        }
+        return loaders[kind]
+
+    def match(self, path: str) -> tuple[str, dict[str, str]] | None:
+        """Match one RAW (percent-encoded) path against the bound templates."""
+        wanted = path.split("/")
+        for template in self._templates:
+            parts = template.split("/")
+            if len(parts) != len(wanted):
+                continue
+            params: dict[str, str] = {}
+            found = True
+            for part, seg in zip(parts, wanted, strict=False):
+                if part.startswith("{") and part.endswith("}"):
+                    if seg == "":
+                        found = False
+                        break
+                    params[part[1:-1]] = seg
+                elif part != seg:
+                    found = False
+                    break
+            if found:
+                return template, params
+        return None
+
+    def preflight_response(self, template: str) -> tuple[int, list[tuple[str, str]], bytes]:
+        """Answer CORS preflights from the Smithy @cors MOCK integration.
+
+        ``security: []``: 200 + CORS headers, no authorizer, no handler.
+        """
+        methods = sorted(self._handlers[template][0])
+        headers = [
+            ("Access-Control-Allow-Origin", os.environ["ALLOWED_ORIGIN"]),
+            ("Access-Control-Allow-Headers", self._PREFLIGHT_HEADERS),
+            # The native MOCK lists only the route's real methods (no OPTIONS).
+            ("Access-Control-Allow-Methods", ",".join(methods)),
+            ("Access-Control-Max-Age", self._PREFLIGHT_MAX_AGE),
+        ]
+        return 200, headers, b""
+
+    def dispatch(
+        self,
+        method: str,
+        raw_path: str,
+        query: str,
+        headers: dict[str, str],
+        body: str,
+        template: str,
+        raw_params: dict[str, str],
+    ) -> tuple[int, list[tuple[str, str]], bytes]:
+        """Authorize one control-plane request and dispatch it to its handler."""
+        allowed, handler = self._handlers[template]
+        if method not in allowed:
+            # Bound template, unbound method: the route is not open, so the
+            # request never reaches the authorizer or the business handler.
+            _log.info("no_route method=%s path=%s template=%s", method, raw_path, template)
+            return 403, _json_headers(), json.dumps(_MISSING_TOKEN_BODY).encode()
+
+        policy = native_authorizer.handler(
+            build_authorizer_event(method, raw_path, headers, template, raw_params), None
+        )
+        effect = (policy.get("policyDocument", {}).get("Statement") or [{}])[0].get("Effect", "Deny")
+        if effect != "Allow":
+            principal = policy.get("principalId", "")
+            _log.info("deny method=%s path=%s template=%s principal=%s", method, raw_path, template, principal)
+            return 403, _json_headers(), json.dumps(_EXPLICIT_DENY_BODY).encode()
+
+        # REST API v1 delivers DECODED pathParameters to proxy Lambdas; the
+        # control-plane handlers use them verbatim (namespaceId/grantId).
+        event = {
+            "resource": template,
+            "path": raw_path,
+            "httpMethod": method,
+            "headers": dict(headers),
+            "queryStringParameters": {k: v for k, v in parse_qsl(query, keep_blank_values=True)},
+            "pathParameters": {k: unquote(v) for k, v in raw_params.items()},
+            "requestContext": {
+                "authorizer": {"principalId": policy.get("principalId", ""), **policy.get("context", {})},
+                "httpMethod": method,
+                "path": raw_path,
+                "requestId": str(uuid.uuid4()),
+            },
+            "body": body,
+            "isBase64Encoded": False,
+        }
+        response = handler(event, None)
+        status = int(response.get("statusCode", 500))
+        out_headers = [
+            (str(k), str(v)) for k, v in (response.get("headers") or {}).items() if k.lower() != "content-length"
+        ]
+        resp_body = str(response.get("body", "")).encode("utf-8")
+        _log.info("control_plane method=%s path=%s template=%s status=%s", method, raw_path, template, status)
+        return status, out_headers, resp_body
+
+
+class NamespaceCompatServer:
+    """Stateless private DataZone/SSM compat listener for namespace creation.
+
+    vs-native-namespace-identity design Decision 2: the native NamespaceService
+    calls four SDK operations (SMUSClient CreateProject / CreateProjectMembership
+    / DeleteProject and boto3-ssm GetParameter). No existing component in this
+    assembly speaks those protocols, so the gap is closed here — same process,
+    a private loopback listener, zero persistence. Project ids are derived from
+    the namespace UUID itself (the only value the native flow saves is stored
+    back into the Namespaces record); the SSM value is the deployment-configured
+    service identity reference. Membership/delete answers are minimal protocol
+    confirmations, never grants of COA permissions.
+    """
+
+    _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+    def __init__(self) -> None:
+        """Bind the private loopback compat listener from the environment."""
+        self._domain = os.environ["DATAZONE_DOMAIN_ID"]
+        self._ssm_param_name = os.environ["PROJECT_ACCESS_ROLE_ARN_SSM"]
+        self._role_arn = os.environ.get(
+            "NNI_PROJECT_ACCESS_ROLE_ARN", "arn:aws:iam::000000000000:role/coa-local-project-access"
+        )
+        host = os.getenv("NNI_COMPAT_HOST", "127.0.0.1")
+        port = int(os.getenv("NNI_COMPAT_PORT", "8338"))
+        adapter = _CompatHandler
+        adapter.server_ref = self
+        self.httpd = ThreadingHTTPServer((host, port), adapter)
+        self.endpoint = f"http://{host}:{port}"
+        _log.info("namespace_compat_listening endpoint=%s", self.endpoint)
+
+    # -- operation handlers ------------------------------------------------
+
+    def create_project(self, body: dict) -> dict:
+        """CreateProject: derive the project record from the namespace UUID."""
+        self._require_domain(body)
+        name = body.get("name")
+        if not isinstance(name, str) or not self._UUID_RE.fullmatch(name):
+            raise _CompatError("ValidationException", "CreateProject name must be a namespace UUID")
+        # Project id derived from the namespace UUID: stable, restorable, and
+        # the single reference NamespaceService persists (dataZoneProjectId).
+        return {"id": name, "name": name, "domainIdentifier": self._domain}
+
+    def create_project_membership(self, body: dict) -> dict:
+        """CreateProjectMembership: validate and confirm the membership call."""
+        self._require_domain(body)
+        project = body.get("projectIdentifier")
+        if not isinstance(project, str) or not self._UUID_RE.fullmatch(project):
+            raise _CompatError("ValidationException", "projectIdentifier must be a namespace UUID")
+        user = body.get("member", {}).get("userIdentifier")
+        if not isinstance(user, str) or not user:
+            raise _CompatError("ValidationException", "member.userIdentifier is required")
+        return {}
+
+    def delete_project(self, body: dict) -> dict:
+        """DeleteProject: validate and confirm; no COA permissions change."""
+        self._require_domain(body)
+        project = body.get("identifier")
+        if not isinstance(project, str) or not self._UUID_RE.fullmatch(project):
+            raise _CompatError("ValidationException", "identifier must be a namespace UUID")
+        return {}
+
+    def get_parameter(self, body: dict) -> dict:
+        """GetParameter: answer the deployed service identity reference."""
+        name = body.get("Name")
+        if not isinstance(name, str) or not name:
+            raise _CompatError("ValidationException", "Name is required")
+        if name != self._ssm_param_name:
+            raise _CompatError("ParameterNotFound", f"Parameter {name} not found")
+        return {
+            "Parameter": {
+                "Name": name,
+                "Type": "String",
+                "Value": self._role_arn,
+                "Version": 1,
+                "ARN": f"arn:aws:ssm:us-east-1:000000000000:parameter{name.replace('/', '/path')}",
+                "LastModifiedDate": 0,
+            }
+        }
+
+    def _require_domain(self, body: dict) -> None:
+        if body.get("domainIdentifier") != self._domain:
+            raise _CompatError("ValidationException", f"unknown domainIdentifier {body.get('domainIdentifier')!r}")
+
+
+class _CompatError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class _CompatHandler(BaseHTTPRequestHandler):
+    server_ref: NamespaceCompatServer
+    protocol_version = "HTTP/1.1"
+    server_version = "coa-namespace-compat/1.0"
+
+    # SSM GetParameter arrives as AWS JSON 1.1 (X-Amz-Target header).
+    _OPERATIONS = {
+        "AmazonSSM.GetParameter": "get_parameter",
+    }
+
+    # DataZone arrives as rest-json: method + URI template carry the routing
+    # (service-2.json protocol "rest-json"); URI params merge into the payload.
+    _REST_ROUTES = (
+        ("POST", re.compile(r"^/v2/domains/([^/]+)/projects$"), "create_project", ("domainIdentifier",)),
+        (
+            "POST",
+            re.compile(r"^/v2/domains/([^/]+)/projects/([^/]+)/createMembership$"),
+            "create_project_membership",
+            ("domainIdentifier", "projectIdentifier"),
+        ),
+        (
+            "DELETE",
+            re.compile(r"^/v2/domains/([^/]+)/projects/([^/]+)$"),
+            "delete_project",
+            ("domainIdentifier", "identifier"),
+        ),
+    )
+
+    def do_POST(self) -> None:  # noqa: N802 — AWS JSON 1.1 POSTs to /, rest-json to its URIs
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length).decode("utf-8") if length else ""
+        target = self.headers.get("X-Amz-Target", "")
+        try:
+            if target:
+                operation = self._OPERATIONS.get(target)
+                if operation is None:
+                    raise _CompatError("UnknownOperationException", f"unsupported target {target}")
+                result = getattr(self.server_ref, operation)(json.loads(raw or "{}"))
+            else:
+                operation, payload = self._route_rest("POST", self.path, raw)
+                result = getattr(self.server_ref, operation)(payload)
+            self._respond(200, json.dumps(result))
+        except _CompatError as exc:
+            self._respond(
+                400,
+                json.dumps({"__type": exc.code, "message": exc.message}),
+                extra_type=exc.code,
+            )
+        except Exception:
+            _log.exception("compat_error target=%s", target)
+            self._respond(
+                500,
+                json.dumps({"__type": "InternalFailure", "message": "compat failure"}),
+                extra_type="InternalFailure",
+            )
+
+    def do_DELETE(self) -> None:  # noqa: N802 — rest-json DeleteProject
+        try:
+            operation, payload = self._route_rest("DELETE", self.path, "")
+            result = getattr(self.server_ref, operation)(payload)
+            self._respond(200, json.dumps(result))
+        except _CompatError as exc:
+            self._respond(400, json.dumps({"__type": exc.code, "message": exc.message}), extra_type=exc.code)
+        except Exception:
+            _log.exception("compat_error path=%s", self.path)
+            self._respond(
+                500,
+                json.dumps({"__type": "InternalFailure", "message": "compat failure"}),
+                extra_type="InternalFailure",
+            )
+
+    def _route_rest(self, method: str, raw_path: str, raw: str) -> tuple[str, dict]:
+        path = raw_path.split("?", 1)[0]
+        body = json.loads(raw) if raw else {}
+        for route_method, pattern, operation, uri_params in self._REST_ROUTES:
+            if route_method != method:
+                continue
+            match = pattern.fullmatch(path)
+            if match:
+                payload = dict(body)
+                for name, value in zip(uri_params, match.groups(), strict=False):
+                    payload[name] = value
+                return operation, payload
+        raise _CompatError("UnknownOperationException", f"unsupported {method} {path}")
+
+    def _respond(self, status: int, body: str, extra_type: str | None = None) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", "application/x-amz-json-1.1")
+        if extra_type:
+            self.send_header("x-amzn-ErrorType", extra_type)
+        self.send_header("Content-Length", str(len(body.encode())))
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A002
+        _log.debug("compat %s", format % args)
+
+
+def build_authorizer_event(
+    method: str, raw_path: str, headers: dict[str, str], template: str, raw_params: dict[str, str]
+) -> dict:
+    """Build the REQUEST authorizer event for one request.
+
+    PathParameters arrive decoded (API Gateway hands the authorizer the
+    resolved path values), headers lowercased.
+    """
+    return {
+        "type": "REQUEST",
+        "methodArn": f"{ARN_PREFIX}/{method}{raw_path}",
+        "headers": dict(headers),
+        "httpMethod": method,
+        "resource": template,
+        "pathParameters": {k: unquote(v) for k, v in raw_params.items()},
+    }
+
+
 class ApiGatewayEventAdapter:
     """HTTP -> native Lambda events -> native handlers -> HTTP."""
 
-    def __init__(self) -> None:
-        """Build the ontology route table from the native proxy map."""
+    def __init__(self, control_plane: ControlPlaneRoutes | None = None) -> None:
+        """Build the ontology route table and bind the optional control-plane group."""
         # Native proxy routes are the entry's route table. Sorted by descending
         # segment count so a more specific template always wins a tie between
         # templates of the same length (e.g. ``/rules/dry-run`` vs ``/{ruleId}``).
         templates = set(native_proxy._PATH_MAP) | {_SYSTEM_HEALTH}
         self._templates = sorted(templates, key=lambda t: (-t.count("/"), t))
-        _log.info("route_table_loaded routes=%s", len(self._templates))
+        self._control_plane = control_plane
+        _log.info("route_table_loaded routes=%s control_plane=%s", len(self._templates), control_plane is not None)
 
     # -- routing -----------------------------------------------------------
 
@@ -134,19 +517,8 @@ class ApiGatewayEventAdapter:
     def build_authorizer_event(
         self, method: str, raw_path: str, headers: dict[str, str], template: str, raw_params: dict[str, str]
     ) -> dict:
-        """Build the REQUEST authorizer event for one request.
-
-        PathParameters arrive decoded (API Gateway hands the authorizer the
-        resolved path values), headers lowercased.
-        """
-        return {
-            "type": "REQUEST",
-            "methodArn": f"{ARN_PREFIX}/{method}{raw_path}",
-            "headers": dict(headers),
-            "httpMethod": method,
-            "resource": template,
-            "pathParameters": {k: unquote(v) for k, v in raw_params.items()},
-        }
+        """Delegate to the module-level REQUEST authorizer event builder."""
+        return build_authorizer_event(method, raw_path, headers, template, raw_params)
 
     def build_proxy_event(
         self,
@@ -159,11 +531,9 @@ class ApiGatewayEventAdapter:
         raw_params: dict[str, str],
         auth_context: dict,
     ) -> dict:
-        """Build the Lambda proxy event for one request.
-
-        Lambda proxy event: pathParameters stay percent-encoded (the proxy's
-        _forward documents and depends on this), headers lowercased.
-        """
+        """Build the Lambda proxy event for one request."""
+        # Lambda proxy event: pathParameters stay percent-encoded (the proxy's
+        # _forward documents and depends on this), headers lowercased.
         params = {k: v for k, v in parse_qsl(query, keep_blank_values=True)}
         return {
             "resource": template,
@@ -201,6 +571,16 @@ class ApiGatewayEventAdapter:
                 json.dumps({"ok": True, "engineEndpoint": native_proxy.ENDPOINT}).encode(),
             )
 
+        # Control-plane group (vs-native-namespace-identity), when enabled:
+        # its templates never overlap the ontology map (deeper literal paths).
+        if self._control_plane is not None:
+            cp_match = self._control_plane.match(raw_path)
+            if cp_match is not None:
+                template, raw_params = cp_match
+                if method == "OPTIONS" and "origin" in headers and "access-control-request-method" in headers:
+                    return self._control_plane.preflight_response(template)
+                return self._control_plane.dispatch(method, raw_path, query, headers, body, template, raw_params)
+
         matched = self.match(raw_path)
         if matched is None:
             _log.info("no_route method=%s path=%s", method, raw_path)
@@ -231,7 +611,13 @@ class ApiGatewayEventAdapter:
 
 
 def _json_headers() -> list[tuple[str, str]]:
-    return [("Content-Type", "application/json")]
+    headers = [("Content-Type", "application/json")]
+    allowed_origin = os.environ.get("ALLOWED_ORIGIN")
+    if allowed_origin:
+        # Native DEFAULT_4XX/5XX gateway responses carry the deployment's
+        # allowedOrigin, so a browser can read an authorizer deny's body.
+        headers.append(("Access-Control-Allow-Origin", allowed_origin))
+    return headers
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -275,7 +661,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    """Validate required environment and serve the ontology entry."""
+    """Validate required environment, bind optional groups, and serve the entry."""
     missing = [
         var
         for var in (
@@ -290,15 +676,39 @@ def main() -> None:
     ]
     if missing:
         raise SystemExit(f"api_entry: missing required environment: {', '.join(missing)}")
-    adapter = ApiGatewayEventAdapter()
+
+    compat: NamespaceCompatServer | None = None
+    control_plane: ControlPlaneRoutes | None = None
+    if os.getenv("CONTROL_PLANE_ROUTES", "").lower() in {"1", "true", "yes"}:
+        cp_missing = [
+            var
+            for var in (
+                "ALLOWED_ORIGIN",
+                "NAMESPACES_TABLE",
+                "ROLES_TABLE",
+                "RESOURCE_ROLE_MAPPINGS_TABLE",
+                "DATAZONE_DOMAIN_ID",
+                "PROJECT_ACCESS_ROLE_ARN_SSM",
+            )
+            if not os.getenv(var)
+        ]
+        if cp_missing:
+            raise SystemExit(f"api_entry: control-plane routes require environment: {', '.join(cp_missing)}")
+        control_plane = ControlPlaneRoutes()
+        compat = NamespaceCompatServer()
+        # The compat listener runs beside the entry's own accept loop.
+        threading.Thread(target=compat.httpd.serve_forever, name="namespace-compat", daemon=True).start()
+
+    adapter = ApiGatewayEventAdapter(control_plane)
     _Handler.adapter = adapter
     server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), _Handler)
     _log.info(
-        "api_entry_listening host=%s port=%s engine=%s issuer=%s",
+        "api_entry_listening host=%s port=%s engine=%s issuer=%s compat=%s",
         LISTEN_HOST,
         LISTEN_PORT,
         native_proxy.ENDPOINT,
         os.getenv("JWKS_ISSUER", ""),
+        compat.endpoint if compat else "disabled",
     )
     server.serve_forever()
 

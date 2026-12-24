@@ -241,6 +241,31 @@ EXTENDDB_ENV=(
   AWS_ENDPOINT_URL_DYNAMODB="${VS_ONTO_ENGINE_DDB_ENDPOINT:-http://127.0.0.1:18080}"
 )
 
+# vs-native-namespace-identity control-plane group (its task 2.1): OFF by
+# default — without VS_ONTO_ENGINE_CP_ROUTES=1 the entry is the ontology-only
+# assembly. When enabled it binds the native namespace/roles/grants routes,
+# and the entry process serves the stateless DataZone/SSM compat listener on
+# 8338 that native namespace creation needs (AWS_ENDPOINT_URL_DATAZONE/SSM).
+if [ "${VS_ONTO_ENGINE_CP_ROUTES:-}" = "1" ]; then
+  CP_ENV=(
+    CONTROL_PLANE_ROUTES=1
+    ALLOWED_ORIGIN="${VS_ONTO_ENGINE_CP_ORIGIN:-http://127.0.0.1:5173}"
+    NAMESPACES_TABLE=vs-onto-engine-local-namespaces
+    ROLES_TABLE=vs-onto-engine-local-roles
+    RESOURCE_ROLE_MAPPINGS_TABLE=vs-onto-engine-local-rrm
+    IDEMPOTENCY_TABLE=vs-onto-engine-local-idempotency
+    DATAZONE_DOMAIN_ID="${VS_ONTO_ENGINE_DATAZONE_DOMAIN:-coa-local-domain}"
+    PROJECT_ACCESS_ROLE_ARN_SSM="/coa-local/namespace/project-access-role-arn"
+    NNI_PROJECT_ACCESS_ROLE_ARN="arn:aws:iam::000000000000:role/coa-local-project-access"
+    RESOURCE_PREFIX="${VS_ONTO_ENGINE_RESOURCE_PREFIX:-vs-onto-engine-local-}"
+    AWS_ENDPOINT_URL_DATAZONE="http://127.0.0.1:8338"
+    AWS_ENDPOINT_URL_SSM="http://127.0.0.1:8338"
+    NNI_COMPAT_PORT=8338
+  )
+else
+  CP_ENV=()
+fi
+
 cmd_authz_seed() {
   # tasks 1.3/1.4 configuration step: native authorization tables on ExtendDB
   # + Keycloak fixtures, verified via PrincipalIndex read-back.
@@ -250,6 +275,18 @@ cmd_authz_seed() {
   COA_ONTO_LOCAL_TEST_PASSWORD="$COA_ONTO_LOCAL_TEST_PASSWORD" \
   COA_VS_ONTO_ENGINE_STATE="$STATE_DIR" \
   uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/seed_authz.py"
+}
+
+cmd_cp_seed() {
+  # vs-native-namespace-identity task 1.2: on top of authz-seed, verify the
+  # native role layout, upsert the initial platform-admin grant and create the
+  # coa-native-web Keycloak client + three dedicated users. Roles/namespaces/
+  # grants beyond the admin bootstrap stay native-UI-created.
+  env "${EXTENDDB_ENV[@]}" \
+  COA_KEYCLOAK_BASE="http://127.0.0.1:8081" \
+  COA_NNI_WEB_ORIGIN="${COA_NNI_WEB_ORIGIN:-http://127.0.0.1:5173}" \
+  COA_NNI_TEST_PASSWORD="${COA_NNI_TEST_PASSWORD:-$COA_ONTO_LOCAL_TEST_PASSWORD}" \
+  uv run python "$REPO_ROOT/scripts/vs-native-namespace-identity/seed_control_plane.py"
 }
 
 cmd_authz_env() {
@@ -316,6 +353,10 @@ cmd_entry() {
   # The ApiGatewayEventAdapter: local HTTP -> native authorizer + proxy
   # handlers (same process) -> Engine. Foreground on purpose: Ctrl-C is the
   # operator's stop, no daemon to clean up.
+  # vs-native-namespace-identity: pass VS_ONTO_ENGINE_CP_ROUTES=1 to also bind
+  # the native control-plane route group (namespaces/roles/grants/principals)
+  # and the in-process DataZone/SSM compat listener. Without it the entry is
+  # byte-for-byte the ontology-only assembly.
   env "${EXTENDDB_ENV[@]}" \
   JWKS_ISSUER="http://127.0.0.1:8081/realms/coa-local-test" \
   JWKS_URI="http://127.0.0.1:8081/realms/coa-local-test/protocol/openid-connect/certs" \
@@ -329,8 +370,9 @@ cmd_entry() {
   ONTOLOGY_ENGINE_ENDPOINT="http://127.0.0.1:$ENGINE_PORT" \
   API_ENTRY_HOST=127.0.0.1 \
   API_ENTRY_PORT="$ENTRY_PORT" \
-  ROLES_CACHE_TTL_SECONDS=1 \
+  ROLES_CACHE_TTL_SECONDS="${VS_ONTO_ENGINE_ROLES_CACHE_TTL:-1}" \
   LOG_LEVEL=INFO \
+  ${CP_ENV[@]:+"${CP_ENV[@]}"} \
   uv run python "$DEPLOY_DIR/api_entry.py"
 }
 
@@ -455,6 +497,7 @@ case "${1:-}" in
   status) cmd_status ;;
   env) cmd_env ;;
   authz-seed) cmd_authz_seed ;;
+  cp-seed) cmd_cp_seed ;;
   authz-env) cmd_authz_env ;;
   engine) cmd_engine ;;
   entry) cmd_entry ;;
@@ -467,5 +510,5 @@ case "${1:-}" in
   storage-cases) cmd_storage_cases ;;
   events-cases) cmd_events_cases ;;
   vector-cases) cmd_vector_cases ;;
-  *) fail "usage: vs-onto-engine-local.sh <up [--vector]|down|status|env|authz-seed|authz-env|engine|entry|api-cases|dynamo-cases|storage-cases|events-cases|vector-cases>" ;;
+  *) fail "usage: vs-onto-engine-local.sh <up [--vector]|down|status|env|authz-seed|cp-seed|authz-env|engine|entry|api-cases|dynamo-cases|storage-cases|events-cases|vector-cases>" ;;
 esac

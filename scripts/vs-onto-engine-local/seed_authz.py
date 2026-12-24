@@ -176,7 +176,54 @@ def ensure_tables() -> dict:
             log(f"table {name} exists")
     for name in (RRM_TABLE, ROLES_TABLE, NAMESPACES_TABLE):
         _wait_active(client, name)
+    _ensure_namespaces_name_index(client)
     return {"rrm": RRM_TABLE, "roles": ROLES_TABLE, "namespaces": NAMESPACES_TABLE}
+
+
+def _ensure_namespaces_name_index(client) -> None:
+    """Add the native Namespaces NameByIndex GSI + ttl attribute when absent.
+
+    Native layout (infra/lib/stacks/services/namespace-stack.ts): NameByIndex
+    on ``name`` (HASH, ALL projection) backs the create-time name-availability
+    check and the NS_NAME# reservation conditional writes; ``ttl`` expires the
+    PENDING reservations. ExtendDB supports UpdateTable GSI creation and TTL
+    enable on an existing table (probed on an isolated table before use).
+    """
+    table = client.describe_table(TableName=NAMESPACES_TABLE)["Table"]
+    indexes = {g["IndexName"] for g in table.get("GlobalSecondaryIndexes", [])}
+    if "NameByIndex" not in indexes:
+        client.update_table(
+            TableName=NAMESPACES_TABLE,
+            AttributeDefinitions=[{"AttributeName": "name", "AttributeType": "S"}],
+            GlobalSecondaryIndexUpdates=[
+                {
+                    "Create": {
+                        "IndexName": "NameByIndex",
+                        "KeySchema": [{"AttributeName": "name", "KeyType": "HASH"}],
+                        "Projection": {"ProjectionType": "ALL"},
+                    }
+                }
+            ],
+        )
+        deadline = time.monotonic() + 60
+        while any(
+            g.get("IndexStatus", "ACTIVE") != "ACTIVE"
+            for g in client.describe_table(TableName=NAMESPACES_TABLE)["Table"].get("GlobalSecondaryIndexes", [])
+        ):
+            if time.monotonic() > deadline:
+                raise SystemExit("NameByIndex GSI not ACTIVE in time")
+            time.sleep(0.5)
+        log("namespaces table NameByIndex GSI created")
+    else:
+        log("namespaces table NameByIndex GSI exists")
+    ttl = client.describe_time_to_live(TableName=NAMESPACES_TABLE).get("TimeToLiveDescription", {})
+    if ttl.get("TimeToLiveStatus") != "ENABLED":
+        client.update_time_to_live(
+            TableName=NAMESPACES_TABLE, TimeToLiveSpecification={"Enabled": True, "AttributeName": "ttl"}
+        )
+        log("namespaces table ttl enabled")
+    else:
+        log("namespaces table ttl already enabled")
 
 
 def seed_roles() -> int:
