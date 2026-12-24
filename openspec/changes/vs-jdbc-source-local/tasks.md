@@ -28,7 +28,7 @@
 ## 5. 表评审与本地数据目录
 
 - [x] 5.1 验证表列表、详情、评审与元数据更新操作在本机可用并持久化：评审通过的表计入已批准表数，重启入口后读回一致，跨域读取被拒绝，验证方式为扩展 `case_sources_api.py` 通过
-- [ ] 5.2 实现 `deploy/vs-onto-engine-local/data_catalog_endpoint.py`，从 sources 表读取已批准的表并转换为引擎目录结构，单元测试覆盖表筛选、列与键映射、空目录与数据源缺失，验证方式为 `tests/unit/test_vs_onto_engine_local_data_catalog.py` 通过
+- [x] 5.2 实现 `deploy/vs-onto-engine-local/data_catalog_endpoint.py`，从 sources 表读取已批准的表并转换为引擎目录结构，单元测试覆盖表筛选、列与键映射、空目录与数据源缺失，验证方式为 `tests/unit/test_vs_onto_engine_local_data_catalog.py` 通过
 - [ ] 5.3 在启动脚本增加数据目录端点启动项，并为 `engine` 命令配置 `DATA_CATALOG_URL` 指向该端点，验证方式为 `curl http://127.0.0.1:<port>/api/v1/catalogs/<sourceId>` 返回已批准表，撤销评审后下一次读取不再包含该表
 
 ## 6. 端到端验收与文档
