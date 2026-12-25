@@ -512,6 +512,17 @@ cmd_engine() {
   # opensearch_neptune backend), pointed at this stack's compatible services.
   # Fails fast at startup when a dependency is missing (build_stores runs on
   # import), matching the native readiness behavior.
+  # vs-console-induce-prefix-reuse: VS_ONTO_ENGINE_PREFIX_BINDING=1 serves the
+  # same native app through ontology_prefix_bootstrap.py, which injects the
+  # dispatch/accept prefix guards into the native modules BEFORE the app is
+  # imported, then runs uvicorn on it. Without the flag the native command is
+  # unchanged (the bootstrap module is never imported).
+  local prefix_binding_env=()
+  local engine_target=(uvicorn coa_ontology.main:app --host 127.0.0.1 --port "$ENGINE_PORT")
+  if [ "${VS_ONTO_ENGINE_PREFIX_BINDING:-0}" = "1" ]; then
+    prefix_binding_env=(ENGINE_PORT="$ENGINE_PORT" UVICORN_LOG_LEVEL=INFO)
+    engine_target=(python "$DEPLOY_DIR/ontology_prefix_bootstrap.py")
+  fi
   env "${EXTENDDB_ENV[@]}" \
   DYNAMODB_TABLE=vs-onto-engine-local-ontology \
   DYNAMODB_REGION=us-east-1 \
@@ -535,7 +546,8 @@ cmd_engine() {
   OSS_INSECURE=true \
   LOG_LEVEL=INFO \
   ${CATALOG_ENV[@]:+"${CATALOG_ENV[@]}"} \
-  uv run uvicorn coa_ontology.main:app --host 127.0.0.1 --port "$ENGINE_PORT"
+  ${prefix_binding_env[@]:+"${prefix_binding_env[@]}"} \
+  uv run "${engine_target[@]}"
 }
 
 cmd_entry() {
@@ -556,6 +568,12 @@ cmd_entry() {
   # vs-local-inducible-source-projection: VS_ONTO_ENGINE_INDUCIBLE_PROJECTION=1
   # projects fully table-reviewed PENDING_REVIEW database sources as APPROVED
   # in the sources LIST response (read-only; needs SOURCES_ROUTES=1).
+  # vs-console-induce-prefix-reuse: VS_ONTO_ENGINE_PREFIX_BINDING=1 also binds
+  # the ontology-prefix route group (GET/PUT namespace prefix confirmation +
+  # the induce-dialog read) and passes the engine table for the pre-confirm
+  # checks. The same flag must be set when starting `engine`, whose bootstrap
+  # then injects the engine-side guards — the entry cannot see the engine's
+  # process env, so the script couples the two halves by construction.
   local credential_alias_env=()
   if [ "${VS_ONTO_ENGINE_CREDENTIAL_ALIAS:-0}" = "1" ]; then
     credential_alias_env=(CREDENTIAL_ALIAS=1)
@@ -563,6 +581,14 @@ cmd_entry() {
   local inducible_projection_env=()
   if [ "${VS_ONTO_ENGINE_INDUCIBLE_PROJECTION:-0}" = "1" ]; then
     inducible_projection_env=(INDUCIBLE_PROJECTION=1)
+  fi
+  local prefix_routes_env=()
+  if [ "${VS_ONTO_ENGINE_PREFIX_BINDING:-0}" = "1" ]; then
+    prefix_routes_env=(
+      ONTOLOGY_PREFIX_ROUTES=1
+      NAMESPACES_TABLE=vs-onto-engine-local-namespaces
+      DYNAMODB_TABLE=vs-onto-engine-local-ontology
+    )
   fi
   env "${EXTENDDB_ENV[@]}" \
   JWKS_ISSUER="http://127.0.0.1:8081/realms/coa-local-test" \
@@ -585,6 +611,7 @@ cmd_entry() {
   ${SOURCES_ENV[@]:+"${SOURCES_ENV[@]}"} \
   ${credential_alias_env[@]:+"${credential_alias_env[@]}"} \
   ${inducible_projection_env[@]:+"${inducible_projection_env[@]}"} \
+  ${prefix_routes_env[@]:+"${prefix_routes_env[@]}"} \
   ${BULK_REVIEW_ENV[@]:+"${BULK_REVIEW_ENV[@]}"} \
   uv run python "$DEPLOY_DIR/api_entry.py"
 }

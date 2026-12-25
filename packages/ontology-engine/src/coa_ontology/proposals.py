@@ -28,7 +28,7 @@ import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from threading import Thread
 from typing import TYPE_CHECKING, Annotated, Any, Self
@@ -64,6 +64,14 @@ if TYPE_CHECKING:
 _log = logging.getLogger("proposals.accept")
 
 router = APIRouter()
+
+# Dispatch guard injected by the self-hosted assembly (see
+# deploy/vs-onto-engine-local/ontology_prefix_bootstrap.py, change
+# vs-console-induce-prefix-reuse design D4). Called with (namespace, proposal
+# ontology_id, resolved target ontology_id) AFTER the target is resolved but
+# BEFORE any accept write; raises HTTPException(409/503) on conflict. None
+# keeps the native behavior byte-identical.
+_prefix_binding_guard: Callable[[str, str, str], None] | None = None
 
 # Proposal statuses come from the Smithy-generated ProposalStatus enum — the API
 # contract in models/ontology-induction.smithy is the single source of truth, so
@@ -1791,6 +1799,13 @@ def accept_proposal(
     not_induced = version_deploy.non_induced_target(target_ontology_id, target_row)
     if not_induced:
         raise HTTPException(409, f"{not_induced}; accept into the namespace's induced ontology instead.")
+
+    # Extension seam: the injected guard checks both the proposal's induction
+    # prefix and the final accept target against the namespace's confirmed
+    # binding before any write — a stale proposal under another prefix and an
+    # explicit merge naming another target are conflicts here.
+    if _prefix_binding_guard is not None:
+        _prefix_binding_guard(namespace, str(item.get("ontology_id", "")), target_ontology_id)
 
     # Guard: enforce one ontology per namespace (the product invariant — the UI
     # induces every source under a namespace-derived prefix, so all sources in a

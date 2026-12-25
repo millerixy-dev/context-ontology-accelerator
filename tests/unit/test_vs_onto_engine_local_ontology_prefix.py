@@ -741,3 +741,29 @@ class TestEngineGuards:
         with pytest.raises(Exception) as excinfo:  # noqa: PT011
             _binding.accept_guard(NS, PREFIX, PREFIX)
         assert excinfo.value.status_code == 503
+
+
+# ── 2.3 assembly wiring ───────────────────────────────────────────────────────
+
+
+class TestAssemblyWiring:
+    def test_bootstrap_injects_exactly_the_two_guards(self, prefix_env, monkeypatch):
+        from coa_ontology import induce_catalog, proposals
+
+        monkeypatch.setattr(induce_catalog, "_prefix_binding_guard", None)
+        monkeypatch.setattr(proposals, "_prefix_binding_guard", None)
+        _binding.inject_engine_guard()
+        assert induce_catalog._prefix_binding_guard is _binding.dispatch_guard
+        assert proposals._prefix_binding_guard is _binding.accept_guard
+
+    def test_bootstrap_missing_env_fails_startup(self, monkeypatch):
+        monkeypatch.delenv("NAMESPACES_TABLE", raising=False)
+        monkeypatch.delenv("AWS_REGION", raising=False)
+        with pytest.raises(SystemExit, match="missing environment"):
+            _binding.inject_engine_guard()
+
+    def test_script_couples_engine_and_entry_to_one_flag(self):
+        script = _SCRIPT.read_text()
+        assert "VS_ONTO_ENGINE_PREFIX_BINDING" in script
+        assert "ontology_prefix_bootstrap.py" in script
+        assert "ONTOLOGY_PREFIX_ROUTES=1" in script

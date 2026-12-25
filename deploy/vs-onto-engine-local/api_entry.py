@@ -1055,6 +1055,16 @@ def main() -> None:
             raise SystemExit(f"api_entry: sources routes require environment: {', '.join(sources_missing)}")
         route_groups.append(SourceRoutes())
 
+    if os.getenv("ONTOLOGY_PREFIX_ROUTES", "").lower() in {"1", "true", "yes"}:
+        from ontology_prefix_routes import OntologyPrefixRoutes
+
+        prefix_missing = [
+            var for var in ("ALLOWED_ORIGIN", "NAMESPACES_TABLE", "DYNAMODB_TABLE", "AWS_REGION") if not os.getenv(var)
+        ]
+        if prefix_missing:
+            raise SystemExit(f"api_entry: ontology prefix routes require environment: {', '.join(prefix_missing)}")
+        route_groups.append(OntologyPrefixRoutes())
+
     adapter = ApiGatewayEventAdapter(route_groups)
     _Handler.adapter = adapter
     server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), _Handler)

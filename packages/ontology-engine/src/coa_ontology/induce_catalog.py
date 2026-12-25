@@ -1202,6 +1202,14 @@ _build_pipeline = None
 _schemas_mod: Any = None  # injected by main.py at startup; import-time cycle avoidance
 _catalog_table_cls = None
 
+# Dispatch guard injected by the self-hosted assembly (see
+# deploy/vs-onto-engine-local/ontology_prefix_bootstrap.py, change
+# vs-console-induce-prefix-reuse design D4). Called with (namespace, normalized
+# requested prefix) BEFORE any strategy dispatch or side effect; returns the
+# persisted prefix to run with, or raises HTTPException(409/503). None keeps
+# the native behavior byte-identical.
+_prefix_binding_guard: Callable[[str, str], str] | None = None
+
 
 # The one strategy that does not induce from datasource tables.
 _UNSTRUCTURED_STRATEGY = "unstructured_lexical_graph"
@@ -1260,6 +1268,14 @@ def start_induction(body: WorkbenchInductionRequest, request: Request, namespace
     # Any other strategy would silently ignore the bridge options.
     if body.bridge_options is not None and body.strategy != "bridge_to_tables":
         raise HTTPException(400, "bridge_options applies only to strategy 'bridge_to_tables'")
+
+    # Extension seam: the injected guard validates the confirmed namespace
+    # prefix before the lock, job record, proposal stub or worker below — an
+    # unconfirmed namespace or a mismatched legacy value never produces a side
+    # effect. The persisted value replaces the request's copy so every
+    # strategy (bridge included) runs on it.
+    if _prefix_binding_guard is not None:
+        body.ontology_uri_prefix = _prefix_binding_guard(namespace, body.ontology_uri_prefix)
 
     # Bridge run over the accepted ontology: a polled job that ends in a pending proposal.
     if body.strategy == "bridge_to_tables":
