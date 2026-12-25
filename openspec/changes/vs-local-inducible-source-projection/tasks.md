@@ -12,9 +12,9 @@
 
 ## 3. 集成验收与关闭扩展
 
-- [ ] 3.1 集成测试验证投影后源行与 `GET /namespaces/{namespaceId}/sources/{sourceId}` 详情仍为 `PENDING_REVIEW`、`data_catalog_endpoint.py` 与 `POST /induce` 行为不变、跨 Namespace 请求返回原生 403 且不执行投影
-- [ ] 3.2 浏览器核对源列表页（`SourceList.tsx` 状态列与筛选计数）与命名空间页（`GetNamespace.tsx` 数据源表格）对已投影数据源显示 `APPROVED`，进入详情页显示 `PENDING_REVIEW`；Induce Ontology 弹窗可选中该数据源并点击 Start induction，断言提案类与 `data_catalog_endpoint.py` 返回的已批准表一一对应且不使用 `-mock` 夹具；证据落盘到既有证据目录
-- [ ] 3.3 关闭扩展验收：取消 `VS_ONTO_ENGINE_INDUCIBLE_PROJECTION` 重启 entry 后列表恢复原生 `PENDING_REVIEW`，已写入数据源与评审记录保留；重新开启后符合条件的数据源再次投影为 `APPROVED`
+- [x] 3.1 集成测试验证投影后源行与 `GET /namespaces/{namespaceId}/sources/{sourceId}` 详情仍为 `PENDING_REVIEW`、`data_catalog_endpoint.py` 与 `POST /induce` 行为不变、跨 Namespace 请求返回原生 403 且不执行投影
+- [x] 3.2 浏览器核对源列表页（`SourceList.tsx` 状态列与筛选计数）与命名空间页（`GetNamespace.tsx` 数据源表格）对已投影数据源显示 `APPROVED`，进入详情页显示 `PENDING_REVIEW`；Induce Ontology 弹窗可选中该数据源并点击 Start induction，断言提案类与 `data_catalog_endpoint.py` 返回的已批准表一一对应且不使用 `-mock` 夹具；证据落盘到既有证据目录
+- [x] 3.3 关闭扩展验收：取消 `VS_ONTO_ENGINE_INDUCIBLE_PROJECTION` 重启 entry 后列表恢复原生 `PENDING_REVIEW`，已写入数据源与评审记录保留；重新开启后符合条件的数据源再次投影为 `APPROVED`
 
 ## Workflow follow-up
 
