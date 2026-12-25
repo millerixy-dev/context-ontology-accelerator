@@ -64,7 +64,7 @@ curl -s http://127.0.0.1:8001/readiness         # graph/vector/embeddings 应为
 
 ## JDBC 数据源自托管接入（vs-jdbc-source-local）
 
-本装配把原生控制台的 JDBC 向导接到本机 PostgreSQL 与自托管协议兼容服务：原生 Web、Smithy 契约、`packages/sources` 与 `packages/ontology-engine` 源码零改动，扩展全部位于 `deploy/vs-onto-engine-local/` 与启动脚本。设计、扩展点与开闭原则核对见 [归档设计文档](../../openspec/changes/archive/2026-12-25-vs-jdbc-source-local/design.md)，能力规格见 [local-jdbc-source](../../openspec/specs/local-jdbc-source/spec.md)、[local-source-catalog](../../openspec/specs/local-source-catalog/spec.md)、[local-credential-alias](../../openspec/specs/local-credential-alias/spec.md)、[local-bulk-review](../../openspec/specs/local-bulk-review/spec.md) 与 [local-inducible-source-projection（EP-7 变更规格）](../../openspec/changes/vs-local-inducible-source-projection/specs/local-inducible-source-projection/spec.md)。
+本装配把原生控制台的 JDBC 向导接到本机 PostgreSQL 与自托管协议兼容服务：原生 Web、Smithy 契约、`packages/sources` 与 `packages/ontology-engine` 源码零改动，扩展全部位于 `deploy/vs-onto-engine-local/` 与启动脚本。设计、扩展点与开闭原则核对见 [归档设计文档](../../openspec/changes/archive/2026-12-25-vs-jdbc-source-local/design.md)，能力规格见 [local-jdbc-source](../../openspec/specs/local-jdbc-source/spec.md)、[local-source-catalog](../../openspec/specs/local-source-catalog/spec.md)、[local-credential-alias](../../openspec/specs/local-credential-alias/spec.md)、[local-bulk-review](../../openspec/specs/local-bulk-review/spec.md) 与 [local-inducible-source-projection](../../openspec/specs/local-inducible-source-projection/spec.md)（EP-7 能力规格）。
 
 ### 新增组件与端口
 
