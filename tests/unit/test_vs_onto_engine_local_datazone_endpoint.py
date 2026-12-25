@@ -425,3 +425,32 @@ def test_self_check_passes_and_cleans_up(monkeypatch: pytest.MonkeyPatch) -> Non
             {"owningProjectIdentifier": str(uuid.UUID(int=0)), "searchText": "selfcheck", "maxResults": 10}
         )
         assert leftover["items"] == []
+
+
+def test_search_walks_every_dynamodb_scan_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A single 1 MB DynamoDB scan page must not hide assets from bulk review."""
+    with mock_aws():
+        store = _mod.AssetStore(None, ASSETS_TABLE)
+        store.ensure_table()
+        first = {"assetId": "a1", "domainId": DOMAIN, "projectId": NS_A, "name": f"DS#{SRC}:{DB}.t1"}
+        second = {"assetId": "a2", "domainId": DOMAIN, "projectId": NS_A, "name": f"DS#{SRC}:{DB}.t2"}
+        calls: list[dict] = []
+
+        def fake_scan(**kwargs):
+            calls.append(dict(kwargs))
+            if "ExclusiveStartKey" not in kwargs:
+                return {"Items": [first], "LastEvaluatedKey": {"assetId": "a1"}}
+            return {"Items": [second]}
+
+        monkeypatch.setattr(store._table, "scan", fake_scan)
+        result = store.search(
+            {
+                "domainIdentifier": DOMAIN,
+                "owningProjectIdentifier": NS_A,
+                "searchText": f"DS#{SRC}:",
+                "maxResults": 50,
+            }
+        )
+        assert [item["assetItem"]["name"] for item in result["items"]] == [first["name"], second["name"]]
+        assert calls[0].get("ConsistentRead") is True
+        assert calls[1]["ExclusiveStartKey"] == {"assetId": "a1"}

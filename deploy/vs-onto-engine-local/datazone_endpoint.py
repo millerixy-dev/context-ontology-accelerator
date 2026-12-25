@@ -244,8 +244,15 @@ class AssetStore:
         search_in = [entry.get("attribute") for entry in (payload.get("searchIn") or []) if isinstance(entry, dict)]
         include_forms = "FORMS" in (payload.get("additionalAttributes") or [])
         with self._lock:
-            response = self._table.scan()
-            items = list(response.get("Items", []))
+            items: list[dict] = []
+            scan_kwargs: dict = {"ConsistentRead": True}
+            while True:
+                response = self._table.scan(**scan_kwargs)
+                items.extend(response.get("Items", []))
+                last_key = response.get("LastEvaluatedKey")
+                if not last_key:
+                    break
+                scan_kwargs["ExclusiveStartKey"] = last_key
         matched = []
         for item in items:
             if domain and item.get("domainId", "") != domain:

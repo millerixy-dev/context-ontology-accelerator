@@ -77,11 +77,16 @@ def bare_datasource_id(value: str) -> str:
 def find_source_row(sources, datasource_id: str) -> dict | None:
     """The unified sources row for a bare id: PK=NS#{ns}, SK=SRC#{id}."""
     bare = bare_datasource_id(datasource_id)
-    response = sources.scan()
-    for item in response.get("Items", []):
-        if str(item.get("SK", "")) == f"SRC#{bare}":
-            return item
-    return None
+    scan_kwargs: dict = {"ConsistentRead": True}
+    while True:
+        response = sources.scan(**scan_kwargs)
+        for item in response.get("Items", []):
+            if str(item.get("SK", "")) == f"SRC#{bare}":
+                return item
+        last_key = response.get("LastEvaluatedKey")
+        if not last_key:
+            return None
+        scan_kwargs["ExclusiveStartKey"] = last_key
 
 
 def project_id_for(namespaces, namespace_id: str) -> str | None:

@@ -80,6 +80,7 @@ PG_PORT="${VS_ONTO_ENGINE_PG_PORT:-15432}"
 SECRETS_PORT="${VS_ONTO_ENGINE_SECRETS_PORT:-8339}"
 DATAZONE_PORT="${VS_ONTO_ENGINE_DATAZONE_PORT:-8340}"
 CATALOG_PORT="${VS_ONTO_ENGINE_CATALOG_PORT:-8341}"
+SQS_PORT="${VS_ONTO_ENGINE_SQS_PORT:-8342}"
 PYTHON="${VS_ONTO_ENGINE_PYTHON:-$REPO_ROOT/.venv/bin/python}"
 [ -x "$PYTHON" ] || PYTHON=python3
 
@@ -438,6 +439,21 @@ else
   CATALOG_ENV=()
 fi
 
+# vs-jdbc-bulk-review: OFF by default — without VS_ONTO_ENGINE_BULK_REVIEW=1 the
+# entry keeps REVIEW_QUEUE_URL unset (native 500 on Approve/Reject source). When
+# enabled the entry publishes to a loopback SQS-compatible queue on 8342, and
+# the bulk-review-worker command runs the UNMODIFIED native bulk review handler.
+BULK_REVIEW_QUEUE_URL="http://127.0.0.1:$SQS_PORT/000000000000/vs-onto-engine-local-bulk-review"
+BULK_REVIEW_SQS_ENDPOINT="http://127.0.0.1:$SQS_PORT"
+if [ "${VS_ONTO_ENGINE_BULK_REVIEW:-0}" = "1" ]; then
+  BULK_REVIEW_ENV=(
+    REVIEW_QUEUE_URL="$BULK_REVIEW_QUEUE_URL"
+    AWS_ENDPOINT_URL_SQS="$BULK_REVIEW_SQS_ENDPOINT"
+  )
+else
+  BULK_REVIEW_ENV=()
+fi
+
 cmd_authz_seed() {
   # tasks 1.3/1.4 configuration step: native authorization tables on ExtendDB
   # + Keycloak fixtures, verified via PrincipalIndex read-back.
@@ -535,6 +551,8 @@ cmd_entry() {
   # the create path needs the secrets endpoint started first (secrets).
   # vs-jdbc-credential-alias: VS_ONTO_ENGINE_CREDENTIAL_ALIAS=1 enables blank
   # or short JDBC credential completion from the local credentials file.
+  # vs-jdbc-bulk-review: VS_ONTO_ENGINE_BULK_REVIEW=1 points the native bulk
+  # review enqueue at the loopback SQS-compatible endpoint (sqs command).
   local credential_alias_env=()
   if [ "${VS_ONTO_ENGINE_CREDENTIAL_ALIAS:-0}" = "1" ]; then
     credential_alias_env=(CREDENTIAL_ALIAS=1)
@@ -559,6 +577,7 @@ cmd_entry() {
   ${SECRETS_ENV[@]:+"${SECRETS_ENV[@]}"} \
   ${SOURCES_ENV[@]:+"${SOURCES_ENV[@]}"} \
   ${credential_alias_env[@]:+"${credential_alias_env[@]}"} \
+  ${BULK_REVIEW_ENV[@]:+"${BULK_REVIEW_ENV[@]}"} \
   uv run python "$DEPLOY_DIR/api_entry.py"
 }
 
@@ -630,6 +649,35 @@ cmd_scan_worker() {
   NAMESPACES_TABLE=vs-onto-engine-local-namespaces \
   LOG_LEVEL=INFO \
   uv run --with "pg8000>=1.31.5" --with "scramp<1.5" python "$DEPLOY_DIR/scan_worker.py"
+}
+
+cmd_sqs() {
+  # vs-jdbc-bulk-review: serve the loopback SQS-compatible queue on 8342
+  # (foreground; Ctrl-C stops it). No AWS SQS is contacted.
+  env "${EXTENDDB_ENV[@]}" \
+  SQS_ENDPOINT_HOST=127.0.0.1 \
+  SQS_ENDPOINT_PORT="$SQS_PORT" \
+  uv run python "$DEPLOY_DIR/sqs_endpoint.py"
+}
+
+cmd_bulk_review_worker() {
+  # vs-jdbc-bulk-review: poll the loopback SQS-compatible queue and call the
+  # UNMODIFIED native bulk review handler (foreground; Ctrl-C stops it).
+  # Requires: compose up, secrets, datazone, sqs and an entry with
+  # VS_ONTO_ENGINE_BULK_REVIEW=1.
+  env "${EXTENDDB_ENV[@]}" \
+  "${SECRETS_ENV[@]}" \
+  "${DATAZONE_ENV[@]}" \
+  REVIEW_QUEUE_URL="$BULK_REVIEW_QUEUE_URL" \
+  AWS_ENDPOINT_URL_SQS="$BULK_REVIEW_SQS_ENDPOINT" \
+  BUCKET_NAME="$S3_BUCKET" \
+  RESOURCE_PREFIX="${VS_ONTO_ENGINE_RESOURCE_PREFIX:-vs-onto-engine-local-}" \
+  SOURCES_TABLE=vs-onto-engine-local-sources \
+  SOURCE_SCAN_JOBS_TABLE=vs-onto-engine-local-source-scan-jobs \
+  NAMESPACES_TABLE=vs-onto-engine-local-namespaces \
+  SMUS_DOMAIN_ID="${VS_ONTO_ENGINE_DATAZONE_DOMAIN:-coa-local-domain}" \
+  LOG_LEVEL=INFO \
+  uv run python "$DEPLOY_DIR/bulk_review_worker.py"
 }
 
 cmd_sources_cases() {
@@ -781,7 +829,9 @@ case "${1:-}" in
   secrets-cases) cmd_secrets_cases ;;
   datazone) cmd_datazone ;;
   data-catalog) cmd_data_catalog ;;
+  sqs) cmd_sqs ;;
   scan-worker) cmd_scan_worker ;;
+  bulk-review-worker) cmd_bulk_review_worker ;;
   sources-cases) cmd_sources_cases ;;
   engine) cmd_engine ;;
   entry) cmd_entry ;;
@@ -795,5 +845,5 @@ case "${1:-}" in
   events-cases) cmd_events_cases ;;
   vector-cases) cmd_vector_cases ;;
   sources-ddb-cases) cmd_sources_ddb_cases ;;
-  *) fail "usage: vs-onto-engine-local.sh <up [--vector]|down|status|env|authz-seed|cp-seed|authz-env|engine|entry|api-cases|dynamo-cases|storage-cases|events-cases|vector-cases|sources-ddb-cases|secrets-cases|datazone|scan-worker|sources-cases>" ;;
+  *) fail "usage: vs-onto-engine-local.sh <up [--vector]|down|status|env|authz-seed|cp-seed|authz-env|engine|entry|api-cases|dynamo-cases|storage-cases|events-cases|vector-cases|sources-ddb-cases|secrets-cases|datazone|data-catalog|sqs|scan-worker|bulk-review-worker|sources-cases>" ;;
 esac
