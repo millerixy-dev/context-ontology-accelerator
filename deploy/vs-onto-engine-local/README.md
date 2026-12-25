@@ -64,7 +64,7 @@ curl -s http://127.0.0.1:8001/readiness         # graph/vector/embeddings 应为
 
 ## JDBC 数据源自托管接入（vs-jdbc-source-local）
 
-本装配把原生控制台的 JDBC 向导接到本机 PostgreSQL 与自托管协议兼容服务：原生 Web、Smithy 契约、`packages/sources` 与 `packages/ontology-engine` 源码零改动，扩展全部位于 `deploy/vs-onto-engine-local/` 与启动脚本。设计、扩展点与开闭原则核对见 [归档设计文档](../../openspec/changes/archive/2026-12-25-vs-jdbc-source-local/design.md)，能力规格见 [local-jdbc-source](../../openspec/specs/local-jdbc-source/spec.md) 与 [local-source-catalog](../../openspec/specs/local-source-catalog/spec.md)。
+本装配把原生控制台的 JDBC 向导接到本机 PostgreSQL 与自托管协议兼容服务：原生 Web、Smithy 契约、`packages/sources` 与 `packages/ontology-engine` 源码零改动，扩展全部位于 `deploy/vs-onto-engine-local/` 与启动脚本。设计、扩展点与开闭原则核对见 [归档设计文档](../../openspec/changes/archive/2026-12-25-vs-jdbc-source-local/design.md)，能力规格见 [local-jdbc-source](../../openspec/specs/local-jdbc-source/spec.md)、[local-source-catalog](../../openspec/specs/local-source-catalog/spec.md)、[local-credential-alias](../../openspec/specs/local-credential-alias/spec.md) 与 [local-bulk-review](../../openspec/specs/local-bulk-review/spec.md)。
 
 ### 新增组件与端口
 
@@ -75,6 +75,8 @@ curl -s http://127.0.0.1:8001/readiness         # graph/vector/embeddings 应为
 | DataZone 资产协议兼容端点 | 127.0.0.1:8340 | 本机进程（`datazone` / `datazone_endpoint.py`） | 承载原生 `metadata_writer` 与表路由的资产读写（`Search`、`CreateAsset`、`CreateAssetRevision`、`GetAsset`、`DeleteAsset`），资产持久到 ExtendDB 专表 `vs-onto-engine-local-datazone-assets`；同时应答命名空间流的项目操作 |
 | 本机扫描工作进程 | — | 本机进程（`scan-worker` / `scan_worker.py`） | 轮询 `vs-onto-engine-local-source-scan-jobs`，按状态机顺序调用未修改的 `discovery_handler` 与无富化分支的 `enrichment_handler`；条件写认领任务避免并发重复扫描 |
 | 数据目录端点 | 127.0.0.1:8341（默认） | 本机进程（`data-catalog` / `data_catalog_endpoint.py`） | 提供引擎原生 `GET /api/v1/catalogs/{datasourceId}`，只返回已批准表经资产读取转换后的目录 |
+| SQS 协议兼容端点 | 127.0.0.1:8342（默认） | 本机进程（`sqs` / `sqs_endpoint.py`） | 仅回环内存队列，应答 `SendMessage` / `ReceiveMessage` / `DeleteMessage` / `GetQueueAttributes` / `GetQueueUrl`（JSON 与 Query 双协议），以可见性超时实现至少一次投递；不访问 AWS |
+| 本机批量评审工作进程 | — | 本机进程（`bulk-review-worker` / `bulk_review_worker.py`） | 轮询上述队列，以原生 SQS 事件形状调用未修改的 `coa_sources.database.bulk_review.worker.handler`，承载 `Approve source` / `Reject source` 与重扫结算 |
 
 ### 开关
 
@@ -85,9 +87,11 @@ curl -s http://127.0.0.1:8001/readiness         # graph/vector/embeddings 应为
 | `VS_ONTO_ENGINE_SOURCES_ROUTES=1` | 入口注册 `SourceRoutes`，绑定原生 `/namespaces/{namespaceId}/sources…` 模板；未设置时这些路径返回 403 |
 | `VS_ONTO_ENGINE_CREDENTIAL_ALIAS=1` | 为入口注入 `CREDENTIAL_ALIAS=1`，创建 JDBC 数据源时凭据留空则按 Namespace 自动补全第一条绑定凭据，凭据短名映射为完整 ARN，详情响应折回短名；未设置时按原生契约要求完整 ARN |
 | `VS_ONTO_ENGINE_DATA_CATALOG=1` | 为 `engine` 注入 `DATA_CATALOG_URL=http://127.0.0.1:${VS_ONTO_ENGINE_CATALOG_PORT:-8341}`；未设置时引擎使用原生默认 `http://localhost:8003` |
+| `VS_ONTO_ENGINE_BULK_REVIEW=1` | 为入口注入 `REVIEW_QUEUE_URL` 与 `AWS_ENDPOINT_URL_SQS`（指向 `sqs` 端点），使控制台 `Approve source` / `Reject source` 与重扫结算走通原生批量评审；未设置时入口按原生行为返回 `500 REVIEW_QUEUE_URL not configured` |
 | `VS_ONTO_ENGINE_CP_ROUTES=1` | 入口注册 `ControlPlaneRoutes`（命名空间/角色/授权），浏览器管理命名空间时需要；可与 `SOURCES_ROUTES` 独立开关 |
 | `VS_ONTO_ENGINE_JDBC_NAMESPACE` | 凭据条目的 `coa:namespace` 绑定目标，默认验收 Namespace `33333333-3333-4333-8333-333333333333` |
 | `VS_ONTO_ENGINE_CATALOG_PORT` | 数据目录端点端口，默认 `8341` |
+| `VS_ONTO_ENGINE_SQS_PORT` | SQS 兼容端点端口，默认 `8342` |
 | `VS_ONTO_ENGINE_PG_PORT` / `VS_ONTO_ENGINE_SECRETS_PORT` / `VS_ONTO_ENGINE_DATAZONE_PORT` | 覆盖 `15432` / `8339` / `8340` |
 | `VS_ONTO_ENGINE_ORIGIN` / `VS_ONTO_ENGINE_CP_ORIGIN` | 入口 `ALLOWED_ORIGIN`，默认 `http://127.0.0.1:5173` |
 | `VS_ONTO_ENGINE_DATAZONE_DOMAIN` / `VS_ONTO_ENGINE_RESOURCE_PREFIX` | 原生 DataZone 域与资源前缀，默认 `coa-local-domain` / `vs-onto-engine-local-` |
@@ -111,14 +115,17 @@ curl -s http://127.0.0.1:8001/readiness         # graph/vector/embeddings 应为
 ./scripts/vs-onto-engine-local.sh cp-seed          # 控制台命名空间管理 client / nni-admin（可选）
 ./scripts/vs-onto-engine-local.sh jdbc-credentials # 生成模式 600 的本机凭据文件
 
-# 1) 各终端前台启动协议兼容端点与工作进程（顺序：凭据 → DataZone → 数据目录/扫描）
+# 1) 各终端前台启动协议兼容端点与工作进程（顺序：凭据 → DataZone → 数据目录/扫描/批量评审）
 ./scripts/vs-onto-engine-local.sh secrets
 ./scripts/vs-onto-engine-local.sh datazone
 ./scripts/vs-onto-engine-local.sh data-catalog
 ./scripts/vs-onto-engine-local.sh scan-worker
+./scripts/vs-onto-engine-local.sh sqs                 # 批量评审队列（:8342）
+./scripts/vs-onto-engine-local.sh bulk-review-worker  # Approve/Reject source 消费进程
 
 # 2) 入口与引擎（各自终端）
-VS_ONTO_ENGINE_CREDENTIAL_ALIAS=1 VS_ONTO_ENGINE_CP_ROUTES=1 VS_ONTO_ENGINE_SOURCES_ROUTES=1 \
+VS_ONTO_ENGINE_BULK_REVIEW=1 VS_ONTO_ENGINE_CREDENTIAL_ALIAS=1 \
+VS_ONTO_ENGINE_CP_ROUTES=1 VS_ONTO_ENGINE_SOURCES_ROUTES=1 \
   ./scripts/vs-onto-engine-local.sh entry
 VS_ONTO_ENGINE_DATA_CATALOG=1 \
   ./scripts/vs-onto-engine-local.sh engine
@@ -127,7 +134,7 @@ VS_ONTO_ENGINE_DATA_CATALOG=1 \
 pnpm --filter coa-web-app exec vite --host 127.0.0.1
 ```
 
-在浏览器中登录 `onto-steward`，进入 Ontology Local A 的 Sources → Connect source，选择 JDBC database / PostgreSQL，填写主机 `127.0.0.1`、端口 `15432`、库 `pc_insurance`，`Credential secret ARN` 留空即可（入口自动补全第一条绑定该 Namespace 的正常凭据；也可填短名 `vsjdbc/pc-insurance-pcapp-L0cal01` 或完整 ARN），取消勾选 AI metadata enrichment 后提交；扫描工作进程把数据源推进到待评审，核对 5 张表后点击 Approve selected；`GET http://127.0.0.1:8341/api/v1/catalogs/{sourceId}` 随即返回已批准表，本体归纳即可基于真实 schema 生成提案。
+在浏览器中登录 `onto-steward`，进入 Ontology Local A 的 Sources → Connect source，选择 JDBC database / PostgreSQL，填写主机 `127.0.0.1`、端口 `15432`、库 `pc_insurance`，`Credential secret ARN` 留空即可（入口自动补全第一条绑定该 Namespace 的正常凭据；也可填短名 `vsjdbc/pc-insurance-pcapp-L0cal01` 或完整 ARN），取消勾选 AI metadata enrichment 后提交；扫描工作进程把数据源推进到待评审，核对 5 张表后点击 `Approve source`（一次批准整源，需启用 `VS_ONTO_ENGINE_BULK_REVIEW=1` 并运行 `sqs` + `bulk-review-worker`）或逐表 `Approve selected`；`GET http://127.0.0.1:8341/api/v1/catalogs/{sourceId}` 随即返回已批准表，本体归纳即可基于真实 schema 生成提案。
 
 ### 验收命令
 
@@ -137,6 +144,10 @@ pnpm --filter coa-web-app exec vite --host 127.0.0.1
 ./scripts/vs-onto-engine-local.sh sources-cases     # 3.1/3.3/4.3/5.1 路由组、授权、扫描、评审
 uv run --no-sync python scripts/vs-onto-engine-local/case_credential_alias.py # 凭据留空/短名/透传/400 与详情折回
 uv run --no-sync python scripts/vs-onto-engine-local/case_credential_alias.py --closed # 关闭开关后的原生拒绝
+uv run --no-sync python scripts/vs-onto-engine-local/case_bulk_review.py # Approve/Reject source 与目录读回
+uv run --no-sync python scripts/vs-onto-engine-local/case_bulk_review.py --closed # 关闭开关后的原生 500
+uv run --no-sync --with "playwright==1.61.0" python \
+    scripts/vs-native-jdbc-source/verify_bulk_review.py # 浏览器点击 Approve source
 uv run --no-sync --with "playwright==1.61.0" python \
     scripts/vs-native-jdbc-source/verify_credential_alias.py # 浏览器留空凭据向导
 uv run --no-sync --with "playwright==1.61.0" python \
@@ -148,14 +159,15 @@ uv run --no-sync python scripts/vs-onto-engine-local/case_e2e.py close-extension
 
 ### 关闭扩展
 
-停止 `scan-worker`、`data-catalog`、`datazone`、`secrets` 进程，并不再设置 `VS_ONTO_ENGINE_SOURCES_ROUTES`、`VS_ONTO_ENGINE_CREDENTIAL_ALIAS` 与 `VS_ONTO_ENGINE_DATA_CATALOG` 重启入口与引擎；此时入口回到本体路由、`-mock` 归纳与控制台登录保持可用，ExtendDB 中已写入的数据源与评审记录保留，重新启用后可读回。仅关闭 `VS_ONTO_ENGINE_CREDENTIAL_ALIAS` 时，控制台留空凭据由服务端原生校验拒绝，完整 ARN 仍可创建数据源且详情保留完整 ARN。
+停止 `bulk-review-worker`、`sqs`、`scan-worker`、`data-catalog`、`datazone`、`secrets` 进程，并不再设置 `VS_ONTO_ENGINE_BULK_REVIEW`、`VS_ONTO_ENGINE_SOURCES_ROUTES`、`VS_ONTO_ENGINE_CREDENTIAL_ALIAS` 与 `VS_ONTO_ENGINE_DATA_CATALOG` 重启入口与引擎；此时入口回到本体路由、`-mock` 归纳与控制台登录保持可用，ExtendDB 中已写入的数据源与评审记录保留，重新启用后可读回。仅关闭 `VS_ONTO_ENGINE_CREDENTIAL_ALIAS` 时，控制台留空凭据由服务端原生校验拒绝，完整 ARN 仍可创建数据源且详情保留完整 ARN；仅关闭 `VS_ONTO_ENGINE_BULK_REVIEW` 时，`Approve source` / `Reject source` 返回原生 `500 REVIEW_QUEUE_URL not configured`，逐表 `Approve selected` 仍可用。
 
 ### 未验证范围
 
 - **AI 元数据富化（Bedrock）**：仅支持 `metadataEnrichmentEnabled=false`；开启时扫描按原生失败链落 `SCAN_FAILED`/`FAILED`，不发起富化调用。
 - **JDBC 数据源查询**：不实现通过 JDBC 数据源执行 Tier 2 查询或 Athena 联邦查询；`queryable` 保持 `false`。
 - **其他引擎**：MySQL、Redshift、Oracle、SQL Server、Snowflake 沿用原生 `information_schema` 方言，但未搭建验收环境，未验证。
-- **其他连接器与流水线组件**：不实现 SQS、Step Functions、ECS enrichment 与 Glue / Databricks / Custom connector / SPARQL / Documents 数据源。
+- **队列持久性**：`sqs` 端点使用回环内存队列，进程重启时未消费消息不保留；数据源状态仍以 ExtendDB 为准，重试 `Approve source` / `Reject source` 可恢复。未实现真实 AWS SQS 的 FIFO、死信队列或跨进程高可用。
+- **其他连接器与流水线组件**：不实现 Step Functions、ECS enrichment 与 Glue / Databricks / Custom connector / SPARQL / Documents 数据源；SQS 兼容端点仅服务批量评审队列，不替代扫描 SQS。
 
 ## 已知降级项与本地 fixture
 
