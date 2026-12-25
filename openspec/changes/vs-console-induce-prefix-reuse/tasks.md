@@ -21,9 +21,9 @@
 
 ## 4. 迁移与验收
 
-- [ ] 4.1 在隔离验收环境演练暂停旧写入、排空任务及显式确认。用 `Ontology Local A` 样例验证 `http://coa.local/pc#` 从设置到新版本的完整链路，核对旧异值提案被拒。
-- [ ] 4.2 用两个空间复用同一前缀，验证任务、提案、映射、版本、bridge 和删除隔离。对照扩展开启与关闭时的身份、授权及接口契约。
-- [ ] 4.3 逐场景记录验收证据、失败及未验证范围，运行 `pnpm exec openspec validate vs-console-induce-prefix-reuse --strict`，按仓库工作流复核归档条件。
+- [x] 4.1 在隔离验收环境演练暂停旧写入、排空任务及显式确认。用 `Ontology Local A` 样例验证 `http://coa.local/pc#` 从设置到新版本的完整链路，核对旧异值提案被拒。
+- [x] 4.2 用两个空间复用同一前缀，验证任务、提案、映射、版本、bridge 和删除隔离。对照扩展开启与关闭时的身份、授权及接口契约。
+- [x] 4.3 逐场景记录验收证据、失败及未验证范围，运行 `pnpm exec openspec validate vs-console-induce-prefix-reuse --strict`，按仓库工作流复核归档条件。
 
 ## Workflow follow-up
 
