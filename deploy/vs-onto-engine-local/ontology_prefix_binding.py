@@ -39,10 +39,6 @@ _log = logging.getLogger("ontology_prefix_binding")
 # fields (migration notes, confirmed subject metadata) join without a layout change.
 BINDING_FIELD = "inducePrefixBinding"
 
-# Job statuses that mean an induction is still writing. InductionJobStatus has
-# many in-flight values and only two terminals; check the complement.
-_TERMINAL_JOB_STATUSES = frozenset({"completed", "failed"})
-
 
 class BindingUnavailable(Exception):
     """503-class: the binding store (or a table it reads) is not readable."""
@@ -241,7 +237,10 @@ def _induction_in_flight(namespace_id: str) -> bool:
         if not isinstance(acquired, Decimal) or acquired >= Decimal(str(stale_before)):
             return True
     for job in dynamo_store.list_jobs(namespace_id, limit=100):
-        if str(job.get("status") or "") not in _TERMINAL_JOB_STATUSES:
+        # The native store's own terminal union (completed/failed/cancelled/
+        # ingested) is the single source of truth; a post-accept "ingested"
+        # job is finished writing, not an induction still in flight.
+        if str(job.get("status") or "") not in dynamo_store.TERMINAL_JOB_STATUSES:
             return True
     return False
 

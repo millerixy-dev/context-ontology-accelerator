@@ -423,6 +423,12 @@ class TestVerifyConfirmable:
             _binding.verify_confirmable(NS, PREFIX)
         assert excinfo.value.reason == "induction-in-flight"
 
+    def test_post_accept_ingested_job_confirms(self, engine_patched):
+        # The native terminal union includes "ingested" (the post-accept
+        # stage): an accepted namespace's history must not block confirming.
+        engine_patched.engine.put_item(Item={"PK": f"{NS}#JOB#j2", "SK": "STATUS", "status": "ingested"})
+        _binding.verify_confirmable(NS, PREFIX)
+
     def test_engine_table_read_failure_is_503_class(self, moto_tables, monkeypatch):
         def _boom():
             raise RuntimeError("engine table unreachable")
