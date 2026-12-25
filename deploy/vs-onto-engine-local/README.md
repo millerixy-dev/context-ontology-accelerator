@@ -62,6 +62,96 @@ curl -s http://127.0.0.1:8001/readiness         # graph/vector/embeddings 应为
 4. 两次受理均 `deploy:false`（发布与部署分离）；部署走原生 stage→swap→embeddings→registry→latest→notify 全链，读取面断言覆盖版本记录/部署记录/在线图/`latest/`/VKG `ontologyVersion`。
 5. 一个 Namespace 只发布一个本体前缀（原生 `StudioConflict` 守卫），A/B 同用 `http://coa.local/pc#`。
 
+## JDBC 数据源自托管接入（vs-jdbc-source-local）
+
+本装配把原生控制台的 JDBC 向导接到本机 PostgreSQL 与自托管协议兼容服务：原生 Web、Smithy 契约、`packages/sources` 与 `packages/ontology-engine` 源码零改动，扩展全部位于 `deploy/vs-onto-engine-local/` 与启动脚本。设计、扩展点与开闭原则核对见 [design.md](../../openspec/changes/vs-jdbc-source-local/design.md)。
+
+### 新增组件与端口
+
+| 组件 | 端口 | 形态 | 职责与原生契约 |
+| --- | --- | --- | --- |
+| PostgreSQL 16（`jdbc-postgres`） | 127.0.0.1:15432 | compose（仅绑定回环） | 验收 JDBC 目标，库 `pc_insurance`，用户 `pc_app`；首次启动执行 `pc_insurance` 子集 DDL 与样例数据（5 张业务表） |
+| Secrets Manager / STS 协议兼容端点 | 127.0.0.1:8339 | 本机进程（`secrets` / `secrets_endpoint.py`） | 读取本机凭据文件，应答 `GetSecretValue`、`DescribeSecret`、`ListTags` 与 STS `GetCallerIdentity`（固定账号 `000000000000`）；不访问 AWS |
+| DataZone 资产协议兼容端点 | 127.0.0.1:8340 | 本机进程（`datazone` / `datazone_endpoint.py`） | 承载原生 `metadata_writer` 与表路由的资产读写（`Search`、`CreateAsset`、`CreateAssetRevision`、`GetAsset`、`DeleteAsset`），资产持久到 ExtendDB 专表 `vs-onto-engine-local-datazone-assets`；同时应答命名空间流的项目操作 |
+| 本机扫描工作进程 | — | 本机进程（`scan-worker` / `scan_worker.py`） | 轮询 `vs-onto-engine-local-source-scan-jobs`，按状态机顺序调用未修改的 `discovery_handler` 与无富化分支的 `enrichment_handler`；条件写认领任务避免并发重复扫描 |
+| 数据目录端点 | 127.0.0.1:8341（默认） | 本机进程（`data-catalog` / `data_catalog_endpoint.py`） | 提供引擎原生 `GET /api/v1/catalogs/{datasourceId}`，只返回已批准表经资产读取转换后的目录 |
+
+### 开关
+
+启动脚本默认全部关闭；只有显式设置下列变量时才注入对应装配，关闭后入口与引擎回到原生默认行为。
+
+| 变量 | 作用 |
+| --- | --- |
+| `VS_ONTO_ENGINE_SOURCES_ROUTES=1` | 入口注册 `SourceRoutes`，绑定原生 `/namespaces/{namespaceId}/sources…` 模板；未设置时这些路径返回 403 |
+| `VS_ONTO_ENGINE_DATA_CATALOG=1` | 为 `engine` 注入 `DATA_CATALOG_URL=http://127.0.0.1:${VS_ONTO_ENGINE_CATALOG_PORT:-8341}`；未设置时引擎使用原生默认 `http://localhost:8003` |
+| `VS_ONTO_ENGINE_CP_ROUTES=1` | 入口注册 `ControlPlaneRoutes`（命名空间/角色/授权），浏览器管理命名空间时需要；可与 `SOURCES_ROUTES` 独立开关 |
+| `VS_ONTO_ENGINE_JDBC_NAMESPACE` | 凭据条目的 `coa:namespace` 绑定目标，默认验收 Namespace `33333333-3333-4333-8333-333333333333` |
+| `VS_ONTO_ENGINE_CATALOG_PORT` | 数据目录端点端口，默认 `8341` |
+| `VS_ONTO_ENGINE_PG_PORT` / `VS_ONTO_ENGINE_SECRETS_PORT` / `VS_ONTO_ENGINE_DATAZONE_PORT` | 覆盖 `15432` / `8339` / `8340` |
+| `VS_ONTO_ENGINE_ORIGIN` / `VS_ONTO_ENGINE_CP_ORIGIN` | 入口 `ALLOWED_ORIGIN`，默认 `http://127.0.0.1:5173` |
+| `VS_ONTO_ENGINE_DATAZONE_DOMAIN` / `VS_ONTO_ENGINE_RESOURCE_PREFIX` | 原生 DataZone 域与资源前缀，默认 `coa-local-domain` / `vs-onto-engine-local-` |
+
+### 本机凭据文件格式
+
+`jdbc-credentials` 命令生成 `deploy/vs-onto-engine-local/jdbc-credentials.json`（已加入 `.gitignore`，模式 600，密码取自 `.env` 的 `COA_JDBC_PG_PASSWORD`），不含凭据的示例见 [jdbc-credentials.example.json](jdbc-credentials.example.json)。文件为 `{"version": 1, "secrets": [...]}`，每条包含：
+
+- `arn`：Smithy `SecretArn` 形状的 ARN 形式标识，填进控制台向导的 `credentialSecretArn`；账号固定为 `000000000000`。
+- `username` / `password`：数据库用户名与密码，仅由 8339 端点在内存应答，不写日志、错误或接口响应。
+- `tags`：必须含 `coa:namespace` 且等于目标 Namespace UUID，供未修改的原生 `check_secret_namespace_binding` 校验；未绑定凭据返回 400。
+
+生成文件包含三条：正常凭据、故意错误密码（4.3 认证失败用例）、不同 ARN 的正常凭据（4.3 不可达主机用例）。端点进程要求的权限位为 600，过宽时拒绝启动。
+
+### 从零启动与接入步骤
+
+```bash
+# 0) 前置：Keycloak (:8081) 与 ExtendDB (:18080) 已由前序变更运行
+./scripts/vs-onto-engine-local.sh up --vector      # 含 jdbc-postgres (:15432)
+./scripts/vs-onto-engine-local.sh authz-seed       # onto-steward 等授权 fixture
+./scripts/vs-onto-engine-local.sh cp-seed          # 控制台命名空间管理 client / nni-admin（可选）
+./scripts/vs-onto-engine-local.sh jdbc-credentials # 生成模式 600 的本机凭据文件
+
+# 1) 各终端前台启动协议兼容端点与工作进程（顺序：凭据 → DataZone → 数据目录/扫描）
+./scripts/vs-onto-engine-local.sh secrets
+./scripts/vs-onto-engine-local.sh datazone
+./scripts/vs-onto-engine-local.sh data-catalog
+./scripts/vs-onto-engine-local.sh scan-worker
+
+# 2) 入口与引擎（各自终端）
+VS_ONTO_ENGINE_CP_ROUTES=1 VS_ONTO_ENGINE_SOURCES_ROUTES=1 \
+  ./scripts/vs-onto-engine-local.sh entry
+VS_ONTO_ENGINE_DATA_CATALOG=1 \
+  ./scripts/vs-onto-engine-local.sh engine
+
+# 3) 控制台（回环 5173）
+pnpm --filter coa-web-app exec vite --host 127.0.0.1
+```
+
+在浏览器中登录 `onto-steward`，进入 Ontology Local A 的 Sources → Connect source，选择 JDBC database / PostgreSQL，填写主机 `127.0.0.1`、端口 `15432`、库 `pc_insurance` 与上表正常凭据的 `arn`，取消勾选 AI metadata enrichment 后提交；扫描工作进程把数据源推进到待评审，核对 5 张表后点击 Approve selected；`GET http://127.0.0.1:8341/api/v1/catalogs/{sourceId}` 随即返回已批准表，本体归纳即可基于真实 schema 生成提案。
+
+### 验收命令
+
+```bash
+./scripts/vs-onto-engine-local.sh sources-ddb-cases # 1.1 原生 DAO 与 ExtendDB 兼容冒烟
+./scripts/vs-onto-engine-local.sh secrets-cases     # 2.2 凭据绑定与未绑定拒绝
+./scripts/vs-onto-engine-local.sh sources-cases     # 3.1/3.3/4.3/5.1 路由组、授权、扫描、评审
+uv run --no-sync --with "playwright==1.61.0" python \
+    scripts/vs-native-jdbc-source/verify_ui_jdbc_source.py # 6.1 浏览器端到端
+uv run --no-sync python scripts/vs-onto-engine-local/case_e2e.py close-extension # 6.2 关闭扩展
+```
+
+6.1 证据（提案类与已批准表一一对应、无 `-mock` 夹具、表单/评审/归纳/提案截图）落盘 `~/.coa-vs-onto-engine-local/evidence/browser/`；6.2 证据落盘 `~/.coa-vs-onto-engine-local/evidence/e2e-close-extension.jsonl`。6.1 与 6.2 会按引擎的 `DATA_CATALOG_URL` 配置自行启动所需的数据目录端点，无需额外改引擎；运行 6.2 前需先停止 `entry`、`data-catalog` 与 `scan-worker` 进程以体现“扩展关闭”。
+
+### 关闭扩展
+
+停止 `scan-worker`、`data-catalog`、`datazone`、`secrets` 进程，并不再设置 `VS_ONTO_ENGINE_SOURCES_ROUTES` 与 `VS_ONTO_ENGINE_DATA_CATALOG` 重启入口与引擎；此时入口回到本体路由、`-mock` 归纳与控制台登录保持可用，ExtendDB 中已写入的数据源与评审记录保留，重新启用后可读回。
+
+### 未验证范围
+
+- **AI 元数据富化（Bedrock）**：仅支持 `metadataEnrichmentEnabled=false`；开启时扫描按原生失败链落 `SCAN_FAILED`/`FAILED`，不发起富化调用。
+- **JDBC 数据源查询**：不实现通过 JDBC 数据源执行 Tier 2 查询或 Athena 联邦查询；`queryable` 保持 `false`。
+- **其他引擎**：MySQL、Redshift、Oracle、SQL Server、Snowflake 沿用原生 `information_schema` 方言，但未搭建验收环境，未验证。
+- **其他连接器与流水线组件**：不实现 SQS、Step Functions、ECS enrichment 与 Glue / Databricks / Custom connector / SPARQL / Documents 数据源。
+
 ## 已知降级项与本地 fixture
 
 ### ExtendDB 与 sources 数据面兼容说明（vs-jdbc-source-local）

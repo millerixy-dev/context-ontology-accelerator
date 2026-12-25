@@ -215,7 +215,8 @@ cmd_up() {
     fail "usage: vs-onto-engine-local.sh up [--vector]"
   fi
   render_shiro
-  compose up -d $vector || fail "compose up failed"
+  # Docker Compose v5 requires --profile before the subcommand.
+  compose $vector up -d || fail "compose up failed"
   sleep 2
   seed_shiro
   # Restart fuseki once so the seeded shiro.ini is read on boot.

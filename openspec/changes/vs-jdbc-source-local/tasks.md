@@ -33,10 +33,10 @@
 
 ## 6. 端到端验收与文档
 
-- [ ] 6.1 在浏览器中完成 JDBC 数据源创建、扫描、表评审，并对该数据源发起本体生成，验证方式为新增 `scripts/vs-native-jdbc-source/verify_ui_jdbc_source.py` 产出证据：提案中的类与已批准表一一对应、没有读取内置夹具、截图保存到本机证据目录
-- [ ] 6.2 验证关闭扩展：关闭 `SOURCES_ROUTES` 与 `DATA_CATALOG_URL` 并停止新增进程后，已有本体入口、`-mock` 本体生成与控制台登录保持可用，重新启用后数据源与评审记录仍可读回，验证方式为扩展 `case_e2e.py` 的断言通过
-- [ ] 6.3 更新 `deploy/vs-onto-engine-local/README.md`：数据源接入步骤、凭据文件格式、各开关、未验证范围（AI 富化、JDBC 数据源查询、其他引擎），验证方式为按文档命令从零启动一次并通过 6.1 的验收脚本
-- [ ] 6.4 运行 `pnpm exec openspec validate vs-jdbc-source-local --strict` 与受影响范围的单测、静态检查，验证方式为校验和检查全部通过，并把验收结果记入变更目录的 `acceptance.md`
+- [x] 6.1 在浏览器中完成 JDBC 数据源创建、扫描、表评审，并对该数据源发起本体生成，验证方式为新增 `scripts/vs-native-jdbc-source/verify_ui_jdbc_source.py` 产出证据：提案中的类与已批准表一一对应、没有读取内置夹具、截图保存到本机证据目录
+- [x] 6.2 验证关闭扩展：关闭 `SOURCES_ROUTES` 与 `DATA_CATALOG_URL` 并停止新增进程后，已有本体入口、`-mock` 本体生成与控制台登录保持可用，重新启用后数据源与评审记录仍可读回，验证方式为扩展 `case_e2e.py` 的断言通过
+- [x] 6.3 更新 `deploy/vs-onto-engine-local/README.md`：数据源接入步骤、凭据文件格式、各开关、未验证范围（AI 富化、JDBC 数据源查询、其他引擎），验证方式为按文档命令从零启动一次并通过 6.1 的验收脚本
+- [x] 6.4 运行 `pnpm exec openspec validate vs-jdbc-source-local --strict` 与受影响范围的单测、静态检查，验证方式为校验和检查全部通过，并把验收结果记入变更目录的 `acceptance.md`
 
 ## Workflow follow-up
 
