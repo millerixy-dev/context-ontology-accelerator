@@ -10,12 +10,17 @@
  * token to the same-origin /local-api proxy) — no induction service and no
  * cloud ontology engine are reachable from here.
  */
-import React, { useState } from "react";
+import React, { useContext, useState } from "react";
 import Tabs from "@cloudscape-design/components/tabs";
 import { useAppI18n } from "../../i18n/LocaleProvider";
+import {
+  RuntimeConfigContext,
+  localOntologyPrefixEnabled,
+} from "../RuntimeContext";
 import { LocalOntologyImport } from "./LocalOntologyImport";
 import { LocalOntologyCatalog } from "./LocalOntologyCatalog";
 import { LocalOntologyVersions } from "./LocalOntologyVersions";
+import { NamespacePrefixCard } from "./NamespacePrefixCard";
 
 export interface LocalOntologyWorkbenchProps {
   namespaceId: string;
@@ -28,6 +33,17 @@ export const LocalOntologyWorkbench: React.FC<LocalOntologyWorkbenchProps> = ({
 }) => {
   const { t } = useAppI18n();
   const [focusOntologyId, setFocusOntologyId] = useState<string | undefined>();
+  // The induce-prefix settings card (vs-console-induce-prefix-reuse) joins
+  // only when its runtime flag is on; the default tabs stay untouched.
+  const prefixTab = localOntologyPrefixEnabled(useContext(RuntimeConfigContext))
+    ? [
+        {
+          id: "prefix",
+          label: t("Ontology prefix"),
+          content: <NamespacePrefixCard namespaceId={namespaceId} />,
+        },
+      ]
+    : [];
 
   return (
     <Tabs
@@ -67,6 +83,7 @@ export const LocalOntologyWorkbench: React.FC<LocalOntologyWorkbenchProps> = ({
             />
           ),
         },
+        ...prefixTab,
       ]}
     />
   );

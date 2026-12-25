@@ -4920,4 +4920,39 @@ export const MESSAGES_JA = {
   Catalog: "カタログ",
   "Turtle file": "Turtle ファイル",
   "Remove file": "ファイルを削除",
+  // vs-console-induce-prefix-reuse — Induce dialog readonly prefix display
+  "Ontology URI prefix": "オントロジー URI プレフィックス",
+  "Confirmed for this namespace in its settings; every induction reuses it.":
+    "この名前空間の設定で確認済みです。すべての誘導がこの値を再利用します。",
+  "Failed to load the confirmed prefix":
+    "確認済みプレフィックスを読み込めませんでした",
+  "Reading the confirmed prefix…": "確認済みプレフィックスを読み込んでいます…",
+  "The confirmed prefix could not be read. Retry before inducing.":
+    "確認済みプレフィックスを読み込めませんでした。誘導する前に再試行してください。",
+  "No prefix has been confirmed for this namespace yet. A platform administrator must confirm one in the namespace settings first.":
+    "この名前空間にはまだ確認済みのプレフィックスがありません。先にプラットフォーム管理者が名前空間の設定で確認する必要があります。",
+  "This namespace has no confirmed ontology URI prefix. A platform administrator must confirm one in the namespace settings, then start a new induction.":
+    "この名前空間には確認済みのオントロジー URI プレフィックスがありません。プラットフォーム管理者が名前空間の設定で確認した後、新しい誘導を開始してください。",
+  "The request did not match this namespace's confirmed prefix. Open the Induce dialog again so it reads the confirmed prefix, then start a new induction.":
+    "リクエストがこの名前空間の確認済みプレフィックスと一致しません。誘導ダイアログを開き直して確認済みプレフィックスを読み込み、新しい誘導を開始してください。",
+  // vs-console-induce-prefix-reuse — namespace settings prefix card
+  "Ontology prefix": "オントロジー プレフィックス",
+  "The ontology URI prefix every induction of this namespace reuses.":
+    "この名前空間のすべての誘導が再利用するオントロジー URI プレフィックス。",
+  Prefix: "プレフィックス",
+  "Confirmed by": "確認者",
+  "Confirmed at": "確認日時",
+  Confirmed: "確認済み",
+  "Not confirmed yet": "未確認",
+  "A bare prefix gains a trailing #; an explicit trailing / is kept. The value is fixed for this namespace once confirmed.":
+    "末尾に # や / のないプレフィックスには # が補われます。末尾の / はそのまま保存されます。確認後、この値はこの名前空間で固定されます。",
+  "Will be saved as {prefix}": "{prefix} として保存されます",
+  "Existing induced ontology to verify against": "照合用の既存誘導オントロジー",
+  "This namespace has {count} induced ontologies; resolve them to one before confirming a prefix.":
+    "この名前空間には {count} 件の誘導オントロジーがあります。プレフィックスを確認する前に 1 件に整理してください。",
+  "The prefix was not confirmed": "プレフィックスは確認されませんでした",
+  "Confirm prefix": "プレフィックスを確認",
+  "Confirmation requires a platform administrator.":
+    "確認にはプラットフォーム管理者の権限が必要です。",
+  "Failed to confirm the prefix": "プレフィックスを確認できませんでした",
 } as const;

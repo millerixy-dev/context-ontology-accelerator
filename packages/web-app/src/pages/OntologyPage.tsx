@@ -8,7 +8,13 @@
  * All ontology-engine calls go through API Gateway via `useApiClient()`.
  * Datasource list comes from `/namespaces/{ns}/sources` (SourcesStack).
  */
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useBreadcrumbTrail } from "@api-hooks/use-breadcrumb-trail";
 import { useCanManageOntology } from "@api-hooks/use-can-manage-ontology";
@@ -45,11 +51,13 @@ import {
   listAllProposals,
   triggerInduction,
   getInductionJob,
+  getInducePrefixBinding,
   uploadOntologyFile,
   loadFoundationalOntology,
   type FoundationalOntology,
   type OntologyRecord,
   type ListedOntology,
+  type PrefixBindingView,
   type Proposal,
 } from "../services/ontology-engine";
 import {
@@ -80,6 +88,10 @@ import FileUpload from "@cloudscape-design/components/file-upload";
 import Input from "@cloudscape-design/components/input";
 import { useAppI18n, type AppTranslate } from "../i18n/LocaleProvider";
 import type { AppMessage } from "../i18n/appMessages";
+import {
+  RuntimeConfigContext,
+  localOntologyPrefixEnabled,
+} from "../components/RuntimeContext";
 
 /** Map a custom-uploaded ontology filename to the format string the
  *  uploadOntologyFile endpoint expects. */
@@ -233,6 +245,15 @@ export function OntologyPage() {
     null,
   );
   const [showInductionModal, setShowInductionModal] = useState(false);
+  // Induce-prefix binding (vs-console-induce-prefix-reuse, flag-on only).
+  // Null while the read is in flight; a read failure sets prefixError and the
+  // dialog stays closed to submitting until a retry succeeds. The flag-off
+  // deployment never reads it and keeps the hardcoded prefix.
+  const [prefixBinding, setPrefixBinding] = useState<PrefixBindingView | null>(
+    null,
+  );
+  const [prefixError, setPrefixError] = useState<string | null>(null);
+  const [prefixRetryKey, setPrefixRetryKey] = useState(0);
   const [selectedDatasources, setSelectedDatasources] = useState<
     MultiselectProps.Option[]
   >([]);
@@ -292,6 +313,11 @@ export function OntologyPage() {
 
   const navigate = useNavigate();
   const apiClient = useApiClient();
+  // The induce-prefix extension is runtime-config gated; off keeps the
+  // dialogs' hardcoded prefix byte-identical to the native behavior.
+  const prefixFeature = localOntologyPrefixEnabled(
+    useContext(RuntimeConfigContext),
+  );
 
   useEffect(() => {
     // /sources covers both Glue and JDBC sources.
@@ -484,6 +510,35 @@ export function OntologyPage() {
     };
   }, [showInductionModal, namespaceId, apiClient, foundationalCatalog, t]);
 
+  // Auto-read the namespace's confirmed induce prefix each time the Induce
+  // dialog opens (flag on). The cancelled flag drops a late answer after a
+  // namespace switch, a dialog close or a retry supersede, so a stale
+  // namespace's prefix is never displayed or submitted.
+  useEffect(() => {
+    if (!prefixFeature || !showInductionModal || !namespaceId) return;
+    let cancelled = false;
+    setPrefixBinding(null);
+    setPrefixError(null);
+    getInducePrefixBinding(apiClient, namespaceId)
+      .then((view) => {
+        if (!cancelled) setPrefixBinding(view);
+      })
+      .catch((e: Error) => {
+        if (!cancelled)
+          setPrefixError(e.message || t("Failed to load the confirmed prefix"));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    prefixFeature,
+    showInductionModal,
+    namespaceId,
+    apiClient,
+    prefixRetryKey,
+    t,
+  ]);
+
   // Load DOCUMENTS sources for unstructured induction.
   useEffect(() => {
     let cancelled = false;
@@ -589,6 +644,13 @@ export function OntologyPage() {
     if (!namespaceId) return;
     const isBridge = strategy === "bridge_to_tables";
     if (!isBridge && selectedDatasources.length === 0) return;
+    // Flag-on: submit only the confirmed value, and never when the read did
+    // not land on a confirmation (loading, unconfigured, failed) — the dialog
+    // disables Start for exactly these states.
+    if (prefixFeature && prefixBinding?.status !== "confirmed") return;
+    const prefix = prefixFeature
+      ? (prefixBinding?.ontologyUriPrefix ?? "")
+      : `http://coa.amazon.com/namespace/${namespaceId}/ontology/induced#`;
     setInducting(true);
     setInductionError(null);
     setDuplicateProposalId(null);
@@ -603,13 +665,13 @@ export function OntologyPage() {
       const job = isBridge
         ? await triggerInduction(apiClient, namespaceId, {
             datasource_ids: [],
-            ontology_uri_prefix: `http://coa.amazon.com/namespace/${namespaceId}/ontology/induced#`,
+            ontology_uri_prefix: prefix,
             namespace: namespaceId,
             strategy,
           })
         : await triggerInduction(apiClient, namespaceId, {
             datasource_ids: dsIds,
-            ontology_uri_prefix: `http://coa.amazon.com/namespace/${namespaceId}/ontology/induced#`,
+            ontology_uri_prefix: prefix,
             namespace: namespaceId,
             strategy,
             confidence_threshold: confidenceThreshold,
@@ -627,14 +689,30 @@ export function OntologyPage() {
       // A 409 means an induction is already in flight or a prior proposal is
       // still awaiting review — surface a clear message (not the raw
       // "API POST … failed (409): …") and lock the button to match the server.
+      // With the prefix extension on, the binding guard's own 409 codes say
+      // instead that the request's prefix contradicts the confirmed binding.
       if (e instanceof ApiError && e.status === 409) {
-        setInductionError(
-          t(
-            "An induction is already in progress or a proposal is awaiting review for this namespace. Finish reviewing it before starting a new one.",
-          ),
-        );
-        setInductionLocked(true);
-        setActiveTab("proposals");
+        if (e.code === "prefix_not_configured") {
+          setInductionError(
+            t(
+              "This namespace has no confirmed ontology URI prefix. A platform administrator must confirm one in the namespace settings, then start a new induction.",
+            ),
+          );
+        } else if (e.code === "prefix_mismatch") {
+          setInductionError(
+            t(
+              "The request did not match this namespace's confirmed prefix. Open the Induce dialog again so it reads the confirmed prefix, then start a new induction.",
+            ),
+          );
+        } else {
+          setInductionError(
+            t(
+              "An induction is already in progress or a proposal is awaiting review for this namespace. Finish reviewing it before starting a new one.",
+            ),
+          );
+          setInductionLocked(true);
+          setActiveTab("proposals");
+        }
       } else {
         setInductionError((e as Error).message);
       }
@@ -658,6 +736,20 @@ export function OntologyPage() {
       );
   // The notice says the same, with the proposal's id as a link to its page.
   const [reviewingBefore, reviewingAfter = ""] = reviewing.split("{proposal}");
+
+  // Flag-on submit gating: the confirmed prefix must be read and confirmed
+  // before an induce request may be sent. Each state names its own remedy.
+  const prefixGate = !prefixFeature
+    ? undefined
+    : prefixError !== null
+      ? t("The confirmed prefix could not be read. Retry before inducing.")
+      : prefixBinding === null
+        ? t("Reading the confirmed prefix…")
+        : prefixBinding.status !== "confirmed"
+          ? t(
+              "No prefix has been confirmed for this namespace yet. A platform administrator must confirm one in the namespace settings first.",
+            )
+          : undefined;
 
   return (
     <SpaceBetween size="l">
@@ -836,10 +928,13 @@ export function OntologyPage() {
                     (strategy !== "bridge_to_tables" &&
                       selectedDatasources.length === 0) ||
                     inductionLocked ||
-                    !canChange
+                    !canChange ||
+                    prefixGate !== undefined
                   }
                   disabledReason={
-                    denied ?? (inductionLocked ? lockedReason : undefined)
+                    denied ??
+                    (inductionLocked ? lockedReason : undefined) ??
+                    prefixGate
                   }
                 >
                   {t("Start induction")}
@@ -849,6 +944,43 @@ export function OntologyPage() {
           }
         >
           <SpaceBetween size="m">
+            {prefixFeature && (
+              <FormField
+                label={t("Ontology URI prefix")}
+                description={t(
+                  "Confirmed for this namespace in its settings; every induction reuses it.",
+                )}
+              >
+                {prefixError !== null ? (
+                  <Alert
+                    type="error"
+                    header={t("Failed to load the confirmed prefix")}
+                    action={
+                      <Button onClick={() => setPrefixRetryKey((k) => k + 1)}>
+                        {t("Retry")}
+                      </Button>
+                    }
+                  >
+                    {prefixError}
+                  </Alert>
+                ) : prefixBinding === null ? (
+                  <StatusIndicator type="loading">
+                    {t("Loading…")}
+                  </StatusIndicator>
+                ) : prefixBinding.status === "confirmed" ? (
+                  <Input
+                    value={prefixBinding.ontologyUriPrefix ?? ""}
+                    readOnly
+                  />
+                ) : (
+                  <Alert type="warning">
+                    {t(
+                      "No prefix has been confirmed for this namespace yet. A platform administrator must confirm one in the namespace settings first.",
+                    )}
+                  </Alert>
+                )}
+              </FormField>
+            )}
             <FormField
               label={t("Strategy")}
               info={

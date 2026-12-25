@@ -236,6 +236,55 @@ export async function getInductionJob(
   );
 }
 
+/** The confirmed induce-prefix binding of one namespace, as served by the
+ *  self-hosted assembly's ontology-prefix routes
+ *  (deploy/vs-onto-engine-local/ontology_prefix_routes.py). Both the namespace
+ *  settings read and the Induce dialog's read return this shape:
+ *  ``unconfigured`` until a platform administrator confirms a value. */
+export interface PrefixBindingView {
+  status: "unconfigured" | "confirmed";
+  /** The confirmed IRI prefix; absent while unconfigured. */
+  ontologyUriPrefix?: string;
+  confirmedBy?: string;
+  confirmedAt?: string;
+}
+
+/** Management read for the namespace settings page (viewNamespace-gated). */
+export async function getNamespacePrefixBinding(
+  apiClient: ApiClient,
+  namespace: string,
+): Promise<PrefixBindingView> {
+  return apiClient.get<PrefixBindingView>(
+    `/namespaces/${encodeURIComponent(namespace)}/ontology-prefix`,
+  );
+}
+
+/** The read every Induce dialog does (manageOntology-gated, like the induce
+ *  routes themselves). */
+export async function getInducePrefixBinding(
+  apiClient: ApiClient,
+  namespace: string,
+): Promise<PrefixBindingView> {
+  return apiClient.get<PrefixBindingView>(
+    `/namespaces/${encodeURIComponent(namespace)}/induce/ontology-prefix`,
+  );
+}
+
+/** The explicit admin confirm (PUT, manageNamespace + platform-admin). The
+ *  server normalizes (appends ``#`` to a bare prefix) and rejects a second,
+ *  different confirmation with 409. Errors surface the server's message; a
+ *  denial never discloses the saved value. */
+export async function confirmNamespacePrefix(
+  apiClient: ApiClient,
+  namespace: string,
+  prefix: string,
+): Promise<PrefixBindingView> {
+  return apiClient.put<PrefixBindingView>(
+    `/namespaces/${encodeURIComponent(namespace)}/ontology-prefix`,
+    { ontologyUriPrefix: prefix },
+  );
+}
+
 /** One page of the Smithy ``ListProposals`` output. */
 export interface ListProposalsPage {
   proposals: Proposal[];

@@ -7,5 +7,6 @@
   "apiEndpoint": "/local-api",
   "evaluatePanel": false,
   "localNamespaceManagement": true,
-  "localOntology": true
+  "localOntology": true,
+  "localOntologyPrefix": true
 }

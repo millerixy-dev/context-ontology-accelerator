@@ -42,6 +42,15 @@ export interface RuntimeContext {
    * existing ontology pages unconditionally.
    */
   readonly localOntology?: boolean;
+  /**
+   * Induce-prefix reuse extension (vs-console-induce-prefix-reuse): with
+   * `"localProfile": true` AND `"localOntologyPrefix": true` the console
+   * registers the namespace settings' prefix card and the Induce dialog reads
+   * the namespace's confirmed prefix (readonly display, submit gating). The
+   * default-off dialogs keep sending the hardcoded prefix unchanged — the
+   * server's own route/entry flags remain the authority.
+   */
+  readonly localOntologyPrefix?: boolean;
   /** AgentCore Runtime ARN. Frontend builds the invocations URL from this + region. */
   readonly serveRuntimeArn?: string;
   /** MCP Server AgentCore Runtime ARN. Frontend builds the MCP endpoint URL from this + region. */
@@ -73,6 +82,15 @@ export const localNamespaceManagementEnabled = (
  */
 export const localOntologyEnabled = (config: RuntimeContext | undefined) =>
   config?.localProfile === true && config?.localOntology === true;
+
+/**
+ * Whether the induce-prefix reuse UI is on: local profile AND the explicit
+ * prefix flag. The server's own entry/engine flags decide what actually
+ * exists; this flag only shapes which affordances the console offers.
+ */
+export const localOntologyPrefixEnabled = (
+  config: RuntimeContext | undefined,
+) => config?.localProfile === true && config?.localOntologyPrefix === true;
 
 /** Whether the Evaluate page is turned on (only by `"evaluatePanel": true`). */
 export const evaluatePanelEnabled = (config: RuntimeContext | undefined) =>
