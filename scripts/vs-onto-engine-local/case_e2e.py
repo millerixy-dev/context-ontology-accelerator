@@ -14,6 +14,12 @@ Subcommands:
                      backends (compose down/up keeping volumes, ExtendDB
                      restart), then read back versions A/B snapshots and
                      redeploy A without re-sending any proposal.
+  close-extension 6.2 (vs-jdbc-source-local) — with SOURCES_ROUTES=0, no data
+                     catalog and no scan worker: steward login, namespace
+                     reads and ``-mock`` induction keep working, sources POST
+                     is 403, a real-source induction fails on the unreachable
+                     catalog; re-enabled, sources and table review statuses
+                     read back and the catalog serves the approved tables.
 
 The proposal chain is the REAL native pipeline: ``POST /induce`` runs the
 table_to_ontology strategy against the bundled ``ds-pc-insurance-mock``
@@ -32,16 +38,46 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
+import socket
 import subprocess
 import sys
+import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import boto3
 from botocore.config import Config
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+_ENV_FILE = REPO_ROOT / "deploy" / "vs-onto-engine-local" / ".env"
+
+
+def _load_env_file() -> None:
+    """Copy missing COA_*/VS_* vars from the assembly's .env into os.environ.
+
+    Values are never printed or logged. ``case_api_entry`` reads the steward
+    password at import time, so this runs before that import.
+    """
+    if not _ENV_FILE.exists():
+        return
+    for line in _ENV_FILE.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, _, value = line.partition("=")
+        name, value = name.strip(), value.strip().strip("'\"")
+        if name.startswith(("COA_", "VS_")) and name and name not in os.environ:
+            os.environ[name] = value
+
+
+_load_env_file()
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import case_api_entry  # noqa: E402
+import case_sources_api as cs  # noqa: E402
 from case_api_entry import Case, _session, login  # noqa: E402
 
 STATE_DIR = Path(os.getenv("COA_VS_ONTO_ENGINE_STATE", str(Path.home() / ".coa-vs-onto-engine-local")))
@@ -719,6 +755,369 @@ def cmd_rebuild() -> int:
     return 1 if failures else 0
 
 
+# --- close-extension (6.2, vs-jdbc-source-local) ------------------------------
+
+ENTRY_PORT_CLOSE = 8337
+# The engine reads DATA_CATALOG_URL at startup: 8341 when the assembly's
+# data-catalog switch is on, else its native default :8003. Closing the
+# extension means no catalog listener on that port in either configuration.
+_CLOSE_CATALOG_DEFAULT = "8341" if os.getenv("VS_ONTO_ENGINE_DATA_CATALOG") == "1" else "8003"
+CLOSE_CATALOG_PORT = int(os.getenv("COA_VSJDBC_CLOSE_CATALOG_PORT", _CLOSE_CATALOG_DEFAULT))
+CLOSE_MOCK_PREFIX = f"http://coa.amazon.com/namespace/{NS_A}/ontology/close-ext#"
+CLOSE_MOCK_LABEL = "vsjdbc-close-ext-mock"
+CLOSE_REAL_PREFIX = f"http://coa.amazon.com/namespace/{NS_A}/ontology/close-ext-real#"
+CLOSE_REAL_LABEL = "vsjdbc-close-ext-real"
+INDUCE_TIMEOUT_S = 420
+
+
+def _require_free_port(port: int, what: str) -> None:
+    """Fail before spawning when a needed port is taken by another process."""
+    with socket.socket() as s:
+        s.settimeout(1)
+        if s.connect_ex(("127.0.0.1", port)) == 0:
+            raise SystemExit(f"port {port} is already in use ({what}); stop that process first")
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _terminate_entry(proc: subprocess.Popen[Any] | None) -> None:
+    """Stop a case_sources_api.spawn_entry process (a direct python child)."""
+    if proc is None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def _spawn_script(command: str, extra_env: dict[str, str] | None = None) -> tuple[subprocess.Popen[Any], Path]:
+    """Run one launch-script command in the background; caller terminates it.
+
+    ``start_new_session`` puts the bash wrapper and its uv/python child in
+    their own process group, so ``_terminate_group`` can stop the whole tree —
+    a plain ``terminate()`` on the bash wrapper leaves the child as an orphan
+    (the same orphan history the 6.1 verify script documents for workers).
+    """
+    fd, log_name = tempfile.mkstemp(prefix=f"vsjdbc-close-{command}-", suffix=".log")
+    os.close(fd)
+    log_path = Path(log_name)
+    proc = subprocess.Popen(
+        ["bash", str(REPO_ROOT / "scripts" / "vs-onto-engine-local.sh"), command],
+        cwd=str(REPO_ROOT),
+        env={**os.environ, **(extra_env or {})},
+        stdout=log_path.open("wb"),
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    return proc, log_path
+
+
+def _terminate_group(proc: subprocess.Popen[Any] | None, log_path: Path | None) -> None:
+    """SIGTERM the spawn's process group, then SIGKILL anything left."""
+    if proc is None:
+        return
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        proc.terminate()
+        return
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        with suppress(ProcessLookupError):
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    if log_path is not None:
+        with suppress(OSError):
+            log_path.unlink()
+
+
+def _spawn_catalog(port: int) -> tuple[subprocess.Popen[Any], Path]:
+    """The launch script's data-catalog command on the engine's catalog port.
+
+    The engine reads ``DATA_CATALOG_URL`` at startup (8341 when enabled, else
+    its native default ``http://localhost:8003``), so serving the catalog on
+    that port needs no engine restart — the same trick the 6.1 verify script
+    uses.
+    """
+    proc, log_path = _spawn_script("data-catalog", {"VS_ONTO_ENGINE_CATALOG_PORT": str(port)})
+    probe = f"http://127.0.0.1:{port}/api/v1/catalogs/00000000-0000-4000-8000-000000000000"
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise SystemExit(
+                f"data-catalog exited early ({proc.returncode}):\n{log_path.read_text(errors='replace')[-1500:]}"
+            )
+        try:
+            _session.get(probe, timeout=3)
+            return proc, log_path
+        except Exception:
+            time.sleep(1)
+    _terminate_group(proc, log_path)
+    raise SystemExit("data-catalog not ready in time")
+
+
+def _pick_source() -> str:
+    """A real JDBC source with approved tables, read from ExtendDB directly.
+
+    The 6.1 UI run leaves exactly such a source (all five pc_insurance tables
+    APPROVED); the 4.3/5.1 scan cases may have left one with a single
+    approval — either satisfies the closed-catalog induction and the
+    re-enabled readback. Read order: an APPROVED source first, then the most
+    recently updated candidate.
+    """
+    table = boto3.resource(
+        "dynamodb",
+        region_name="us-east-1",
+        endpoint_url=case_api_entry.EXTENDDB,
+        aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
+        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        config=Config(retries={"max_attempts": 2}),
+    ).Table("vs-onto-engine-local-sources")
+    rows: list[dict] = []
+    kwargs: dict = {}
+    while True:
+        page = table.scan(**kwargs)
+        rows.extend(page.get("Items", []))
+        start_key = page.get("LastEvaluatedKey")
+        if not start_key:
+            break
+        kwargs["ExclusiveStartKey"] = start_key
+    candidates = [
+        row
+        for row in rows
+        if str(row.get("namespaceId", "")) == NS_A
+        and str(row.get("sourceType", "")) == "DATABASE"
+        and int(row.get("tablesApproved") or 0) > 0
+    ]
+    if not candidates:
+        raise SystemExit(
+            "no JDBC source with approved tables in namespace A — run "
+            "scripts/vs-native-jdbc-source/verify_ui_jdbc_source.py (task 6.1) first"
+        )
+    approved = [row for row in candidates if str(row.get("status", "")) == "APPROVED"]
+    pool = approved or candidates
+    newest = max(pool, key=lambda row: str(dig(row, "updatedAt", "createdAt", default="")))
+    return str(newest["sourceId"])
+
+
+def _induce_job_terminal(token: str, job_id: str) -> dict:
+    """Poll one induction job to a terminal status (inline, no proposal wait:
+    the native duplicate guard completes a job with ``duplicate_of`` instead
+    of creating a proposal, so ``induce_proposal``'s pending wait would hang)."""
+
+    def job():
+        r = entry_request("GET", f"/namespaces/{NS_A}/induce/jobs/{job_id}", token)
+        return r.json() if r.status_code == 200 else {"httpStatus": r.status_code, "body": r.text[:200]}
+
+    return poll(
+        job,
+        until=lambda j: str(dig(j, "status", default="")).lower() in ("completed", "failed"),
+        timeout_s=INDUCE_TIMEOUT_S,
+        interval=3.0,
+        description=f"induction job {job_id}",
+    )
+
+
+def _induce_body(datasource_ids: list[str], prefix: str, label: str) -> dict:
+    return {
+        "datasourceIds": datasource_ids,
+        "ontologyUriPrefix": prefix,
+        "strategy": "table_to_ontology",
+        "groundingMode": "NONE",
+        "label": label,
+    }
+
+
+def _induce_after_lock_release(token: str, body: dict) -> Any:
+    """POST /induce, waiting out the previous run's lock-release tail.
+
+    The native worker writes the terminal job status before its ``finally``
+    deletes the in-flight lock, so a job observed as ``completed`` can still
+    be followed by a few hundred ms of 409 "An induction is already in
+    progress". Retry only that specific race, never a block-until-reviewed 409.
+    """
+    deadline = time.monotonic() + 30
+    while True:
+        resp = entry_request("POST", f"/namespaces/{NS_A}/induce", token, body)
+        lock_held = resp.status_code == 409 and "already in progress" in resp.text
+        if not lock_held or time.monotonic() >= deadline:
+            return resp
+        time.sleep(1)
+
+
+def cmd_close_extension() -> int:
+    """Task 6.2: native behavior with the sources extension closed, then open.
+
+    Closed phase — SOURCES_ROUTES=0, no data catalog, no scan worker: the
+    native control-plane routes and the engine's ``-mock`` fixture induction
+    keep working, the sources POST is an unbound-route 403, and a real-source
+    induction fails on the engine's closed catalog default. Re-enabled phase —
+    a cp+sources entry and the catalog on the engine's default port: source
+    and table review state reads back, and the catalog serves exactly the
+    approved tables the entry reports.
+    """
+    case_api_entry.EVIDENCE = STATE_DIR / "evidence" / "e2e-close-extension.jsonl"
+    evidence = case_api_entry.EVIDENCE
+    evidence_start = len(evidence.read_text().splitlines()) if evidence.exists() else 0
+    token = login("onto-steward")
+    source_id = _pick_source()
+    _require_free_port(ENTRY_PORT_CLOSE, "the entry spawned by this case")
+    _require_free_port(CLOSE_CATALOG_PORT, "the data catalog (the engine's native DATA_CATALOG_URL default)")
+
+    compat_port = _free_port()
+    compat = {"NNI_COMPAT_PORT": str(compat_port), "AWS_ENDPOINT_URL_SSM": f"http://127.0.0.1:{compat_port}"}
+    entry: subprocess.Popen[Any] | None = None
+    catalog: subprocess.Popen[Any] | None = None
+    catalog_log: Path | None = None
+    approved: list[str] = []
+    try:
+        entry, _ = cs.spawn_entry(ENTRY_PORT_CLOSE, cp=True, sources=False, extra_env=compat)
+        # The native block-until-reviewed guard allows one in-flight proposal
+        # per namespace; a pending proposal left by a preceding 6.1 UI run
+        # would otherwise reject X03/X04 with 409 before the engine is called.
+        stale = _reject_stale_proposals(token, ())
+        if stale:
+            print(f"cancelled stale blocking proposals: {stale}", flush=True)
+
+        with Case(
+            "X01-closed-namespaces-readable", "SOURCES_ROUTES=0: steward GET /namespaces -> 200 native list"
+        ) as case:
+            r = entry_request("GET", "/namespaces", token)
+            payload = r.json() if r.status_code == 200 else {}
+            names = payload.get("namespaces", [])
+            case.ok(status=r.status_code, count=len(names)) if (
+                r.status_code == 200 and isinstance(names, list)
+            ) else case.fail(status=r.status_code, body=r.text[:200])
+
+        with Case(
+            "X02-closed-sources-post-403", "SOURCES_ROUTES=0: POST .../sources -> 403 Missing Authentication Token"
+        ) as case:
+            r = entry_request("POST", f"/namespaces/{NS_A}/sources", token, body={})
+            body = r.json() if r.status_code == 403 else {}
+            case.ok(status=r.status_code, message=body.get("message")) if (
+                r.status_code == 403 and body.get("message") == "Missing Authentication Token"
+            ) else case.fail(status=r.status_code, body=r.text[:200])
+
+        with Case(
+            "X03-closed-mock-induction-completes",
+            "-mock induction: the engine's fixture path completes with no catalog, proposal or duplicate_of set",
+        ) as case:
+            resp = entry_request(
+                "POST",
+                f"/namespaces/{NS_A}/induce",
+                token,
+                _induce_body(["ds-pc-insurance-mock"], CLOSE_MOCK_PREFIX, CLOSE_MOCK_LABEL),
+            )
+            if resp.status_code == 409:
+                existing = _find_proposal(token, CLOSE_MOCK_LABEL, ("pending", "updated"), ontology=CLOSE_MOCK_PREFIX)
+                case.ok(duplicate=True, proposalId=existing) if existing else case.fail(
+                    status=409, body=resp.text[:300]
+                )
+            elif resp.status_code != 202:
+                case.fail(status=resp.status_code, body=resp.text[:300])
+            else:
+                job_id = str(dig(resp.json(), "jobId", "job_id") or "")
+                terminal = _induce_job_terminal(token, job_id) if job_id else {}
+                status = str(dig(terminal, "status", default="")).lower()
+                proposal = dig(terminal, "proposalId", "proposal_id", "duplicateOf", "duplicate_of")
+                case.ok(jobStatus=status, proposal=proposal) if (status == "completed" and proposal) else case.fail(
+                    jobStatus=status, job=json.dumps(terminal, default=str)[:300]
+                )
+
+        with Case(
+            "X04-closed-real-induction-fails",
+            "real-source induction: the engine's catalog fetch hits the closed default -> job failed",
+        ) as case:
+            resp = _induce_after_lock_release(token, _induce_body([source_id], CLOSE_REAL_PREFIX, CLOSE_REAL_LABEL))
+            if resp.status_code != 202:
+                case.fail(status=resp.status_code, body=resp.text[:300])
+            else:
+                job_id = str(dig(resp.json(), "jobId", "job_id") or "")
+                terminal = _induce_job_terminal(token, job_id) if job_id else {}
+                status = str(dig(terminal, "status", default="")).lower()
+                error = str(dig(terminal, "error", "errorMessage", default=""))
+                connection_error = any(
+                    word in error.lower() for word in ("connect", "catalog", "refused", "unreachable")
+                )
+                case.ok(jobStatus=status, error=error[:160]) if (
+                    status == "failed" and connection_error
+                ) else case.fail(jobStatus=status, error=error[:160])
+    finally:
+        _terminate_entry(entry)
+        entry = None
+
+    try:
+        entry, _ = cs.spawn_entry(ENTRY_PORT_CLOSE, cp=True, sources=True, extra_env={**cs.SCAN_ENV, **compat})
+        catalog, catalog_log = _spawn_catalog(CLOSE_CATALOG_PORT)
+
+        with Case(
+            "X05-reenabled-review-readback",
+            "re-enabled: the source reads back and table review statuses match tablesApproved",
+        ) as case:
+            list_r = entry_request("GET", f"/namespaces/{NS_A}/sources", token)
+            items = list_r.json().get("items", []) if list_r.status_code == 200 else []
+            listed = any(str(item.get("sourceId", "")) == source_id for item in items if isinstance(item, dict))
+            get_r = entry_request("GET", f"/namespaces/{NS_A}/sources/{source_id}", token)
+            details = (get_r.json().get("databaseDetails") or {}) if get_r.status_code == 200 else {}
+            tables_r = entry_request("GET", f"/namespaces/{NS_A}/sources/{source_id}/tables", token)
+            table_items = tables_r.json().get("items", []) if tables_r.status_code == 200 else []
+            approved = sorted(
+                str(t.get("name", "")) for t in table_items if str(t.get("reviewStatus", "")) == "APPROVED"
+            )
+            tables_approved = int(details.get("tablesApproved") or 0)
+            case.ok(
+                listStatus=list_r.status_code,
+                listed=listed,
+                getStatus=get_r.status_code,
+                tablesStatus=tables_r.status_code,
+                tablesApproved=tables_approved,
+                approved=approved,
+            ) if (
+                list_r.status_code == 200
+                and listed
+                and get_r.status_code == 200
+                and tables_r.status_code == 200
+                and bool(table_items)
+                and tables_approved == len(approved)
+                and tables_approved >= 1
+            ) else case.fail(
+                listStatus=list_r.status_code,
+                listed=listed,
+                getStatus=get_r.status_code,
+                tablesStatus=tables_r.status_code,
+                tablesApproved=tables_approved,
+                approved=approved,
+            )
+
+        with Case(
+            "X06-catalog-serves-approved-tables",
+            "catalog GET /api/v1/catalogs/{id} -> exactly the approved tables the entry reports",
+        ) as case:
+            r = _session.get(f"http://127.0.0.1:{CLOSE_CATALOG_PORT}/api/v1/catalogs/{source_id}", timeout=30)
+            catalog_tables = sorted(
+                str(t.get("name", ""))
+                for db in (r.json().get("databases", []) if r.status_code == 200 else [])
+                for t in db.get("tables", [])
+            )
+            case.ok(status=r.status_code, tables=catalog_tables) if (
+                r.status_code == 200 and catalog_tables == approved and len(catalog_tables) >= 1
+            ) else case.fail(status=r.status_code, tables=catalog_tables, approvedFromEntry=approved)
+    finally:
+        _terminate_entry(entry)
+        _terminate_group(catalog, catalog_log)
+
+    with open(evidence) as f:
+        lines = f.read().splitlines()[evidence_start:]
+    failures = sum(1 for line in lines if json.loads(line).get("pass") is False)
+    print(f"close-extension done: cases={len(lines)} failures={failures}", flush=True)
+    return 1 if failures else 0
+
+
 def main() -> int:
     command = sys.argv[1] if len(sys.argv) > 1 else "aba"
     evidence_path().parent.mkdir(parents=True, exist_ok=True)
@@ -728,7 +1127,9 @@ def main() -> int:
         return cmd_failures()
     if command == "rebuild":
         return cmd_rebuild()
-    raise SystemExit(f"unknown subcommand {command!r}; use aba|failures|rebuild")
+    if command == "close-extension":
+        return cmd_close_extension()
+    raise SystemExit(f"unknown subcommand {command!r}; use aba|failures|rebuild|close-extension")
 
 
 if __name__ == "__main__":
