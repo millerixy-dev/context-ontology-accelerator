@@ -64,7 +64,9 @@ process — a private stateless DataZone/SSM compat listener on
 native namespace creation actually performs. With ``SOURCES_ROUTES=1``
 (vs-jdbc-source-local) the entry also serves the native sources route group
 (``SourceRoutes``); both groups follow the same ``RouteGroup`` protocol and
-close independently.
+close independently. With ``CREDENTIAL_ALIAS=1`` (vs-jdbc-credential-alias)
+``SourceRoutes`` additionally completes blank or short JDBC credential
+references from the local credentials file before calling the native handler.
 """
 
 from __future__ import annotations
@@ -85,6 +87,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 # failure here is a startup failure — the assembly blocks readiness by design.
 from coa_control_plane.authorization import handler as native_authorizer
 from coa_ontology import api_proxy_handler as native_proxy
+from credential_alias import CredentialAliasError, CredentialAliasResolver
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -279,7 +282,8 @@ class SourceRoutes:
         if not self._handlers:
             raise SystemExit(f"no {self._TEMPLATE_PREFIX} templates in the generated OpenAPI")
         self._templates = sorted(self._handlers, key=lambda t: (-t.count("/"), t))
-        _log.info("source_routes_bound routes=%s", len(self._templates))
+        self._aliases = CredentialAliasResolver.from_env()
+        _log.info("source_routes_bound routes=%s alias=%s", len(self._templates), bool(self._aliases))
 
     @staticmethod
     def _load_handler() -> Callable[..., dict]:
@@ -338,7 +342,12 @@ class SourceRoutes:
     ) -> tuple[int, list[tuple[str, str]], bytes]:
         """Authorize one sources request and dispatch it to the native handler."""
         allowed, handler = self._handlers[template]
-        return _dispatch_authorized(
+        if self._aliases is not None:
+            try:
+                body = self._aliases.expand_request(body, unquote(raw_params.get("namespaceId", "")))
+            except CredentialAliasError as exc:
+                return 400, _json_headers(), json.dumps({"message": str(exc)}).encode("utf-8")
+        status, out_headers, resp_body = _dispatch_authorized(
             method=method,
             raw_path=raw_path,
             query=query,
@@ -350,6 +359,9 @@ class SourceRoutes:
             handler=handler,
             log_label="source_routes",
         )
+        if self._aliases is not None and 200 <= status < 300:
+            resp_body = self._aliases.collapse_response(resp_body)
+        return status, out_headers, resp_body
 
 
 class ControlPlaneRoutes:

@@ -533,6 +533,12 @@ cmd_entry() {
   # vs-jdbc-source-local: pass VS_ONTO_ENGINE_SOURCES_ROUTES=1 to also bind
   # the native sources route group (data sources). Credentials resolution on
   # the create path needs the secrets endpoint started first (secrets).
+  # vs-jdbc-credential-alias: VS_ONTO_ENGINE_CREDENTIAL_ALIAS=1 enables blank
+  # or short JDBC credential completion from the local credentials file.
+  local credential_alias_env=()
+  if [ "${VS_ONTO_ENGINE_CREDENTIAL_ALIAS:-0}" = "1" ]; then
+    credential_alias_env=(CREDENTIAL_ALIAS=1)
+  fi
   env "${EXTENDDB_ENV[@]}" \
   JWKS_ISSUER="http://127.0.0.1:8081/realms/coa-local-test" \
   JWKS_URI="http://127.0.0.1:8081/realms/coa-local-test/protocol/openid-connect/certs" \
@@ -552,6 +558,7 @@ cmd_entry() {
   ${CP_ENV[@]:+"${CP_ENV[@]}"} \
   ${SECRETS_ENV[@]:+"${SECRETS_ENV[@]}"} \
   ${SOURCES_ENV[@]:+"${SOURCES_ENV[@]}"} \
+  ${credential_alias_env[@]:+"${credential_alias_env[@]}"} \
   uv run python "$DEPLOY_DIR/api_entry.py"
 }
 

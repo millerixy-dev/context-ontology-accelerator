@@ -946,8 +946,6 @@ export function validateStep2(
     if (!model.dbPort.trim()) errs.dbPort = t("Port is required.");
     if (!model.dbDatabaseName.trim())
       errs.dbDatabaseName = t("Database name is required.");
-    if (!model.dbSecretArn.trim())
-      errs.dbSecretArn = t("Secrets Manager ARN is required.");
     const roleErr = validateCrossAccountRoleArn(
       model.jdbcCrossAccountRoleArn,
       t,
