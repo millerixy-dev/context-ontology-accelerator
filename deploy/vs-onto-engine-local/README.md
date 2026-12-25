@@ -83,6 +83,7 @@ curl -s http://127.0.0.1:8001/readiness         # graph/vector/embeddings 应为
 | 变量 | 作用 |
 | --- | --- |
 | `VS_ONTO_ENGINE_SOURCES_ROUTES=1` | 入口注册 `SourceRoutes`，绑定原生 `/namespaces/{namespaceId}/sources…` 模板；未设置时这些路径返回 403 |
+| `VS_ONTO_ENGINE_CREDENTIAL_ALIAS=1` | 为入口注入 `CREDENTIAL_ALIAS=1`，创建 JDBC 数据源时凭据留空则按 Namespace 自动补全第一条绑定凭据，凭据短名映射为完整 ARN，详情响应折回短名；未设置时按原生契约要求完整 ARN |
 | `VS_ONTO_ENGINE_DATA_CATALOG=1` | 为 `engine` 注入 `DATA_CATALOG_URL=http://127.0.0.1:${VS_ONTO_ENGINE_CATALOG_PORT:-8341}`；未设置时引擎使用原生默认 `http://localhost:8003` |
 | `VS_ONTO_ENGINE_CP_ROUTES=1` | 入口注册 `ControlPlaneRoutes`（命名空间/角色/授权），浏览器管理命名空间时需要；可与 `SOURCES_ROUTES` 独立开关 |
 | `VS_ONTO_ENGINE_JDBC_NAMESPACE` | 凭据条目的 `coa:namespace` 绑定目标，默认验收 Namespace `33333333-3333-4333-8333-333333333333` |
@@ -95,11 +96,11 @@ curl -s http://127.0.0.1:8001/readiness         # graph/vector/embeddings 应为
 
 `jdbc-credentials` 命令生成 `deploy/vs-onto-engine-local/jdbc-credentials.json`（已加入 `.gitignore`，模式 600，密码取自 `.env` 的 `COA_JDBC_PG_PASSWORD`），不含凭据的示例见 [jdbc-credentials.example.json](jdbc-credentials.example.json)。文件为 `{"version": 1, "secrets": [...]}`，每条包含：
 
-- `arn`：Smithy `SecretArn` 形状的 ARN 形式标识，填进控制台向导的 `credentialSecretArn`；账号固定为 `000000000000`。
+- `arn`：Smithy `SecretArn` 形状的 ARN 形式标识，账号固定为 `000000000000`。启用 `VS_ONTO_ENGINE_CREDENTIAL_ALIAS=1` 时控制台凭据字段可留空，入口按 `coa:namespace` 选择第一条绑定凭据并补成该 ARN；也可填写 `:secret:` 之后的短名（如 `vsjdbc/pc-insurance-pcapp-L0cal01`）或完整 ARN，详情读回显示短名。
 - `username` / `password`：数据库用户名与密码，仅由 8339 端点在内存应答，不写日志、错误或接口响应。
 - `tags`：必须含 `coa:namespace` 且等于目标 Namespace UUID，供未修改的原生 `check_secret_namespace_binding` 校验；未绑定凭据返回 400。
 
-生成文件包含三条：正常凭据、故意错误密码（4.3 认证失败用例）、不同 ARN 的正常凭据（4.3 不可达主机用例）。端点进程要求的权限位为 600，过宽时拒绝启动。
+生成文件包含三条：正常凭据、故意错误密码（4.3 认证失败用例）、不同 ARN 的正常凭据（4.3 不可达主机用例）。自动补全按文件顺序取第一条绑定当前 Namespace 的凭据，因此正常凭据排在最前；负向用例需显式填写其完整 ARN 或短名。端点进程要求的权限位为 600，过宽时拒绝启动。
 
 ### 从零启动与接入步骤
 
@@ -117,7 +118,7 @@ curl -s http://127.0.0.1:8001/readiness         # graph/vector/embeddings 应为
 ./scripts/vs-onto-engine-local.sh scan-worker
 
 # 2) 入口与引擎（各自终端）
-VS_ONTO_ENGINE_CP_ROUTES=1 VS_ONTO_ENGINE_SOURCES_ROUTES=1 \
+VS_ONTO_ENGINE_CREDENTIAL_ALIAS=1 VS_ONTO_ENGINE_CP_ROUTES=1 VS_ONTO_ENGINE_SOURCES_ROUTES=1 \
   ./scripts/vs-onto-engine-local.sh entry
 VS_ONTO_ENGINE_DATA_CATALOG=1 \
   ./scripts/vs-onto-engine-local.sh engine
@@ -126,7 +127,7 @@ VS_ONTO_ENGINE_DATA_CATALOG=1 \
 pnpm --filter coa-web-app exec vite --host 127.0.0.1
 ```
 
-在浏览器中登录 `onto-steward`，进入 Ontology Local A 的 Sources → Connect source，选择 JDBC database / PostgreSQL，填写主机 `127.0.0.1`、端口 `15432`、库 `pc_insurance` 与上表正常凭据的 `arn`，取消勾选 AI metadata enrichment 后提交；扫描工作进程把数据源推进到待评审，核对 5 张表后点击 Approve selected；`GET http://127.0.0.1:8341/api/v1/catalogs/{sourceId}` 随即返回已批准表，本体归纳即可基于真实 schema 生成提案。
+在浏览器中登录 `onto-steward`，进入 Ontology Local A 的 Sources → Connect source，选择 JDBC database / PostgreSQL，填写主机 `127.0.0.1`、端口 `15432`、库 `pc_insurance`，`Credential secret ARN` 留空即可（入口自动补全第一条绑定该 Namespace 的正常凭据；也可填短名 `vsjdbc/pc-insurance-pcapp-L0cal01` 或完整 ARN），取消勾选 AI metadata enrichment 后提交；扫描工作进程把数据源推进到待评审，核对 5 张表后点击 Approve selected；`GET http://127.0.0.1:8341/api/v1/catalogs/{sourceId}` 随即返回已批准表，本体归纳即可基于真实 schema 生成提案。
 
 ### 验收命令
 
@@ -134,6 +135,10 @@ pnpm --filter coa-web-app exec vite --host 127.0.0.1
 ./scripts/vs-onto-engine-local.sh sources-ddb-cases # 1.1 原生 DAO 与 ExtendDB 兼容冒烟
 ./scripts/vs-onto-engine-local.sh secrets-cases     # 2.2 凭据绑定与未绑定拒绝
 ./scripts/vs-onto-engine-local.sh sources-cases     # 3.1/3.3/4.3/5.1 路由组、授权、扫描、评审
+uv run --no-sync python scripts/vs-onto-engine-local/case_credential_alias.py # 凭据留空/短名/透传/400 与详情折回
+uv run --no-sync python scripts/vs-onto-engine-local/case_credential_alias.py --closed # 关闭开关后的原生拒绝
+uv run --no-sync --with "playwright==1.61.0" python \
+    scripts/vs-native-jdbc-source/verify_credential_alias.py # 浏览器留空凭据向导
 uv run --no-sync --with "playwright==1.61.0" python \
     scripts/vs-native-jdbc-source/verify_ui_jdbc_source.py # 6.1 浏览器端到端
 uv run --no-sync python scripts/vs-onto-engine-local/case_e2e.py close-extension # 6.2 关闭扩展
@@ -143,7 +148,7 @@ uv run --no-sync python scripts/vs-onto-engine-local/case_e2e.py close-extension
 
 ### 关闭扩展
 
-停止 `scan-worker`、`data-catalog`、`datazone`、`secrets` 进程，并不再设置 `VS_ONTO_ENGINE_SOURCES_ROUTES` 与 `VS_ONTO_ENGINE_DATA_CATALOG` 重启入口与引擎；此时入口回到本体路由、`-mock` 归纳与控制台登录保持可用，ExtendDB 中已写入的数据源与评审记录保留，重新启用后可读回。
+停止 `scan-worker`、`data-catalog`、`datazone`、`secrets` 进程，并不再设置 `VS_ONTO_ENGINE_SOURCES_ROUTES`、`VS_ONTO_ENGINE_CREDENTIAL_ALIAS` 与 `VS_ONTO_ENGINE_DATA_CATALOG` 重启入口与引擎；此时入口回到本体路由、`-mock` 归纳与控制台登录保持可用，ExtendDB 中已写入的数据源与评审记录保留，重新启用后可读回。仅关闭 `VS_ONTO_ENGINE_CREDENTIAL_ALIAS` 时，控制台留空凭据由服务端原生校验拒绝，完整 ARN 仍可创建数据源且详情保留完整 ARN。
 
 ### 未验证范围
 
