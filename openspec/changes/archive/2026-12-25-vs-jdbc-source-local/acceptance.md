@@ -6,7 +6,7 @@
 
 | 任务 | 验证方式 | 结果 | 证据 / 说明 |
 | --- | --- | --- | --- |
-| 1.1 | `sources-ddb-cases` | PASS | `~/.coa-vs-onto-engine-local/evidence/sources-ddb-cases.jsonl`（25/25 `ok=true`）；ExtendDB 兼容说明见 [README](../../deploy/vs-onto-engine-local/README.md) |
+| 1.1 | `sources-ddb-cases` | PASS | `~/.coa-vs-onto-engine-local/evidence/sources-ddb-cases.jsonl`（25/25 `ok=true`）；ExtendDB 兼容说明见 [README](../../../../deploy/vs-onto-engine-local/README.md) |
 | 1.2 | `up --vector` + `status` | PASS | `jdbc-postgres` 仅绑定回环 `:15432`，首次启动执行 `pc_insurance` DDL 与样例数据，原生驱动可连 |
 | 1.3 | `jdbc-credentials` | PASS | 生成模式 600 的 `deploy/vs-onto-engine-local/jdbc-credentials.json`（已忽略），示例 `jdbc-credentials.example.json` 可解析，凭据带 `coa:namespace` 绑定标签 |
 | 2.1 | 单测 `test_vs_onto_engine_local_secrets_endpoint.py` | PASS | 解析、缺失凭据、标签过滤与日志脱敏 |
