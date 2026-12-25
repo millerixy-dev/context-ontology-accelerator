@@ -67,6 +67,11 @@ native namespace creation actually performs. With ``SOURCES_ROUTES=1``
 close independently. With ``CREDENTIAL_ALIAS=1`` (vs-jdbc-credential-alias)
 ``SourceRoutes`` additionally completes blank or short JDBC credential
 references from the local credentials file before calling the native handler.
+With ``INDUCIBLE_PROJECTION=1`` (vs-local-inducible-source-projection, EP-7)
+``SourceRoutes`` additionally projects fully table-reviewed PENDING_REVIEW
+database sources as APPROVED in the sources LIST response — a read-only,
+independently closable response post-processor composed with the credential
+alias on the same seam.
 """
 
 from __future__ import annotations
@@ -80,14 +85,18 @@ import uuid
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from urllib.parse import parse_qsl, unquote, urlsplit
+
+if TYPE_CHECKING:
+    from inducible_projection import InducibleSourceProjection
 
 # The native handlers import heavy packages (FastAPI, boto3, cedarpy). Import
 # failure here is a startup failure — the assembly blocks readiness by design.
 from coa_control_plane.authorization import handler as native_authorizer
 from coa_ontology import api_proxy_handler as native_proxy
 from credential_alias import CredentialAliasError, CredentialAliasResolver
+from inducible_projection import ResponsePostProcessor
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -283,7 +292,21 @@ class SourceRoutes:
             raise SystemExit(f"no {self._TEMPLATE_PREFIX} templates in the generated OpenAPI")
         self._templates = sorted(self._handlers, key=lambda t: (-t.count("/"), t))
         self._aliases = CredentialAliasResolver.from_env()
-        _log.info("source_routes_bound routes=%s alias=%s", len(self._templates), bool(self._aliases))
+        self._projection = self._load_projection()
+        # Ordered response post-processor seam (design.md 决策 1): each entry
+        # decides its own applicability; dispatch applies them in order so
+        # future response-side extensions join the list instead of new branches.
+        self._post_processors: list[ResponsePostProcessor] = []
+        if self._aliases is not None:
+            self._post_processors.append(self._collapse_response)
+        if self._projection is not None:
+            self._post_processors.append(self._project_response)
+        _log.info(
+            "source_routes_bound routes=%s alias=%s projection=%s",
+            len(self._templates),
+            bool(self._aliases),
+            self._projection is not None,
+        )
 
     @staticmethod
     def _load_handler() -> Callable[..., dict]:
@@ -292,6 +315,35 @@ class SourceRoutes:
         from coa_sources.api import sources_handler
 
         return sources_handler.handler
+
+    @staticmethod
+    def _load_projection() -> InducibleSourceProjection | None:
+        """The EP-7 projection when ``INDUCIBLE_PROJECTION`` is on, else ``None``.
+
+        Lazy like the native handler: the flag-off assembly never imports the
+        projection module's dependencies.
+        """
+        if os.getenv("INDUCIBLE_PROJECTION", "").lower() not in {"1", "true", "yes"}:
+            return None
+        from inducible_projection import InducibleSourceProjection
+
+        return InducibleSourceProjection.from_env()
+
+    def _collapse_response(
+        self, _method: str, _template: str, status: int, _raw_params: dict[str, str], resp_body: bytes
+    ) -> bytes:
+        """vs-jdbc-credential-alias seam: shorten known ARNs on 2xx responses."""
+        assert self._aliases is not None
+        if 200 <= status < 300:
+            return self._aliases.collapse_response(resp_body)
+        return resp_body
+
+    def _project_response(
+        self, method: str, template: str, status: int, raw_params: dict[str, str], resp_body: bytes
+    ) -> bytes:
+        """vs-local-inducible-source-projection seam (EP-7): rewrite the list response."""
+        assert self._projection is not None
+        return self._projection.project_response(method, template, raw_params, status, resp_body)
 
     def match(self, path: str) -> tuple[str, dict[str, str]] | None:
         """Match one RAW (percent-encoded) path against the sources templates."""
@@ -359,8 +411,8 @@ class SourceRoutes:
             handler=handler,
             log_label="source_routes",
         )
-        if self._aliases is not None and 200 <= status < 300:
-            resp_body = self._aliases.collapse_response(resp_body)
+        for processor in self._post_processors:
+            resp_body = processor(method, template, status, raw_params, resp_body)
         return status, out_headers, resp_body
 
 

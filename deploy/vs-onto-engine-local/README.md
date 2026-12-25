@@ -64,7 +64,7 @@ curl -s http://127.0.0.1:8001/readiness         # graph/vector/embeddings 应为
 
 ## JDBC 数据源自托管接入（vs-jdbc-source-local）
 
-本装配把原生控制台的 JDBC 向导接到本机 PostgreSQL 与自托管协议兼容服务：原生 Web、Smithy 契约、`packages/sources` 与 `packages/ontology-engine` 源码零改动，扩展全部位于 `deploy/vs-onto-engine-local/` 与启动脚本。设计、扩展点与开闭原则核对见 [归档设计文档](../../openspec/changes/archive/2026-12-25-vs-jdbc-source-local/design.md)，能力规格见 [local-jdbc-source](../../openspec/specs/local-jdbc-source/spec.md)、[local-source-catalog](../../openspec/specs/local-source-catalog/spec.md)、[local-credential-alias](../../openspec/specs/local-credential-alias/spec.md) 与 [local-bulk-review](../../openspec/specs/local-bulk-review/spec.md)。
+本装配把原生控制台的 JDBC 向导接到本机 PostgreSQL 与自托管协议兼容服务：原生 Web、Smithy 契约、`packages/sources` 与 `packages/ontology-engine` 源码零改动，扩展全部位于 `deploy/vs-onto-engine-local/` 与启动脚本。设计、扩展点与开闭原则核对见 [归档设计文档](../../openspec/changes/archive/2026-12-25-vs-jdbc-source-local/design.md)，能力规格见 [local-jdbc-source](../../openspec/specs/local-jdbc-source/spec.md)、[local-source-catalog](../../openspec/specs/local-source-catalog/spec.md)、[local-credential-alias](../../openspec/specs/local-credential-alias/spec.md)、[local-bulk-review](../../openspec/specs/local-bulk-review/spec.md) 与 [local-inducible-source-projection（EP-7 变更规格）](../../openspec/changes/vs-local-inducible-source-projection/specs/local-inducible-source-projection/spec.md)。
 
 ### 新增组件与端口
 
@@ -88,6 +88,7 @@ curl -s http://127.0.0.1:8001/readiness         # graph/vector/embeddings 应为
 | `VS_ONTO_ENGINE_CREDENTIAL_ALIAS=1` | 为入口注入 `CREDENTIAL_ALIAS=1`，创建 JDBC 数据源时凭据留空则按 Namespace 自动补全第一条绑定凭据，凭据短名映射为完整 ARN，详情响应折回短名；未设置时按原生契约要求完整 ARN |
 | `VS_ONTO_ENGINE_DATA_CATALOG=1` | 为 `engine` 注入 `DATA_CATALOG_URL=http://127.0.0.1:${VS_ONTO_ENGINE_CATALOG_PORT:-8341}`；未设置时引擎使用原生默认 `http://localhost:8003` |
 | `VS_ONTO_ENGINE_BULK_REVIEW=1` | 为入口注入 `REVIEW_QUEUE_URL` 与 `AWS_ENDPOINT_URL_SQS`（指向 `sqs` 端点），使控制台 `Approve source` / `Reject source` 与重扫结算走通原生批量评审；未设置时入口按原生行为返回 `500 REVIEW_QUEUE_URL not configured` |
+| `VS_ONTO_ENGINE_INDUCIBLE_PROJECTION=1` | 为入口注入 `INDUCIBLE_PROJECTION=1`（依赖 `VS_ONTO_ENGINE_SOURCES_ROUTES=1`）：数据源列表响应中，把已发现全部表评审通过的 `PENDING_REVIEW` 数据库源投影为 `APPROVED`，使 Induce Ontology 弹窗可选；只读投影，详见下文 EP-7 小节；未设置时列表与原生逐字节一致 |
 | `VS_ONTO_ENGINE_CP_ROUTES=1` | 入口注册 `ControlPlaneRoutes`（命名空间/角色/授权），浏览器管理命名空间时需要；可与 `SOURCES_ROUTES` 独立开关 |
 | `VS_ONTO_ENGINE_JDBC_NAMESPACE` | 凭据条目的 `coa:namespace` 绑定目标，默认验收 Namespace `33333333-3333-4333-8333-333333333333` |
 | `VS_ONTO_ENGINE_CATALOG_PORT` | 数据目录端点端口，默认 `8341` |
@@ -157,9 +158,29 @@ uv run --no-sync python scripts/vs-onto-engine-local/case_e2e.py close-extension
 
 6.1 证据（提案类与已批准表一一对应、无 `-mock` 夹具、表单/评审/归纳/提案截图）落盘 `~/.coa-vs-onto-engine-local/evidence/browser/`；6.2 证据落盘 `~/.coa-vs-onto-engine-local/evidence/e2e-close-extension.jsonl`。6.1 与 6.2 会按引擎的 `DATA_CATALOG_URL` 配置自行启动所需的数据目录端点，无需额外改引擎；运行 6.2 前需先停止 `entry`、`data-catalog` 与 `scan-worker` 进程以体现“扩展关闭”。
 
+### 可诱导数据源投影（vs-local-inducible-source-projection，EP-7）
+
+`VS_ONTO_ENGINE_INDUCIBLE_PROJECTION=1` 在 `SourceRoutes.dispatch` 的响应后处理接缝上启用只读投影
+（`inducible_projection.py`，与凭据别名折叠按序组合）：对 `GET /namespaces/{namespaceId}/sources` 的
+2xx 列表响应，凡原生状态为 `PENDING_REVIEW` 的数据库源，若其 `tablesApproved > 0` 且等于
+`tablesDiscovered`（预筛），且经原生 `read_assets_for_datasource` 复核全部已发现表均评审通过
+（复用数据目录端点的 `approved_databases` 谓词，不附加列级条件），则该条目在本次响应中投影为
+`APPROVED`，从而出现在 Induce Ontology 弹窗的 Data sources 下拉中。
+
+- **只读边界**：投影只改写列表响应的 `status` 字段；ExtendDB 中数据源行、扫描任务、审计与表/列评审
+  记录不写。详情接口仍返回原生 `PENDING_REVIEW`，数据目录端点与 `POST /induce` 语义不变。源列表页与
+  命名空间页对符合条件的数据源同样显示 `APPROVED`，以详情页为准。
+- **实时性**：资格在每次列表读取时重新判定，不缓存；评审撤销、新增待评审表或删除数据源后，下一次
+  列表读取即不再投影。计数漂移导致的预筛跳过会记 `projection_prescreen_skip` warning；存储异常一律
+  fail-closed 回落原生响应。
+- **启用**：确认 EP-1~EP-6 已运行且存在已评审 JDBC 数据源后，在 `entry` 设置
+  `VS_ONTO_ENGINE_INDUCIBLE_PROJECTION=1` 重启入口即可。
+- **关闭**：取消该变量重启入口，列表恢复原生 `PENDING_REVIEW`；已写入的数据源与评审记录保留，
+  重新开启后再次投影。
+
 ### 关闭扩展
 
-停止 `bulk-review-worker`、`sqs`、`scan-worker`、`data-catalog`、`datazone`、`secrets` 进程，并不再设置 `VS_ONTO_ENGINE_BULK_REVIEW`、`VS_ONTO_ENGINE_SOURCES_ROUTES`、`VS_ONTO_ENGINE_CREDENTIAL_ALIAS` 与 `VS_ONTO_ENGINE_DATA_CATALOG` 重启入口与引擎；此时入口回到本体路由、`-mock` 归纳与控制台登录保持可用，ExtendDB 中已写入的数据源与评审记录保留，重新启用后可读回。仅关闭 `VS_ONTO_ENGINE_CREDENTIAL_ALIAS` 时，控制台留空凭据由服务端原生校验拒绝，完整 ARN 仍可创建数据源且详情保留完整 ARN；仅关闭 `VS_ONTO_ENGINE_BULK_REVIEW` 时，`Approve source` / `Reject source` 返回原生 `500 REVIEW_QUEUE_URL not configured`，逐表 `Approve selected` 仍可用。
+停止 `bulk-review-worker`、`sqs`、`scan-worker`、`data-catalog`、`datazone`、`secrets` 进程，并不再设置 `VS_ONTO_ENGINE_BULK_REVIEW`、`VS_ONTO_ENGINE_SOURCES_ROUTES`、`VS_ONTO_ENGINE_CREDENTIAL_ALIAS`、`VS_ONTO_ENGINE_INDUCIBLE_PROJECTION` 与 `VS_ONTO_ENGINE_DATA_CATALOG` 重启入口与引擎；此时入口回到本体路由、`-mock` 归纳与控制台登录保持可用，ExtendDB 中已写入的数据源与评审记录保留，重新启用后可读回。仅关闭 `VS_ONTO_ENGINE_CREDENTIAL_ALIAS` 时，控制台留空凭据由服务端原生校验拒绝，完整 ARN 仍可创建数据源且详情保留完整 ARN；仅关闭 `VS_ONTO_ENGINE_BULK_REVIEW` 时，`Approve source` / `Reject source` 返回原生 `500 REVIEW_QUEUE_URL not configured`，逐表 `Approve selected` 仍可用；仅关闭 `VS_ONTO_ENGINE_INDUCIBLE_PROJECTION` 时，数据源列表恢复原生 `PENDING_REVIEW`，其余能力不受影响。
 
 ### 未验证范围
 

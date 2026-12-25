@@ -553,9 +553,16 @@ cmd_entry() {
   # or short JDBC credential completion from the local credentials file.
   # vs-jdbc-bulk-review: VS_ONTO_ENGINE_BULK_REVIEW=1 points the native bulk
   # review enqueue at the loopback SQS-compatible endpoint (sqs command).
+  # vs-local-inducible-source-projection: VS_ONTO_ENGINE_INDUCIBLE_PROJECTION=1
+  # projects fully table-reviewed PENDING_REVIEW database sources as APPROVED
+  # in the sources LIST response (read-only; needs SOURCES_ROUTES=1).
   local credential_alias_env=()
   if [ "${VS_ONTO_ENGINE_CREDENTIAL_ALIAS:-0}" = "1" ]; then
     credential_alias_env=(CREDENTIAL_ALIAS=1)
+  fi
+  local inducible_projection_env=()
+  if [ "${VS_ONTO_ENGINE_INDUCIBLE_PROJECTION:-0}" = "1" ]; then
+    inducible_projection_env=(INDUCIBLE_PROJECTION=1)
   fi
   env "${EXTENDDB_ENV[@]}" \
   JWKS_ISSUER="http://127.0.0.1:8081/realms/coa-local-test" \
@@ -577,6 +584,7 @@ cmd_entry() {
   ${SECRETS_ENV[@]:+"${SECRETS_ENV[@]}"} \
   ${SOURCES_ENV[@]:+"${SOURCES_ENV[@]}"} \
   ${credential_alias_env[@]:+"${credential_alias_env[@]}"} \
+  ${inducible_projection_env[@]:+"${inducible_projection_env[@]}"} \
   ${BULK_REVIEW_ENV[@]:+"${BULK_REVIEW_ENV[@]}"} \
   uv run python "$DEPLOY_DIR/api_entry.py"
 }

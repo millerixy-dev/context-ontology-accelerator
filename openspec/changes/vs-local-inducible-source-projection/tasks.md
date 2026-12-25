@@ -7,8 +7,8 @@
 
 ## 2. 入口接线、开关与文档
 
-- [ ] 2.1 在 `deploy/vs-onto-engine-local/api_entry.py` 的 `SourceRoutes.dispatch` 中按 `VS_ONTO_ENGINE_INDUCIBLE_PROJECTION=1` 组合投影器：与凭据别名处理器一起放入按序执行的响应后处理器列表（位于原生授权与 `sources_handler` 之后）；单测验证开关开启/关闭路径、后处理器顺序及未授权请求不执行投影
-- [ ] 2.2 在 `scripts/vs-onto-engine-local.sh` 的 `entry` 命令透传开关，并在 `deploy/vs-onto-engine-local/README.md` 增补 EP-7 的环境变量、启用/关闭步骤与只读边界说明；验证 `env` 输出与文档命令可执行
+- [x] 2.1 在 `deploy/vs-onto-engine-local/api_entry.py` 的 `SourceRoutes.dispatch` 中按 `VS_ONTO_ENGINE_INDUCIBLE_PROJECTION=1` 组合投影器：与凭据别名处理器一起放入按序执行的响应后处理器列表（位于原生授权与 `sources_handler` 之后）；单测验证开关开启/关闭路径、后处理器顺序及未授权请求不执行投影
+- [x] 2.2 在 `scripts/vs-onto-engine-local.sh` 的 `entry` 命令透传开关，并在 `deploy/vs-onto-engine-local/README.md` 增补 EP-7 的环境变量、启用/关闭步骤与只读边界说明；验证 `env` 输出与文档命令可执行
 
 ## 3. 集成验收与关闭扩展
 
