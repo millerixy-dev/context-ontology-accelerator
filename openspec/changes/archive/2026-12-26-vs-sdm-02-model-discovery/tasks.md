@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　待 [SDM-01](../vs-sdm-01-connector-registry/tasks.md) 验收归档后开工。发现结果验收归档后，[SDM-03](../vs-sdm-03-ontology-binding/tasks.md) 与 [SDM-04](../vs-sdm-04-query-executor/tasks.md) 可并行实施。见[实施依赖图](../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。
+**实施依赖**　待 [SDM-01](../vs-sdm-01-connector-registry/tasks.md) 验收归档后开工。发现结果验收归档后，[SDM-03](../2026-12-26-vs-sdm-03-ontology-binding/tasks.md) 与 [SDM-04](../vs-sdm-04-query-executor/tasks.md) 可并行实施。见[实施依赖图](../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。
 
 ## 1. 元数据适配
 
