@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　原生 MCP 首单接入已归档，可与 [SDM-01](../vs-sdm-01-connector-registry/tasks.md) 并行。三组任务验收归档后向 [SDM-05](../vs-sdm-05-tier2-mcp/tasks.md) 交付注册接口、隔离与回归证据，无需等待真实 SDM 服务。见[实施依赖图](../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。
+**实施依赖**　原生 MCP 首单接入已归档，可与 [SDM-01](../vs-sdm-01-connector-registry/tasks.md) 并行。三组任务验收归档后向 [SDM-05](./2026-12-27-vs-sdm-05-tier2-mcp/tasks.md) 交付注册接口、隔离与回归证据，无需等待真实 SDM 服务。见[实施依赖图](../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。
 
 ## 1. 原生入口与第二个查询目标（R1）
 

@@ -3,7 +3,7 @@
 - 日期：2026-12-26
 - 分支：`feat/vs-sdm-05-tier2-mcp`（worktree `coa-sdm-05`，基线含 04A 归档）
 - 提交与 tag：组1（`vs-sdm-05-group1-2026-12-26`，任务 1.1–1.4）；组2 本提交（`vs-sdm-05-group2-2026-12-27`，任务 2.2–2.3）
-- 证据边界：本机单测验收，夹具与 04A 归档规格一致（501 行快照、第 500/501 行重复对、活动发布 `S00017H-v3`）。任务 2.1 的真实 S00017H 对照按 [04A 验收记录](../vs-sdm-04a-real-contract-alignment/acceptance.md)的未验证范围延期，未获真实证据前真实查询保持关闭。
+- 证据边界：本机单测验收，夹具与 04A 归档规格一致（501 行快照、第 500/501 行重复对、活动发布 `S00017H-v3`）。任务 2.1 的真实 S00017H 对照按 [04A 验收记录](./2026-12-26-vs-sdm-04a-real-contract-alignment/acceptance.md)的未验证范围延期，未获真实证据前真实查询保持关闭。
 
 ## 单元回归
 
@@ -17,10 +17,10 @@
 
 ## 实际接口与路由样例
 
-- SQL 路由注册：[sql_serve.py](../../../deploy/sdm-connector/sdm_connector/sql_serve.py) 提供 `install_sql_route`，复用通用分派扩展的原注册点 `backend_extension.install(config, query_client_factory=...)`，路由约束 `QueryConstraints(mode="standard", tier_override=2, require_execution=True)`，启用域经 `SCL_MCPX_SQL_NAMESPACES` 配置。未选择该路径的域和策略保持原生契约。
-- 就绪管理：[readiness.py](../../../deploy/sdm-connector/sdm_connector/readiness.py) 的 `ActivationCoordinator` 激活时核验候选引用（`approval-reference-drift`）、版本匹配与 `queryable` 回读，`verify()` 以存储记录判定漂移（`state-drift`、`version-drift`、`queryable-revoked`），读取与交付前复核。
-- 客户端示例：[coa-sdm-core-mcp.md §1](../../../docs/architecture/coa-sdm-core-mcp.md#1agent-怎么用) 提供可运行的 Python 示例（OIDC 令牌经既有凭据链获取、两工具允许清单、initialize/tools/list/tools/call），与 1.4 端到端测试互为证据。
-- harness 契约：[vs_sdm_05_harness.py](../../../tests/unit/vs_sdm_05_harness.py) 的 `ServeBackedClient` 镜像生产传输契约——受控错误走 HTTP 200 体，任何非 200（含 Serve 准入阶段拒绝）映射为调用方安全的 503；拒绝原因不出网。
+- SQL 路由注册：[sql_serve.py](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py) 提供 `install_sql_route`，复用通用分派扩展的原注册点 `backend_extension.install(config, query_client_factory=...)`，路由约束 `QueryConstraints(mode="standard", tier_override=2, require_execution=True)`，启用域经 `SCL_MCPX_SQL_NAMESPACES` 配置。未选择该路径的域和策略保持原生契约。
+- 就绪管理：[readiness.py](../../../../deploy/sdm-connector/sdm_connector/readiness.py) 的 `ActivationCoordinator` 激活时核验候选引用（`approval-reference-drift`）、版本匹配与 `queryable` 回读，`verify()` 以存储记录判定漂移（`state-drift`、`version-drift`、`queryable-revoked`），读取与交付前复核。
+- 客户端示例：[coa-sdm-core-mcp.md §1](../../../../docs/architecture/coa-sdm-core-mcp.md#1agent-怎么用) 提供可运行的 Python 示例（OIDC 令牌经既有凭据链获取、两工具允许清单、initialize/tools/list/tools/call），与 1.4 端到端测试互为证据。
+- harness 契约：[vs_sdm_05_harness.py](../../../../tests/unit/vs_sdm_05_harness.py) 的 `ServeBackedClient` 镜像生产传输契约——受控错误走 HTTP 200 体，任何非 200（含 Serve 准入阶段拒绝）映射为调用方安全的 503；拒绝原因不出网。
 
 ## 调用顺序（交付链）
 
