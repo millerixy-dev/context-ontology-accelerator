@@ -305,22 +305,47 @@ describe("McpPage", () => {
   });
 
   describe("when mcpRuntimeArn is absent", () => {
-    it("shows the not-configured guidance instead of a broken endpoint", () => {
-      renderPage(baseCtx);
+    /** The warning branch the page degrades to without a working endpoint. */
+    function expectNotConfigured(container: HTMLElement) {
+      // The exact sentence the self-hosted acceptance checks for.
       expect(
-        screen.getByText(/MCP endpoint not configured/i),
+        screen.getByText(
+          "MCP endpoint not configured. Deploy the MCP stack and ensure mcpRuntimeArn is present in runtime-config.json.",
+        ),
       ).toBeInTheDocument();
+      // The warning is a warning-typed status indicator, carrying its icon.
+      const warning = container.querySelector('[class*="status-warning"]');
+      expect(warning).not.toBeNull();
+      expect(warning!.querySelector("svg")).not.toBeNull();
+      // No connection guide replaces it, and no copy action exists to click.
+      for (const section of [
+        "1. Before you start",
+        "2. Add the MCP server to your client",
+        "3. Verify it works",
+        "Troubleshooting",
+      ])
+        expect(screen.queryByText(section)).toBeNull();
+      for (const label of [
+        "Copy Kiro MCP configuration",
+        "Copy MCP endpoint URL",
+        "Copy the verification prompt",
+      ])
+        expect(screen.queryByLabelText(label)).toBeNull();
+      expect(container.querySelectorAll("button")).toHaveLength(0);
+    }
+
+    it("shows the not-configured guidance instead of a broken endpoint", () => {
+      const { container } = renderPage(baseCtx);
+      expectNotConfigured(container);
     });
 
     it("shows not-configured when the region is malformed (endpoint build fails)", () => {
-      renderPage({
+      const { container } = renderPage({
         ...baseCtx,
         region: "not a region",
         mcpRuntimeArn: arn,
       });
-      expect(
-        screen.getByText(/MCP endpoint not configured/i),
-      ).toBeInTheDocument();
+      expectNotConfigured(container);
     });
   });
 });
