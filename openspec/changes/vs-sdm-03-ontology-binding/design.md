@@ -94,6 +94,17 @@ sequenceDiagram
 
 **开闭原则验收**　任务 2.1、2.2 增加隐藏键列、复用旧提案及绕过编排直接部署的用例。证明没有核准记录时无法激活，普通源缺键行为不变。
 
+### 实施决策（任务 1.1–1.2）
+
+- **新增模块位置**　`deploy/sdm-connector/sdm_connector/binding_evidence.py` 与 `binding_workflow.py`，全部逻辑放在 SDM 连接器目录，不改动原生 `coa_sources`、`coa_common` 或本体引擎包；组合通过原生 Lambda 处理器的代理事件完成（与控制台同一 Wire 契约）。
+- **键证据口径**　仅接受 `sdm-key-attestation` 与 `authorized-result-scan` 两种证据来源；`platform-declared` Hub 关系只算结构信息，不构成键保证。Hub-only 候选一律拒绝，不做首列回退。
+- **校验风格**　所有失败原因一次性收集（不短路），候选列按原生键编辑器同样的保序去重（`dict.fromkeys`）处理，`0` 视为有效键值、`None` 与空白串视为缺失。
+- **外键登记策略**　只登记引用方（出向声明所在表）的 `VERIFIED` 出向关系；入向仅作交叉核对，引用方未声明则整批挂起。任一 pending 使整批拒绝（不做部分登记），PATCH 前合并管理员的既有外键（既有条目优先），无可登记内容时不发 PATCH——空声明绝不会清空手工关系。
+- **主键补丁体**　只携带 `primaryKey`，故意省略 `foreignKeys` 字段（省略=不变，显式空数组=清空），写入后逐字读回核对顺序，不一致即中止。
+- **测试隔离决策**　SDM-03 夹具在 `vs_sdm_03_harness.py` 内以 `BindingDataZone(FakeDataZone)` 子类补上原生审核路由需要的 `find_asset_by_name`，不改共享的 `vs_sdm_02_harness.py`，避免与并行 SDM-04 工作树冲突。
+- **目录命名事实**　原生扫描管线传给 `write_to_datazone` 的 `datasourceId` 是 `DS#<uuid>` 形态，资产名逐字嵌入该前缀；审核路由按 `DS#<source>:<db>.<table>` 精确查找。夹具据此传 `DS#{SRC}` 并在源行提供 `discoveredSchemas`，与生产一致。
+- **夹具连接列**　S00017H 契约不暴露物理连接列，夹具在写目录前为 `item_material_requirement` 追加 `matter_id BIGINT` 列，模拟物理表实际持有该列，使 VERIFIED 出向关系能通过原生外键校验。
+
 ## Risks / Trade-offs
 
 空数组不触发清空。检查实际投影含所有键列，重用归纳提案时也比对版本和映射。在缺少真实稳定数据时使用合成键证据跑测试，真实候选待审。
