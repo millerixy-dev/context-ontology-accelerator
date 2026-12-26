@@ -24,8 +24,8 @@ VS-SDM-02、03、04 分别验证了发现、发布候选和单模型执行，但
 
 ## Impact
 
-变更限于 [自托管 SDM 连接器](../../../deploy/sdm-connector/)、回环夹具、测试和运维说明。旧清单仍可追溯，缺少可信关联的记录需重扫、复审才能参与新执行流程。沿用原生 Sources、审核、归纳、QueryExecutor 与 QueryResult，保持 Smithy、Cedar、原生启动和其他源不变。通用扫描代次管理、治理全量核验服务、额外分页策略、AWS 连接器、SDM 引擎修复、MCP 路由和多模型联邦均在本切片范围外。
+变更限于 [自托管 SDM 连接器](../../../../deploy/sdm-connector/)、回环夹具、测试和运维说明。旧清单仍可追溯，缺少可信关联的记录需重扫、复审才能参与新执行流程。沿用原生 Sources、审核、归纳、QueryExecutor 与 QueryResult，保持 Smithy、Cedar、原生启动和其他源不变。通用扫描代次管理、治理全量核验服务、额外分页策略、AWS 连接器、SDM 引擎修复、MCP 路由和多模型联邦均在本切片范围外。
 
 ## Dependencies
 
-以 [02 发现](../../specs/sdm-model-discovery/spec.md)、[03 绑定](../../specs/sdm-ontology-binding/spec.md)、[04 执行](../../specs/sdm-query-execution/spec.md) 的主规格为基线。03 和 04 已归档，二者共同依赖 02。04A 完成回环贯通和回归、记录真实环境阻塞并归档后，连同已归档的 MCP 通用分派扩展作为 05 开工基线。[05](../vs-sdm-05-tier2-mcp/proposal.md#dependencies) 负责激活、OIDC、Serve 和真实 MCP 验收，须在开放真实 S00017H 查询前核验上游契约和同权限数据基准。
+以 [02 发现](../../../specs/sdm-model-discovery/spec.md)、[03 绑定](../../../specs/sdm-ontology-binding/spec.md)、[04 执行](../../../specs/sdm-query-execution/spec.md) 的主规格为基线。03 和 04 已归档，二者共同依赖 02。04A 完成回环贯通和回归、记录真实环境阻塞并归档后，连同已归档的 MCP 通用分派扩展作为 05 开工基线。[05](../../vs-sdm-05-tier2-mcp/proposal.md#dependencies) 负责激活、OIDC、Serve 和真实 MCP 验收，须在开放真实 S00017H 查询前核验上游契约和同权限数据基准。
