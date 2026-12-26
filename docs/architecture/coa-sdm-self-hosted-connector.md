@@ -52,7 +52,7 @@ flowchart TB
 
 | 设计与 UML | 评审结论 | 影响结论的约束与处理方式 |
 |---|---|---|
-| [VS-SDM-01 登记](../../openspec/changes/vs-sdm-01-connector-registry/design.md) | 有条件符合 | 标签请求只有 ARN。复用授权链，在自托管入口校验库和范围，按受信源记录校验目录归属。隔离 SDK 配置。 |
+| [VS-SDM-01 登记](../../openspec/changes/archive/2026-12-26-vs-sdm-01-connector-registry/design.md)（主规格：[self-hosted-connector-registry](../../openspec/specs/self-hosted-connector-registry/spec.md)） | 有条件符合 | 标签请求只有 ARN。复用授权链，在自托管入口校验库和范围，按受信源记录校验目录归属。隔离 SDK 配置。 |
 | [VS-SDM-02 扫描](../../openspec/changes/vs-sdm-02-model-discovery/design.md) | 有条件符合 | 注册表作用于整个进程，worker 先认领再读源。专用任务表隔离生产和消费，专用进程一次注册实现。 |
 | [VS-SDM-03 本体](../../openspec/changes/vs-sdm-03-ontology-binding/design.md) | 符合组合扩展方式 | 保留原生归纳的首列回退规则。在外围检查获准键和主体模板，未经核验的部署无法激活。 |
 | [VS-SDM-04 执行](../../openspec/changes/vs-sdm-04-query-executor/design.md) | 符合协议扩展方式 | 实现异步 QueryExecutor。通过构造注入身份和内部 PlanPolicy，保持原生方法签名。 |
@@ -358,7 +358,7 @@ flowchart TD
 
 | 自托管变更 | 直接依赖 | 独立验收结果 |
 |---|---|---|
-| [VS-SDM-01 · 连接器登记与命名空间绑定](../../openspec/changes/vs-sdm-01-connector-registry/proposal.md) | 无 | 使用逻辑 ARN 完成创建、重放和删除，隔离命名空间 |
+| [VS-SDM-01 · 连接器登记与命名空间绑定](../../openspec/changes/archive/2026-12-26-vs-sdm-01-connector-registry/proposal.md) | 无 | 使用逻辑 ARN 完成创建、重放和删除，隔离命名空间 |
 | [MCP 通用分派扩展](../../openspec/changes/vs-native-mcp-extension-compatibility/tasks.md) | 原生 MCP 首单接入已归档 | 3 组 6 项任务，验证第二个查询目标、请求级隔离与启停回归 |
 | [VS-SDM-02 · SDM 元数据发现](../../openspec/changes/vs-sdm-02-model-discovery/proposal.md) | 01 | 读回 S00017H 的 40 个公开列和零外键 |
 | [VS-SDM-03 · 目录审核与本体绑定](../../openspec/changes/vs-sdm-03-ontology-binding/proposal.md) | 02 | 验证两份材料对应两个主体并绑定发布版本 |

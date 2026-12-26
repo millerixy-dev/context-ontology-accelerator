@@ -1,6 +1,6 @@
 # VS-SDM-01 自托管 SDM 连接器登记（connector registry & namespace binding）
 
-`openspec/changes/vs-sdm-01-connector-registry` 的部署物：独立源登记入口（`sdm_connector.entry`）+ Lambda/Athena 管理兼容端点。设计见 [design.md](../../openspec/changes/vs-sdm-01-connector-registry/design.md)，总体实施规划见 [COA 自托管 SDM 连接器](../../docs/architecture/coa-sdm-self-hosted-connector.md)。
+`vs-sdm-01-connector-registry`（已归档）的部署物：独立源登记入口（`sdm_connector.entry`）+ Lambda/Athena 管理兼容端点。现行行为见主规格 [self-hosted-connector-registry](../../openspec/specs/self-hosted-connector-registry/spec.md)，设计与验收记录见归档目录 [design.md](../../openspec/changes/archive/2026-12-26-vs-sdm-01-connector-registry/design.md) / [acceptance.md](../../openspec/changes/archive/2026-12-26-vs-sdm-01-connector-registry/acceptance.md)，总体实施规划见 [COA 自托管 SDM 连接器](../../docs/architecture/coa-sdm-self-hosted-connector.md)。
 
 ## 组成
 
