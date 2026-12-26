@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　待 [SDM-04A](./2026-12-26-vs-sdm-04a-real-contract-alignment/tasks.md) 和 [MCP 通用分派扩展](./2026-12-26-vs-native-mcp-extension-compatibility/acceptance.md) 均验收归档后开工。首版验收 `describe_schema` 和 `query · nl_to_sql`，归档后由 [SDM-06](../../vs-sdm-06-model-federation/tasks.md) 扩展联邦查询。见[实施依赖图](../../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。真实环境阻塞、复测命令与未验证范围记录在 [04A 验收记录](./2026-12-26-vs-sdm-04a-real-contract-alignment/acceptance.md)。
+**实施依赖**　待 [SDM-04A](../2026-12-26-vs-sdm-04a-real-contract-alignment/tasks.md) 和 [MCP 通用分派扩展](../2026-12-26-vs-native-mcp-extension-compatibility/acceptance.md) 均验收归档后开工。首版验收 `describe_schema` 和 `query · nl_to_sql`，归档后由 [SDM-06](../../vs-sdm-06-model-federation/tasks.md) 扩展联邦查询。见[实施依赖图](../../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。真实环境阻塞、复测命令与未验证范围记录在 [04A 验收记录](../2026-12-26-vs-sdm-04a-real-contract-alignment/acceptance.md)。
 
 ## 1. 就绪检查与路由
 

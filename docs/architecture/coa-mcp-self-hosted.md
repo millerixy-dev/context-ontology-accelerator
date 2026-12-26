@@ -304,7 +304,7 @@ flowchart LR
 
 - [M0 的任务清单](../../openspec/changes/vs-native-mcp-extension-compatibility/tasks.md)负责通用扩展与混合凭据兼容。M1 明确新装配的启用条件，确保[现行主规格](../../openspec/specs/native-mcp-local-query/spec.md)约定的默认分派不变。若需修改已有 Requirement，在对应 Change 中列出完整差异和迁移场景。
 - [VS02A](../../openspec/changes/vs02a-authorized-first-order-query/tasks.md) 的剩余验收单独跟踪。[VS02C](../../openspec/changes/vs02c-ontology-relation-queries/proposal.md)负责显式 Cypher 关系计划。M0 用已归档的首单接入做回归，不代为宣告两项完成。
-- [VS-SDM-05](../../openspec/changes/vs-sdm-05-tier2-mcp/design.md)负责目标域的显式 `nl_to_sql` 接入，须满足其自身的连接器、模型、执行器前置条件和 M0 的通用分派要求。M8 复用已验收的接入能力；通用 SQL 可用不能证明 SDM 就绪。MCP 工具内不加 SDM 判断，M9 不据此推断指标续算可用。
+- [VS-SDM-05](../../openspec/changes/archive/2026-12-27-vs-sdm-05-tier2-mcp/design.md)负责目标域的显式 `nl_to_sql` 接入，须满足其自身的连接器、模型、执行器前置条件和 M0 的通用分派要求。M8 复用已验收的接入能力；通用 SQL 可用不能证明 SDM 就绪。MCP 工具内不加 SDM 判断，M9 不据此推断指标续算可用。
 
 **每项 Change 的交付约定**　按仓库 `spec-driven` 流程准备 `proposal.md`、`design.md`、`specs/<capability>/spec.md`、`tasks.md`。提案说明复用范围与兼容性，设计记录最小改动依据、依赖方向和关闭方式，规格以 SHALL/MUST 描述启用、拒绝、依赖失效及关闭场景。任务包含真实 MCP 调用、原生回归和验收记录。按可独立验证的组提交和标记，通过 `pnpm exec openspec validate <change> --strict` 并复核实测证据后归档。归档后检查主规格并运行 `pnpm exec openspec validate --all --strict`。
 

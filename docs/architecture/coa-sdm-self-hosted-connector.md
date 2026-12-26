@@ -57,7 +57,7 @@ flowchart TB
 | [VS-SDM-03 本体](../../openspec/changes/archive/2026-12-26-vs-sdm-03-ontology-binding/design.md) | 符合组合扩展方式 | 保留原生归纳的首列回退规则。在外围检查获准键和主体模板，未经核验的部署无法激活。 |
 | [VS-SDM-04 执行](../../openspec/changes/archive/2026-12-26-vs-sdm-04-query-executor/design.md) | 符合协议扩展方式 | 实现异步 QueryExecutor。通过构造注入身份和内部 PlanPolicy，保持原生方法签名。 |
 | [VS-SDM-04A 契约对齐](../../openspec/changes/archive/2026-12-26-vs-sdm-04a-real-contract-alignment/design.md) | 组合 02 至 04 | 固定发现引用、审核证据与活动制品，按请求核验绑定和分页依据。 |
-| [VS-SDM-05 入口](../../openspec/changes/vs-sdm-05-tier2-mcp/design.md) | 依赖 04A 和通用分派 | 复用通用身份与客户端分派及执行绑定校验，负责激活和独立 SQL Serve 装配。 |
+| [VS-SDM-05 入口](../../openspec/changes/archive/2026-12-27-vs-sdm-05-tier2-mcp/design.md) | 依赖 04A 和通用分派 | 复用通用身份与客户端分派及执行绑定校验，负责激活和独立 SQL Serve 装配。 |
 | [VS-SDM-06 联邦](../../openspec/changes/vs-sdm-06-model-federation/design.md) | 依赖 04 的内部协议 | 新增策略装饰器，单表委派原策略，多表统一审批。保持执行循环和 MCP 工具不变。 |
 
 **复用边界**　部署入口依赖原生协议与自托管实现。原生包不导入 SDM 包，不新增按模型编码或部署环境判断的分支。禁用装配后验证原生启动、工具签名、鉴权动作、非目标源与默认客户端配置。若必须更改通用入口，先在独立变更中验证默认行为和调用方兼容性。
@@ -352,7 +352,7 @@ flowchart TD
     style H fill:#dcfce7
 ```
 
-**SDM-05 开工条件**　按[前置依赖清单](../../openspec/changes/vs-sdm-05-tier2-mcp/proposal.md#dependencies)核对 04A 与 MCP 通用分派扩展两项归档证据。04A 贯通 02 的发现快照、03 的审核候选和 04 的单模型执行，通用分派提供第二目标及隔离证据。两项齐备后，05 可先在隔离环境联调 SQL Serve，再按[核心 MCP 交付判据](./coa-sdm-core-mcp.md#implementation-plan)完成验收。
+**SDM-05 开工条件**　按[前置依赖清单](../../openspec/changes/archive/2026-12-27-vs-sdm-05-tier2-mcp/proposal.md#dependencies)核对 04A 与 MCP 通用分派扩展两项归档证据。04A 贯通 02 的发现快照、03 的审核候选和 04 的单模型执行，通用分派提供第二目标及隔离证据。两项齐备后，05 可先在隔离环境联调 SQL Serve，再按[核心 MCP 交付判据](./coa-sdm-core-mcp.md#implementation-plan)完成验收。
 
 **后续切片**　SDM-06 在 05 验收归档后实施，单独验证同源多模型 JOIN。首版交付到 05，AWS 基线独立推进。
 
@@ -366,7 +366,7 @@ flowchart TD
 | [VS-SDM-03 · 目录审核与本体绑定](../../openspec/changes/archive/2026-12-26-vs-sdm-03-ontology-binding/proposal.md) | 02 | 验证两份材料对应两个主体并绑定发布版本 |
 | [VS-SDM-04 · 单模型查询执行](../../openspec/changes/archive/2026-12-26-vs-sdm-04-query-executor/proposal.md) | 02 | 单表查询与 API 完整行集一致，跨页错误整体失败 |
 | [VS-SDM-04A · 真实契约对齐](../../openspec/changes/archive/2026-12-26-vs-sdm-04a-real-contract-alignment/proposal.md) | 03、04 | 贯通发现快照、审核候选和执行绑定，回环验证同 Hub 跨页并记录真实环境阻塞 |
-| [VS-SDM-05 · 核心 MCP](../../openspec/changes/vs-sdm-05-tier2-mcp/proposal.md) | 04A、MCP 通用分派扩展 | 经原生 `/mcp` 验收 `describe_schema` 词表发现与 `query · nl_to_sql` 明细、分类计数 |
+| [VS-SDM-05 · 核心 MCP](../../openspec/changes/archive/2026-12-27-vs-sdm-05-tier2-mcp/proposal.md) | 04A、MCP 通用分派扩展 | 经原生 `/mcp` 验收 `describe_schema` 词表发现与 `query · nl_to_sql` 明细、分类计数 |
 | [VS-SDM-06 · 同源多模型联邦查询](../../openspec/changes/vs-sdm-06-model-federation/proposal.md) | 05 | 用两个获准模型验证一对多 JOIN、撤权与资源清理 |
 
 02 验收归档后，03 与 04 可并行实施。各变更独立记录进度。归档后按变更名在 `openspec/changes/archive/` 查阅验收记录，长期行为以 `openspec/specs/` 对应能力为准。

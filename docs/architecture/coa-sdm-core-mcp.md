@@ -116,7 +116,7 @@ sequenceDiagram
 |---|---|
 | 原生复用 | 保留[工具定义](../../packages/mcp-server/src/coa_mcp/server.py)、参数校验、Cedar、[execute_query 与 QueryInvokeClient](../../packages/mcp-server/src/coa_mcp/tools/execution.py#L22)、查询预算、进度、审计及错误转换。沿用已有[本体发现](../../packages/mcp-server/src/coa_mcp/local_discovery.py) |
 | 通用扩展 | 按[通用分派设计](../../openspec/changes/vs-native-mcp-extension-compatibility/design.md)，在参数检查后、默认身份与客户端选择前，按受信来源、启用域和显式策略装配请求依赖。原生工具中不写 SDM 特判 |
-| SDM 新增 | 由 [VS-SDM-05](../../openspec/changes/vs-sdm-05-tier2-mcp/design.md) 装配独立 SQL Serve 入口、就绪核验及原生 NLtoSQLStrategy，注入 [VS-SDM-04 执行器](./coa-sdm-self-hosted-connector.md#vs-sdm-04)。复用现有 MCP 进程，不新增工具或网关 |
+| SDM 新增 | 由 [VS-SDM-05](../../openspec/changes/archive/2026-12-27-vs-sdm-05-tier2-mcp/design.md) 装配独立 SQL Serve 入口、就绪核验及原生 NLtoSQLStrategy，注入 [VS-SDM-04 执行器](./coa-sdm-self-hosted-connector.md#vs-sdm-04)。复用现有 MCP 进程，不新增工具或网关 |
 
 原生 [execute_query](../../packages/mcp-server/src/coa_mcp/tools/execution.py#L196) 仅在停用执行时发送 `options.execute=false`。客户端示例显式传 `true`，Serve 按原生默认语义理解省略值，拒绝关闭执行的 SDM 请求。保留现有 Cypher 专项入口与校验。
 
@@ -124,7 +124,7 @@ sequenceDiagram
 
 ## 3　首版开发规划与实施依赖
 
-**SDM-01 与 MCP 通用分派扩展可以同时开工。** SDM-02 归档后，SDM-03 和 SDM-04 可并行实施。按 [SDM-05 前置依赖](../../openspec/changes/vs-sdm-05-tier2-mcp/proposal.md#dependencies)，03、04 和通用分派扩展三项均验收归档后，开始核心 MCP 联调。
+**SDM-01 与 MCP 通用分派扩展可以同时开工。** SDM-02 归档后，SDM-03 和 SDM-04 可并行实施。按 [SDM-05 前置依赖](../../openspec/changes/archive/2026-12-27-vs-sdm-05-tier2-mcp/proposal.md#dependencies)，03、04 和通用分派扩展三项均验收归档后，开始核心 MCP 联调。
 
 ```mermaid
 flowchart TD
@@ -156,7 +156,7 @@ flowchart TD
 | [SDM-02 模型发现](../../openspec/changes/vs-sdm-02-model-discovery/tasks.md) | 01 | 可追溯的模型版本、公开字段及粒度声明 |
 | [SDM-03 本体绑定](../../openspec/changes/vs-sdm-03-ontology-binding/tasks.md) | 02 | 经核验的材料行键、映射、发布版本及可发现的活动词表 |
 | [SDM-04 查询执行器](../../openspec/changes/vs-sdm-04-query-executor/tasks.md) | 02 | 单模型执行器及同权限明细、跨页计数基准 |
-| [SDM-05 核心 MCP](../../openspec/changes/vs-sdm-05-tier2-mcp/tasks.md) | 03、04、通用分派扩展 | 注册真实 SQL 客户端，核对部署和查询就绪记录，经原生 `/mcp` 验收词表发现、材料明细和分类计数 |
+| [SDM-05 核心 MCP](../../openspec/changes/archive/2026-12-27-vs-sdm-05-tier2-mcp/tasks.md) | 03、04、通用分派扩展 | 注册真实 SQL 客户端，核对部署和查询就绪记录，经原生 `/mcp` 验收词表发现、材料明细和分类计数 |
 
 ## 4　首版交付判据
 
