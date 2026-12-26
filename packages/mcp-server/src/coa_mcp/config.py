@@ -74,6 +74,58 @@ class MCPConfig(BaseSettings):
     local_state_dir: Path | None = None
     local_query_endpoint: str | None = None
 
+    # Generic backend dispatch extension (SCL_MCPX_*): registers additional
+    # read-only routes beside the native path — shared ontology discovery plus
+    # one explicit-strategy query backend served by the independently started
+    # loopback SQL entry. All five values are required together (discovery and
+    # the SQL backend are provided by one explicit assembly); see
+    # _require_complete_extension. Never rewrites process env or the default
+    # SDK session.
+    mcpx_oidc_config: Path | None = None
+    mcpx_trust_config: Path | None = None
+    mcpx_state_dir: Path | None = None
+    mcpx_sql_endpoint: str | None = None
+    mcpx_sql_namespaces: str | None = None
+
+    @model_validator(mode="after")
+    def _require_complete_extension(self) -> MCPConfig:
+        """The extension is all-or-nothing and never runs unauthenticated.
+
+        Discovery and the second backend are provided together by one explicit
+        assembly, so every SCL_MCPX_* item is required as soon as one is set.
+        """
+        settings: dict[str, object] = {
+            "SCL_MCPX_OIDC_CONFIG": self.mcpx_oidc_config,
+            "SCL_MCPX_TRUST_CONFIG": self.mcpx_trust_config,
+            "SCL_MCPX_STATE_DIR": self.mcpx_state_dir,
+            "SCL_MCPX_SQL_ENDPOINT": self.mcpx_sql_endpoint,
+            "SCL_MCPX_SQL_NAMESPACES": self.mcpx_sql_namespaces,
+        }
+        if not any(value is not None for value in settings.values()):
+            return self
+        missing = sorted(name for name, value in settings.items() if value is None)
+        if missing:
+            raise ValueError(
+                "the dispatch extension is all-or-nothing (discovery and the SQL backend are "
+                f"provided together); missing: {', '.join(missing)}"
+            )
+        if not self.auth_enabled:
+            raise ValueError(
+                "SCL_AUTH_ENABLED=false cannot be combined with SCL_MCPX_*: the extension "
+                "always authenticates each request against its trusted OIDC configuration."
+            )
+        if self.local_query_endpoint is not None and self.mcpx_sql_endpoint == self.local_query_endpoint:
+            raise ValueError(
+                "SCL_MCPX_SQL_ENDPOINT must differ from SCL_LOCAL_QUERY_ENDPOINT: the extension "
+                "does not reuse the local Cypher address as its SQL backend."
+            )
+        if not _is_loopback(self.mcp_host):
+            raise ValueError(
+                "the dispatch extension serves local identity data, so SCL_MCP_HOST must be a loopback "
+                f"address (for example 127.0.0.1), not {self.mcp_host!r}"
+            )
+        return self
+
     @model_validator(mode="after")
     def _require_complete_local_mode(self) -> MCPConfig:
         """The local assembly is all-or-nothing and never runs unauthenticated."""

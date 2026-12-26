@@ -50,6 +50,49 @@ class TestDynamoDBDAOConfig:
         assert resource.call_args.kwargs["config"] is config
 
 
+class TestDynamoDBDAOExplicitResources:
+    """Assemblies that must not rewrite process env bind endpoint and credentials explicitly."""
+
+    def test_default_construction_passes_no_explicit_resource_kwargs(self):
+        with (
+            patch("coa_common.dao.dynamodb.async_boto_config") as config_factory,
+            patch("coa_common.dao.dynamodb.boto3.resource") as resource,
+        ):
+            DynamoDBDAO("test-table", region="us-east-1")
+
+        config_factory.assert_called_once_with()
+        kwargs = resource.call_args.kwargs
+        assert "endpoint_url" not in kwargs
+        assert "aws_access_key_id" not in kwargs
+        assert "aws_secret_access_key" not in kwargs
+
+    def test_explicit_endpoint_and_credentials_are_passed_through(self):
+        with (
+            patch("coa_common.dao.dynamodb.async_boto_config") as config_factory,
+            patch("coa_common.dao.dynamodb.boto3.resource") as resource,
+        ):
+            DynamoDBDAO(
+                "test-table",
+                region="us-east-1",
+                endpoint_url="http://127.0.0.1:8000",
+                aws_access_key_id="test",
+                aws_secret_access_key="test",
+            )
+
+        config_factory.assert_called_once_with()
+        kwargs = resource.call_args.kwargs
+        assert kwargs["endpoint_url"] == "http://127.0.0.1:8000"
+        assert kwargs["aws_access_key_id"] == "test"
+        assert kwargs["aws_secret_access_key"] == "test"
+
+    @pytest.mark.parametrize("half", ["aws_access_key_id", "aws_secret_access_key"])
+    def test_half_set_credentials_are_refused(self, half):
+        credentials = {"aws_access_key_id": None, "aws_secret_access_key": None}
+        credentials[half] = "test"
+        with pytest.raises(ValueError, match="must be set together"):
+            DynamoDBDAO("test-table", region="us-east-1", **credentials)
+
+
 @pytest.fixture()
 def mock_table():
     with patch("coa_common.dao.dynamodb.boto3") as mock_boto3:

@@ -92,11 +92,18 @@ def _setup_admin(config: endpoint.EndpointConfig) -> GrantAdmin:
 
 
 def _binding_dao(config: endpoint.EndpointConfig) -> Any:
-    """Build one binding-table DAO on the installed endpoint; never share across requests."""
+    """Build one binding-table DAO on the explicitly bound endpoint; never share across requests."""
     from coa_common.aws_config import sync_boto_config
     from coa_common.dao import DynamoDBDAO
 
-    return DynamoDBDAO(config.binding_table, region=os.environ["AWS_REGION"], config=sync_boto_config())
+    return DynamoDBDAO(
+        config.binding_table,
+        region=config.region,
+        config=sync_boto_config(),
+        endpoint_url=config.url,
+        aws_access_key_id=config.access_key_id,
+        aws_secret_access_key=config.secret_access_key,
+    )
 
 
 def oidc_init(config: endpoint.EndpointConfig) -> dict[str, Any]:

@@ -36,12 +36,13 @@ from coa_common.constants import (
     PAGINATION_TOKEN_MAX_LENGTH,
     SEGMENT_RESOURCE,
 )
+from coa_model_runtime.control import validate_public_uuid
 from coa_serve.tier2.cypher import capability as cypher_capability
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field, model_validator
 
-from . import cypher_gate, local_native
+from . import backend_dispatch, cypher_gate
 from .audit import log_tool_invocation
 from .auth.claims import CallerIdentity, ClaimsExtractionError, extract_caller_identity
 from .auth.grant_resolver import (
@@ -79,6 +80,7 @@ from .contracts import (
     semantic_error_result,
     successful_result,
 )
+from .local_discovery import to_tool_result
 from .tools import discovery, execution
 from .tools import metrics as metric_tools
 
@@ -715,13 +717,31 @@ async def describe_schema(
     start = time.perf_counter()
     caller = None
     try:
-        # Local mode (SCL_LOCAL_*): the tool contract is unchanged, but discovery
-        # is dispatched to the local assembly's authorize-then-read discipline.
-        # Inside the try, so the dispatch's native exception types keep the
-        # handler's caller-safe error envelopes.
-        local_dispatch = local_native.instance()
-        if local_dispatch is not None:
-            return await local_dispatch.describe_schema(ctx, namespaceId, maxResults, includeProperties, classFilter)
+        # Generic backend dispatch (registered assemblies): a matched route
+        # contributes its own identity and read dependencies, and the tool
+        # contract, caller-safe envelopes and result conversion stay native.
+        # Without a match the default native path below runs unchanged.
+        selection = backend_dispatch.selector().resolve_discovery(namespace_id=namespaceId)
+        if selection.refusal is not None:
+            # A controlled refusal terminates here; it is never a native miss.
+            logger.info("describe_schema_rejected", namespace=namespaceId, boundary="route_selection")
+            return semantic_error_result("INVALID_REQUEST")
+        route = selection.route
+        if route is not None:
+            try:
+                validate_public_uuid(namespaceId)
+            except ValueError:
+                return semantic_error_result("INVALID_REQUEST")
+            identity = await route.authorize(ctx, namespaceId)
+            caller = backend_dispatch.audit_caller(identity)
+            discovery_result = await route.read(namespaceId, maxResults, includeProperties, classFilter)
+            log_tool_invocation(
+                caller,
+                "describe_schema",
+                namespaceId,
+                duration_ms=int((time.perf_counter() - start) * 1000),
+            )
+            return to_tool_result(discovery_result)
 
         caller, profile = await _resolve_caller_and_profile(
             namespaceId, ctx, cedar_action=TOOL_CEDAR_ACTION["describe_schema"], require_metric_identity=True
@@ -966,29 +986,63 @@ async def query(
             )
 
     try:
-        # Local mode (SCL_LOCAL_*): a pinned Cypher request that passed the
-        # raw-argument and capability gates above is dispatched to the local
-        # assembly, which runs its own identity, restriction and Cedar query
-        # check before forwarding this request's bearer token to the loopback
-        # Serve entry. Every other strategy keeps the native dispatch below
-        # (default-assembly contract). Inside the try, so the dispatch's
-        # native exception types keep the handler's caller-safe envelopes.
-        local_dispatch = local_native.instance()
-        if local_dispatch is not None and strategy == cypher_capability.STRATEGY:
-            return await local_dispatch.query(
+        # Generic backend dispatch (registered assemblies): a request whose
+        # explicit strategy matches exactly one registered route runs that
+        # route's identity, restriction and Cedar check before its own client
+        # forwards this request's bearer token. The native dispatch below is
+        # unchanged for every other request (default-assembly contract).
+        selection = backend_dispatch.selector().resolve_query(
+            strategy=strategy,
+            namespace_id=namespaceId,
+            execute=execute,
+            mode=mode,
+            tier_override=tierOverride,
+        )
+        if selection.refusal is not None:
+            # A controlled refusal (parameter constraint violation or runtime
+            # ambiguity) terminates here: it is never reinterpreted as a native
+            # miss and never forwarded to another credential source.
+            logger.info("query_rejected", namespace=namespaceId, boundary="route_selection")
+            return semantic_error_result("INVALID_REQUEST", correlation_id=correlation_id)
+        route = selection.route
+        if route is not None:
+            try:
+                validate_public_uuid(namespaceId)
+            except ValueError:
+                # The native handler answers INVALID_REQUEST with its own
+                # correlation id, keeping one error envelope per request.
+                raise execution.RequestValidationError("invalid_namespace_id") from None
+            identity = await route.authorize(ctx, namespaceId)
+            caller = backend_dispatch.audit_caller(identity)
+
+            # The trusted profile carries the stable user id the binding resolved
+            # and the public domain UUID (the same profile Serve rebuilds
+            # server-side); nothing in it widens what the token already proves.
+            profile = {"userId": identity.principal.user_id, "namespace": namespaceId}
+            result = await _await_context_manager(
                 ctx,
-                query,
-                namespaceId,
-                execute=execute,
-                tier_override=tierOverride,
-                mode=mode,
-                strategy=strategy,
-                include_debug_info=include_debug_info,
-                max_results=maxResults,
-                timeout_ms=timeoutMs,
-                allow_clarification=allowClarification,
-                request_id=correlation_id,
+                "query",
+                correlation_id,
+                lambda: execution.execute_query(
+                    route.client_factory(),
+                    query,
+                    namespaceId,
+                    profile,
+                    _extract_bearer_token(ctx),
+                    execute=execute,
+                    tier_override=tierOverride,
+                    mode=mode,
+                    strategy=strategy,
+                    include_debug_info=include_debug_info,
+                    max_results=maxResults,
+                    timeout_ms=timeoutMs,
+                    allow_clarification=allowClarification,
+                    request_id=correlation_id,
+                ),
             )
+            duration_ms = int((time.perf_counter() - start) * 1000)
+            audit(duration_ms=duration_ms)
+            return successful_result(normalize_query(result))
 
         caller, profile = await _resolve_caller_and_profile(namespaceId, ctx, cedar_action=TOOL_CEDAR_ACTION["query"])
         token = _extract_bearer_token(ctx)

@@ -18,12 +18,14 @@ if __name__ == "__main__":
 
     import structlog
 
-    # The local dispatch (SCL_LOCAL_*) must be assembled before the port is
-    # bound: any invalid local configuration stops the process here instead of
-    # silently serving the AWS backends with local settings present.
-    from . import local_native
+    # The local dispatch (SCL_LOCAL_*) and the backend extension (SCL_MCPX_*)
+    # must be assembled before the port is bound: any invalid configuration
+    # stops the process here instead of silently serving the AWS backends with
+    # extension settings present.
+    from . import backend_extension, local_native
 
     local_native.install(config)
+    backend_extension.install(config)
 
     logger = structlog.get_logger(__name__)
     logger.info(
@@ -32,6 +34,7 @@ if __name__ == "__main__":
         port=config.mcp_port,
         auth_enabled=config.auth_enabled,
         local_mode=local_native.enabled(),
+        extension_mode=backend_extension.enabled(),
         tools=[
             "list_metrics",
             "describe_schema",

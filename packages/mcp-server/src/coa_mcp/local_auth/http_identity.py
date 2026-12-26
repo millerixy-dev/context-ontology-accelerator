@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from .cli import _binding_dao
 from .endpoint import from_process_env
@@ -24,11 +25,17 @@ def build_http_identity(
     test_accounts: Path | None,
     allowed_clients: frozenset[str],
     check_oidc_clients: bool = False,
+    binding_dao_factory: Callable[[], Any] | None = None,
 ) -> tuple[
     LocalAccessTokenValidator | FixedAccounts,
     Callable[[], OidcIdentityProvider | FixedAccounts],
 ]:
-    """Select exactly one credential source before either local server listens."""
+    """Select exactly one credential source before either local server listens.
+
+    ``binding_dao_factory`` lets an assembly that must not rewrite process env
+    bind the binding-table DAO to its own explicitly configured endpoint; the
+    default reads the installed endpoint environment as before.
+    """
     if test_accounts is not None:
         if oidc_config is not None or trust_config is not None:
             raise ValueError("--test-accounts is mutually exclusive with --oidc-config and --trust-config")
@@ -46,9 +53,11 @@ def build_http_identity(
     if check_oidc_clients and unknown_clients:
         raise ValueError(f"MCP clients not registered in the trusted OIDC config: {sorted(unknown_clients)}")
 
+    binding_dao = binding_dao_factory if binding_dao_factory is not None else (lambda: _binding_dao(from_process_env()))
+
     def identity_provider_factory() -> OidcIdentityProvider:
         return OidcIdentityProvider(
-            binding_store_factory=lambda: BindingStore(_binding_dao(from_process_env())),
+            binding_store_factory=lambda: BindingStore(binding_dao()),
             identity_config_path=trust_config,
         )
 

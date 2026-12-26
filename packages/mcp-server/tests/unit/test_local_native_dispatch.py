@@ -1,26 +1,27 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the native MCP server's optional local tool dispatch.
+"""Unit tests for the native MCP server's generic backend dispatch of the local assembly.
 
 The validator, identity provider, Cedar service and forward target are
 recording stubs, so each test asserts which layers a dispatched request
 reached and that a refused call never produced a discovery read, a forward or
-a credential hand-off. The native handlers are called directly to pin the
-error mapping: the dispatch raises the handler's own exception types and the
+a credential hand-off. The native handlers are called directly so every test
+pins the full contract at once: the selector routes the request, the route's
+own admission discipline raises the handler's native exception types, and the
 handler keeps answering the caller-safe codes with its correlation id.
 """
 
 from __future__ import annotations
 
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
-from coa_mcp import local_native, server
+from coa_mcp import backend_dispatch, local_native, server
 from coa_mcp.auth.claims import CallerIdentity, ClaimsExtractionError
-from coa_mcp.auth.grant_resolver import GrantResolutionError
 from coa_mcp.clients.context_manager import ContextManagerError
 from coa_mcp.clients.local_serve import LocalServeEndpointError
 from coa_mcp.config import MCPConfig
@@ -28,9 +29,9 @@ from coa_mcp.local_auth.identity import PrincipalIdentity
 from coa_mcp.local_auth.oidc_binding import BindingUnavailableError
 from coa_mcp.local_auth.oidc_identity import IdentityDeniedError, RequestIdentity
 from coa_mcp.local_auth.oidc_token import JwksUnavailableError, LocalOidcError, VerifiedAccessToken
-from coa_mcp.local_auth.service import SERVICE_UNAVAILABLE, Decision
+from coa_mcp.local_auth.service import SERVICE_UNAVAILABLE, VIEW_ONTOLOGY, Decision
 from coa_mcp.local_discovery import DiscoveryResult
-from coa_mcp.tools.execution import RequestValidationError
+from coa_serve.tier2.cypher import capability as cypher_capability
 
 RETAIL = "11111111-1111-4111-8111-111111111111"
 LOGISTICS = "22222222-2222-4222-8222-222222222222"
@@ -140,8 +141,9 @@ def pool() -> Any:
 
 
 @pytest.fixture()
-def reset_state() -> Any:
+def reset_dispatch() -> Any:
     yield
+    backend_dispatch.reset_selector()
     local_native._STATE = None
 
 
@@ -152,11 +154,11 @@ def audit(monkeypatch: pytest.MonkeyPatch) -> RecordingAudit:
     def record(caller: Any, tool: str, namespace: str | None, **kwargs: Any) -> None:
         recording.calls.append({"tool": tool, "namespace": namespace, "user_id": caller.user_id, **kwargs})
 
-    monkeypatch.setattr(local_native, "log_tool_invocation", record)
+    monkeypatch.setattr(server, "log_tool_invocation", record)
     return recording
 
 
-def make_dispatch(
+def register_stub_routes(
     pool: Any,
     *,
     validator: StubValidator | None = None,
@@ -164,18 +166,37 @@ def make_dispatch(
     service: StubService | None = None,
     client: StubServeClient | None = None,
     tmp_path: Any = None,
-) -> local_native.LocalNativeDispatch:
-    return local_native.LocalNativeDispatch(
-        validator=validator or StubValidator(token=make_token()),
-        identity_provider_factory=lambda: provider or StubProvider(identity=make_identity()),
-        service_factory=lambda: service or StubService(),
-        state_dir=tmp_path or Path("."),
-        username="reader",
-        password="reader-pass",
-        query_client=cast(Any, client or StubServeClient()),
-        executor=pool,
-        request_timeout_s=5.0,
-        allowed_clients=frozenset({"coa-local-mcp"}),
+    query_strategy: str | None = None,
+    namespaces: frozenset[str] | None = None,
+) -> None:
+    """Register the two local routes exactly as ``local_native.install`` does, with stubs."""
+    run_blocking = backend_dispatch.pooled_runner(pool, 5.0)
+    authorize_kwargs: dict[str, Any] = {
+        "validator": validator or StubValidator(token=make_token()),
+        "allowed_clients": frozenset({"coa-local-mcp"}),
+        "identity_provider_factory": lambda: provider or StubProvider(identity=make_identity()),
+        "service_factory": lambda: service or StubService(),
+        "run_blocking": run_blocking,
+    }
+    selector = backend_dispatch.selector()
+    selector.register_discovery_route(
+        backend_dispatch.DiscoveryRoute(
+            authorize=backend_dispatch.request_authorizer(**authorize_kwargs, action=VIEW_ONTOLOGY),
+            read=backend_dispatch.ontology_reader(
+                state_dir=tmp_path or Path("."),
+                username="reader",
+                password="reader-pass",
+                run_blocking=run_blocking,
+            ),
+        )
+    )
+    selector.register_query_route(
+        backend_dispatch.QueryRoute(
+            match_strategy=query_strategy or cypher_capability.STRATEGY,
+            authorize=backend_dispatch.request_authorizer(**authorize_kwargs, action=local_native.QUERY_ACTION),
+            client_factory=lambda: client or StubServeClient(),
+            namespaces=namespaces,
+        )
     )
 
 
@@ -193,7 +214,7 @@ class TestConfigLocalMode:
             monkeypatch.delenv(name, raising=False)
         config = MCPConfig()
         assert config.local_oidc_config is None
-        assert local_native.instance() is None
+        assert local_native.enabled() is False
 
     def test_partial_local_config_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("SCL_LOCAL_OIDC_CONFIG", "/tmp/coa-local/oidc.json")
@@ -236,18 +257,19 @@ class TestConfigLocalMode:
 
 @pytest.mark.unit
 class TestInstall:
-    """Startup assembles the dispatch only from a complete local configuration."""
+    """Startup registers the two routes only from a complete local configuration."""
 
     def _patch_endpoint_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(local_native, "install_endpoint", lambda config: None)
         monkeypatch.setattr(local_native, "from_process_env", lambda: None)
 
-    def test_default_config_installs_nothing(self) -> None:
+    def test_default_config_installs_nothing(self, reset_dispatch: None) -> None:
         assert local_native.install(MCPConfig()) is False
-        assert local_native.instance() is None
+        assert backend_dispatch.selector().query_routes() == ()
+        assert backend_dispatch.selector().discovery_routes() == ()
 
     def test_reader_credentials_are_required(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reset_state: None
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reset_dispatch: None
     ) -> None:
         self._patch_endpoint_env(monkeypatch)
         monkeypatch.delenv("COA_VS01_READER_USER", raising=False)
@@ -257,7 +279,7 @@ class TestInstall:
             local_native.install(config)
 
     def test_non_loopback_query_endpoint_is_refused(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reset_state: None
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reset_dispatch: None
     ) -> None:
         self._patch_endpoint_env(monkeypatch)
         monkeypatch.setenv("COA_VS01_READER_USER", "reader")
@@ -266,7 +288,7 @@ class TestInstall:
         with pytest.raises(LocalServeEndpointError):
             local_native.install(config)
 
-    def test_missing_state_dir_is_refused(self, monkeypatch: pytest.MonkeyPatch, reset_state: None) -> None:
+    def test_missing_state_dir_is_refused(self, monkeypatch: pytest.MonkeyPatch, reset_dispatch: None) -> None:
         self._patch_endpoint_env(monkeypatch)
         monkeypatch.setenv("COA_VS01_READER_USER", "reader")
         monkeypatch.setenv("COA_VS01_READER_PASSWORD", "pw")
@@ -274,8 +296,8 @@ class TestInstall:
         with pytest.raises(ValueError, match="state directory"):
             local_native.install(config)
 
-    def test_install_assembles_the_dispatch(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reset_state: None
+    def test_install_registers_the_routes(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reset_dispatch: None
     ) -> None:
         self._patch_endpoint_env(monkeypatch)
         monkeypatch.setenv("COA_VS01_READER_USER", "reader")
@@ -292,10 +314,16 @@ class TestInstall:
         config = MCPConfig(**{**LOCAL_FIELDS, "local_state_dir": tmp_path})
 
         assert local_native.install(config) is True
-        dispatch = local_native.instance()
-        assert dispatch is not None
-        assert dispatch._validator is validator
-        assert dispatch._query_client.endpoint == SERVE_ENDPOINT
+        assert local_native.enabled() is True
+        discovery_routes = backend_dispatch.selector().discovery_routes()
+        query_routes = backend_dispatch.selector().query_routes()
+        assert len(discovery_routes) == 1
+        assert len(query_routes) == 1
+        route = query_routes[0]
+        assert route.match_strategy == cypher_capability.STRATEGY
+        assert route.namespaces is None
+        assert route.constraints == backend_dispatch.QueryConstraints()
+        assert route.client_factory().endpoint == SERVE_ENDPOINT
         # The native local mode serves the same trusted assembly and client.
         assert captured["allowed_clients"] == frozenset({"coa-local-mcp"})
         assert captured["test_accounts"] is None
@@ -310,82 +338,89 @@ class TestInstall:
 class TestDescribeSchemaDispatch:
     """Discovery runs authorize-then-read; refusals never reach Fuseki."""
 
-    async def _describe(self, dispatch: local_native.LocalNativeDispatch, namespace: str = RETAIL, **kwargs: Any):
-        return await dispatch.describe_schema(
-            FakeContext(), namespace, kwargs.pop("max_results", 100), True, kwargs.pop("class_filter", None)
+    async def _describe(self, namespace: str = RETAIL, **kwargs: Any):
+        return await server.describe_schema(
+            FakeContext(),
+            namespace,
+            kwargs.pop("max_results", 100),
+            kwargs.pop("include_properties", True),
+            kwargs.pop("class_filter", None),
         )
 
-    async def test_invalid_namespace_is_answered_without_auth(self, pool: Any, audit: RecordingAudit) -> None:
+    async def test_invalid_namespace_is_answered_without_auth(
+        self, pool: Any, reset_dispatch: None, audit: RecordingAudit
+    ) -> None:
         validator = StubValidator(token=make_token())
-        dispatch = make_dispatch(pool, validator=validator)
-        result = await self._describe(dispatch, "not-a-uuid")
+        register_stub_routes(pool, validator=validator)
+        result = await self._describe("not-a-uuid")
         assert result.structuredContent["result"]["code"] == "INVALID_REQUEST"
         assert validator.calls == []
         assert audit.calls == []
 
-    async def test_authentication_failure_raises_native_type(self, pool: Any) -> None:
+    async def test_authentication_failure_is_authentication_required(
+        self, pool: Any, reset_dispatch: None, audit: RecordingAudit
+    ) -> None:
         validator = StubValidator(error=LocalOidcError("bad signature"))
-        dispatch = make_dispatch(pool, validator=validator)
-        with pytest.raises(ClaimsExtractionError):
-            await self._describe(dispatch)
+        register_stub_routes(pool, validator=validator)
+        result = await self._describe()
+        assert result.structuredContent["result"]["code"] == "AUTHENTICATION_REQUIRED"
+        assert audit.calls == []
 
-    async def test_auth_dependency_failure_answers_503(self, pool: Any) -> None:
+    async def test_auth_dependency_failure_answers_service_unavailable(self, pool: Any, reset_dispatch: None) -> None:
         validator = StubValidator(error=JwksUnavailableError("jwks unreachable"))
-        dispatch = make_dispatch(pool, validator=validator)
-        with pytest.raises(GrantResolutionError) as error:
-            await self._describe(dispatch)
-        assert error.value.status_code == 503
+        register_stub_routes(pool, validator=validator)
+        result = await self._describe()
+        assert result.structuredContent["result"]["code"] == "SERVICE_UNAVAILABLE"
 
-    async def test_unbound_identity_answers_403(self, pool: Any) -> None:
+    async def test_unbound_identity_answers_namespace_unavailable(self, pool: Any, reset_dispatch: None) -> None:
         provider = StubProvider(error=IdentityDeniedError("identity_not_bound"))
-        dispatch = make_dispatch(pool, provider=provider)
-        with pytest.raises(GrantResolutionError) as error:
-            await self._describe(dispatch)
-        assert error.value.status_code == 403
+        register_stub_routes(pool, provider=provider)
+        result = await self._describe()
+        assert result.structuredContent["result"]["code"] == "NAMESPACE_UNAVAILABLE"
 
-    async def test_binding_fault_answers_503(self, pool: Any) -> None:
+    async def test_binding_fault_answers_service_unavailable(self, pool: Any, reset_dispatch: None) -> None:
         provider = StubProvider(error=BindingUnavailableError("table missing"))
-        dispatch = make_dispatch(pool, provider=provider)
-        with pytest.raises(GrantResolutionError) as error:
-            await self._describe(dispatch)
-        assert error.value.status_code == 503
+        register_stub_routes(pool, provider=provider)
+        result = await self._describe()
+        assert result.structuredContent["result"]["code"] == "SERVICE_UNAVAILABLE"
 
-    async def test_namespace_restriction_stops_before_cedar(self, pool: Any) -> None:
+    async def test_namespace_restriction_stops_before_cedar(self, pool: Any, reset_dispatch: None) -> None:
         provider = StubProvider(identity=make_identity(namespaces=(LOGISTICS,)))
         service = StubService()
-        dispatch = make_dispatch(pool, provider=provider, service=service)
-        with pytest.raises(GrantResolutionError) as error:
-            await self._describe(dispatch)
-        assert error.value.status_code == 403
+        register_stub_routes(pool, provider=provider, service=service)
+        result = await self._describe()
+        assert result.structuredContent["result"]["code"] == "NAMESPACE_UNAVAILABLE"
         assert service.calls == []
 
-    async def test_cedar_denial_answers_403(self, pool: Any) -> None:
+    async def test_cedar_denial_answers_namespace_unavailable(
+        self, pool: Any, reset_dispatch: None, audit: RecordingAudit
+    ) -> None:
         service = StubService(allowed=False, code="NAMESPACE_UNAVAILABLE")
-        dispatch = make_dispatch(pool, service=service)
-        with pytest.raises(GrantResolutionError) as error:
-            await self._describe(dispatch)
-        assert error.value.status_code == 403
+        register_stub_routes(pool, service=service)
+        result = await self._describe()
+        assert result.structuredContent["result"]["code"] == "NAMESPACE_UNAVAILABLE"
         assert service.calls == [("alice", "viewOntology", RETAIL)]
+        assert audit.calls == []
 
-    async def test_cedar_failure_answers_503(self, pool: Any) -> None:
+    async def test_cedar_failure_answers_service_unavailable(self, pool: Any, reset_dispatch: None) -> None:
         service = StubService(allowed=False, code=SERVICE_UNAVAILABLE)
-        dispatch = make_dispatch(pool, service=service)
-        with pytest.raises(GrantResolutionError) as error:
-            await self._describe(dispatch)
-        assert error.value.status_code == 503
+        register_stub_routes(pool, service=service)
+        result = await self._describe()
+        assert result.structuredContent["result"]["code"] == "SERVICE_UNAVAILABLE"
 
-    async def test_discovery_failure_answers_503(self, monkeypatch: pytest.MonkeyPatch, pool: Any) -> None:
+    async def test_discovery_failure_answers_service_unavailable(
+        self, monkeypatch: pytest.MonkeyPatch, pool: Any, reset_dispatch: None
+    ) -> None:
         def broken(state: Any, namespace: str, **kwargs: Any) -> DiscoveryResult:
             raise ValueError("jena unreachable")
 
-        monkeypatch.setattr(local_native, "resolve_schema", broken)
-        dispatch = make_dispatch(pool)
-        with pytest.raises(GrantResolutionError) as error:
-            await self._describe(dispatch)
-        assert error.value.status_code == 503
+        monkeypatch.setattr(backend_dispatch, "resolve_schema", broken)
+        register_stub_routes(pool)
+        result = await self._describe()
+        assert result.structuredContent["result"]["code"] == "SERVICE_UNAVAILABLE"
 
     async def test_success_returns_payload_and_audits(
-        self, monkeypatch: pytest.MonkeyPatch, pool: Any, tmp_path: Path, audit: RecordingAudit
+        self, monkeypatch: pytest.MonkeyPatch, pool: Any, tmp_path: Path, reset_dispatch: None, audit: RecordingAudit
     ) -> None:
         captured: dict[str, Any] = {}
 
@@ -393,10 +428,10 @@ class TestDescribeSchemaDispatch:
             captured.update({"state": state, "namespace": namespace, **kwargs})
             return DiscoveryResult(payload={"classes": [], "ontologyVersion": "s2-batch-001"})
 
-        monkeypatch.setattr(local_native, "resolve_schema", fake_resolve)
+        monkeypatch.setattr(backend_dispatch, "resolve_schema", fake_resolve)
         validator = StubValidator(token=make_token())
-        dispatch = make_dispatch(pool, validator=validator, tmp_path=tmp_path)
-        result = await dispatch.describe_schema(FakeContext(), RETAIL, 1000, False, "http://example.com/ont#")
+        register_stub_routes(pool, validator=validator, tmp_path=tmp_path)
+        result = await server.describe_schema(FakeContext(), RETAIL, 1000, False, "http://example.com/ont#")
 
         assert result.structuredContent["result"]["classes"] == []
         assert captured["state"] == tmp_path
@@ -414,58 +449,73 @@ class TestDescribeSchemaDispatch:
 class TestQueryDispatch:
     """An explicit Cypher query forwards only after an allowed decision."""
 
-    async def _query(self, dispatch: local_native.LocalNativeDispatch, namespace: str = RETAIL, **kwargs: Any):
+    def _enable_capability(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("COA_LPG_CYPHER_ENABLED", "1")
+        monkeypatch.setenv("COA_LPG_CYPHER_TARGET_VERSION", "0.4.0")
+
+    async def _query(self, namespace: str = RETAIL, **kwargs: Any):
         base: dict[str, Any] = {
             "execute": True,
-            "tier_override": 2,
+            "tierOverride": 2,
             "mode": "standard",
             "strategy": "nl_to_cypher",
-            "include_debug_info": True,
-            "max_results": 1000,
-            "timeout_ms": None,
-            "allow_clarification": None,
-            "request_id": "corr-1",
+            "includeDebugInfo": True,
+            "maxResults": 1000,
+            "timeoutMs": None,
+            "allowClarification": None,
         }
         base.update(kwargs)
-        return await dispatch.query(FakeContext(), "订单 O001 的支付状态是什么？", namespace, **base)
+        return await server.query(FakeContext(), "订单 O001 的支付状态是什么？", namespace, **base)
 
-    async def test_invalid_namespace_refuses_before_auth(self, pool: Any) -> None:
+    async def test_invalid_namespace_refuses_before_auth(
+        self, monkeypatch: pytest.MonkeyPatch, pool: Any, reset_dispatch: None
+    ) -> None:
+        self._enable_capability(monkeypatch)
         validator = StubValidator(token=make_token())
         client = StubServeClient()
-        dispatch = make_dispatch(pool, validator=validator, client=client)
-        with pytest.raises(RequestValidationError):
-            await self._query(dispatch, "not-a-uuid")
+        register_stub_routes(pool, validator=validator, client=client)
+        result = await self._query("not-a-uuid")
+        assert result.structuredContent["result"]["code"] == "INVALID_REQUEST"
         assert validator.calls == []
         assert client.calls == []
 
-    async def test_cedar_denial_never_forwards(self, pool: Any) -> None:
+    async def test_cedar_denial_never_forwards(
+        self, monkeypatch: pytest.MonkeyPatch, pool: Any, reset_dispatch: None
+    ) -> None:
+        self._enable_capability(monkeypatch)
         service = StubService(allowed=False, code="NAMESPACE_UNAVAILABLE")
         client = StubServeClient()
-        dispatch = make_dispatch(pool, service=service, client=client)
-        with pytest.raises(GrantResolutionError) as error:
-            await self._query(dispatch)
-        assert error.value.status_code == 403
+        register_stub_routes(pool, service=service, client=client)
+        result = await self._query()
+        assert result.structuredContent["result"]["code"] == "NAMESPACE_UNAVAILABLE"
         assert client.calls == []
 
-    async def test_namespace_restriction_never_forwards(self, pool: Any) -> None:
+    async def test_namespace_restriction_never_forwards(
+        self, monkeypatch: pytest.MonkeyPatch, pool: Any, reset_dispatch: None
+    ) -> None:
+        self._enable_capability(monkeypatch)
         provider = StubProvider(identity=make_identity(namespaces=(LOGISTICS,)))
         client = StubServeClient()
-        dispatch = make_dispatch(pool, provider=provider, client=client)
-        with pytest.raises(GrantResolutionError):
-            await self._query(dispatch)
+        register_stub_routes(pool, provider=provider, client=client)
+        result = await self._query()
+        assert result.structuredContent["result"]["code"] == "NAMESPACE_UNAVAILABLE"
         assert client.calls == []
 
-    async def test_success_forwards_profile_token_and_request_id(self, pool: Any, audit: RecordingAudit) -> None:
+    async def test_success_forwards_profile_token_and_request_id(
+        self, monkeypatch: pytest.MonkeyPatch, pool: Any, reset_dispatch: None, audit: RecordingAudit
+    ) -> None:
+        self._enable_capability(monkeypatch)
         client = StubServeClient()
-        dispatch = make_dispatch(pool, client=client)
-        result = await self._query(dispatch)
+        register_stub_routes(pool, client=client)
+        result = await self._query(timeoutMs=5000)
 
         assert len(client.calls) == 1
         forward = client.calls[0]
         assert forward["token"] == "tok-123"
         assert forward["runtime_session_id"] is None
         payload = forward["payload"]
-        assert payload["requestId"] == "corr-1"
+        correlation_id = payload["requestId"]
+        uuid.UUID(correlation_id)  # one correlation id per request, minted by the handler
         assert payload["profile"] == {"userId": "alice", "groups": [], "namespace": RETAIL}
         options = payload["options"]
         assert options["strategy"] == "nl_to_cypher"
@@ -473,177 +523,100 @@ class TestQueryDispatch:
         assert options["mode"] == "standard"
         assert options["maxResults"] == 1000
         assert options["includeDebugInfo"] is True
+        assert options["timeoutMs"] == 5000
         assert "execute" not in options  # execute=True is the contract default and never serialized
 
         parsed = result.structuredContent["result"]
         assert parsed["result"]["resultRows"] == [{"order_id": "O001", "order_status": "PAID"}]
-        assert parsed["requestId"] == "corr-1"
+        assert parsed["requestId"] == correlation_id
         assert [call["tool"] for call in audit.calls] == ["query"]
-        assert audit.calls[0]["correlation_id"] == "corr-1"
+        assert audit.calls[0]["correlation_id"] == correlation_id
         assert audit.calls[0]["include_debug_info"] is True
 
-    async def test_serve_denial_propagates_for_the_native_mapping(self, pool: Any) -> None:
-        client = StubServeClient(error=ContextManagerError(403, "denied", error_type="QueryAccessDeniedError"))
-        dispatch = make_dispatch(pool, client=client)
-        with pytest.raises(ContextManagerError) as error:
-            await self._query(dispatch)
-        assert error.value.error_type == "QueryAccessDeniedError"
-
-    async def test_service_failure_answers_503(self, pool: Any) -> None:
-        service = StubService(explode=True)
-        dispatch = make_dispatch(pool, service=service)
-        with pytest.raises(GrantResolutionError) as error:
-            await self._query(dispatch)
-        assert error.value.status_code == 503
-
-
-class FakeNativeDispatch:
-    """A dispatch stand-in wired into the native handlers via ``instance``."""
-
-    def __init__(
-        self,
-        *,
-        describe_result: Any = None,
-        describe_error: Exception | None = None,
-        query_result: Any = None,
-        query_error: Exception | None = None,
+    async def test_serve_denial_maps_to_query_access_denied(
+        self, monkeypatch: pytest.MonkeyPatch, pool: Any, reset_dispatch: None
     ) -> None:
-        self.describe_result = describe_result
-        self.describe_error = describe_error
-        self.query_result = query_result
-        self.query_error = query_error
-        self.query_kwargs: dict[str, Any] | None = None
-        self.describe_args: tuple[Any, ...] | None = None
+        self._enable_capability(monkeypatch)
+        client = StubServeClient(error=ContextManagerError(403, "denied", error_type="QueryAccessDeniedError"))
+        register_stub_routes(pool, client=client)
+        result = await self._query()
+        parsed = result.structuredContent["result"]
+        assert parsed["code"] == "QUERY_ACCESS_DENIED"
+        assert parsed["correlationId"] == client.calls[0]["payload"]["requestId"]
 
-    async def describe_schema(self, ctx: Any, namespace_id: str, *args: Any) -> Any:
-        self.describe_args = (namespace_id, *args)
-        if self.describe_error is not None:
-            raise self.describe_error
-        return self.describe_result
-
-    async def query(self, ctx: Any, query: str, namespace_id: str, **kwargs: Any) -> Any:
-        self.query_kwargs = {"query": query, "namespace_id": namespace_id, **kwargs}
-        if self.query_error is not None:
-            raise self.query_error
-        return self.query_result
+    async def test_service_failure_answers_service_unavailable(
+        self, monkeypatch: pytest.MonkeyPatch, pool: Any, reset_dispatch: None
+    ) -> None:
+        self._enable_capability(monkeypatch)
+        service = StubService(explode=True)
+        client = StubServeClient()
+        register_stub_routes(pool, service=service, client=client)
+        result = await self._query()
+        assert result.structuredContent["result"]["code"] == "SERVICE_UNAVAILABLE"
+        assert client.calls == []
 
 
 @pytest.mark.unit
 class TestNativeHandlerMapping:
-    """The native handlers keep their own error envelopes for dispatch failures."""
+    """The native handlers keep their own envelopes and gates around the selector."""
 
-    def _wire(self, monkeypatch: pytest.MonkeyPatch, dispatch: FakeNativeDispatch | None) -> None:
-        monkeypatch.setattr(local_native, "instance", lambda: dispatch)
-
-    async def test_describe_schema_dispatches_and_passes_through(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        dispatch = FakeNativeDispatch(describe_result={"ok": True})
-        self._wire(monkeypatch, dispatch)
-        result = await server.describe_schema(None, RETAIL, 100, True, None)
-        assert result == {"ok": True}
-        assert dispatch.describe_args == (RETAIL, 100, True, None)
-
-    async def test_describe_schema_auth_failure_is_authentication_required(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        self._wire(monkeypatch, FakeNativeDispatch(describe_error=ClaimsExtractionError("bad token")))
-        result = await server.describe_schema(None, RETAIL, 100, True, None)
-        assert result.structuredContent["result"]["code"] == "AUTHENTICATION_REQUIRED"
-
-    @pytest.mark.parametrize("status_code,expected", [(403, "NAMESPACE_UNAVAILABLE"), (503, "SERVICE_UNAVAILABLE")])
-    async def test_describe_schema_grant_failure_maps_by_status(
-        self, monkeypatch: pytest.MonkeyPatch, status_code: int, expected: str
-    ) -> None:
-        error = GrantResolutionError(f"{status_code}: denied", status_code=status_code)
-        self._wire(monkeypatch, FakeNativeDispatch(describe_error=error))
-        result = await server.describe_schema(None, RETAIL, 100, True, None)
-        assert result.structuredContent["result"]["code"] == expected
-
-    async def test_query_dispatches_with_correlation_id_and_passes_through(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        dispatch = FakeNativeDispatch(query_result={"envelope": True})
-        self._wire(monkeypatch, dispatch)
+    def _enable_capability(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("COA_LPG_CYPHER_ENABLED", "1")
         monkeypatch.setenv("COA_LPG_CYPHER_TARGET_VERSION", "0.4.0")
-        result = await server.query(
-            None,
-            "订单 O001 的支付状态是什么？",
-            RETAIL,
-            execute=True,
-            tierOverride=2,
-            mode="standard",
-            strategy="nl_to_cypher",
-        )
-        assert result == {"envelope": True}
-        assert dispatch.query_kwargs is not None
-        assert dispatch.query_kwargs["namespace_id"] == RETAIL
-        assert dispatch.query_kwargs["strategy"] == "nl_to_cypher"
-        assert dispatch.query_kwargs["request_id"]
-        # One correlation id per request: the handler's own id travels into the dispatch.
-        assert dispatch.query_kwargs["include_debug_info"] is True
-        assert dispatch.query_kwargs["max_results"] == 1000
 
-    async def test_query_serve_denial_maps_to_query_access_denied(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        error = ContextManagerError(403, "denied", error_type="QueryAccessDeniedError")
-        dispatch = FakeNativeDispatch(query_error=error)
-        self._wire(monkeypatch, dispatch)
-        monkeypatch.setenv("COA_LPG_CYPHER_ENABLED", "1")
-        monkeypatch.setenv("COA_LPG_CYPHER_TARGET_VERSION", "0.4.0")
-        result = await server.query(None, "q", RETAIL, strategy="nl_to_cypher", tierOverride=2)
-        parsed = result.structuredContent["result"]
-        assert parsed["code"] == "QUERY_ACCESS_DENIED"
-        assert dispatch.query_kwargs is not None
-        assert parsed["correlationId"] == dispatch.query_kwargs["request_id"]
-
-    async def test_query_grant_failure_keeps_correlation(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        fake = FakeNativeDispatch(query_error=GrantResolutionError("403: access denied", status_code=403))
-        self._wire(monkeypatch, fake)
-        monkeypatch.setenv("COA_LPG_CYPHER_ENABLED", "1")
-        monkeypatch.setenv("COA_LPG_CYPHER_TARGET_VERSION", "0.4.0")
-        result = await server.query(None, "q", RETAIL, strategy="nl_to_cypher", tierOverride=2)
-        parsed = result.structuredContent["result"]
-        assert parsed["code"] == "NAMESPACE_UNAVAILABLE"
-        assert fake.query_kwargs is not None
-        assert parsed["correlationId"] == fake.query_kwargs["request_id"]
-
-    async def test_query_invalid_dispatch_arguments_map_to_invalid_request(
-        self, monkeypatch: pytest.MonkeyPatch
+    async def test_capability_gate_stops_before_the_selector(
+        self, monkeypatch: pytest.MonkeyPatch, pool: Any, reset_dispatch: None
     ) -> None:
-        self._wire(monkeypatch, FakeNativeDispatch(query_error=RequestValidationError("invalid_namespace_id")))
-        monkeypatch.setenv("COA_LPG_CYPHER_ENABLED", "1")
-        monkeypatch.setenv("COA_LPG_CYPHER_TARGET_VERSION", "0.4.0")
-        result = await server.query(None, "q", "not-a-uuid", strategy="nl_to_cypher", tierOverride=2)
-        assert result.structuredContent["result"]["code"] == "INVALID_REQUEST"
-
-    async def test_capability_gate_stops_before_the_local_dispatch(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        dispatch = FakeNativeDispatch(query_result={"envelope": True})
-        self._wire(monkeypatch, dispatch)
+        validator = StubValidator(token=make_token())
+        register_stub_routes(pool, validator=validator)
         monkeypatch.delenv("COA_LPG_CYPHER_ENABLED", raising=False)
         result = await server.query(None, "q", RETAIL, strategy="nl_to_cypher", tierOverride=2)
         assert result.structuredContent["result"]["code"] == "STRATEGY_UNAVAILABLE"
-        assert dispatch.query_kwargs is None  # the closed gate answered; nothing was dispatched
+        assert validator.calls == []  # the closed gate answered; no route dependency ran
 
-    async def test_other_strategies_keep_the_native_dispatch(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        dispatch = FakeNativeDispatch(query_result={"envelope": True})
-        self._wire(monkeypatch, dispatch)
+    async def test_other_strategies_keep_the_native_dispatch(
+        self, monkeypatch: pytest.MonkeyPatch, pool: Any, reset_dispatch: None
+    ) -> None:
+        self._enable_capability(monkeypatch)
+        validator = StubValidator(token=make_token())
+        client = StubServeClient()
+        register_stub_routes(pool, validator=validator, client=client)
 
         def refuse_native_identity(header: Any) -> CallerIdentity:
             raise ClaimsExtractionError("no usable claims")
 
         monkeypatch.setattr(server, "extract_caller_identity", refuse_native_identity)
-        result = await server.query(None, "q", RETAIL, strategy="best")
-        # No local dispatch for a non-pinned request: the native path runs its
-        # own identity check, which answers the native envelope on failure.
+        result = await server.query(FakeContext(), "q", RETAIL, strategy="best")
+        # No route matches a non-pinned strategy: the native path runs its own
+        # identity check and answers the native envelope on failure.
         assert result.structuredContent["result"]["code"] == "AUTHENTICATION_REQUIRED"
-        assert dispatch.query_kwargs is None
+        assert validator.calls == []
+        assert client.calls == []
+
+    async def test_default_strategy_keeps_the_native_dispatch(
+        self, monkeypatch: pytest.MonkeyPatch, pool: Any, reset_dispatch: None
+    ) -> None:
+        self._enable_capability(monkeypatch)
+        validator = StubValidator(token=make_token())
+        client = StubServeClient()
+        register_stub_routes(pool, validator=validator, client=client)
+
+        def refuse_native_identity(header: Any) -> CallerIdentity:
+            raise ClaimsExtractionError("no usable claims")
+
+        monkeypatch.setattr(server, "extract_caller_identity", refuse_native_identity)
+        result = await server.query(FakeContext(), "q", RETAIL)
+        assert result.structuredContent["result"]["code"] == "AUTHENTICATION_REQUIRED"
+        assert validator.calls == []
+        assert client.calls == []
 
 
 @pytest.mark.unit
 class TestSchemaParity:
-    """Enabling the local assembly must not change the served tool list."""
+    """Enabling an assembly must not change the served tool list."""
 
     def test_tool_list_is_unchanged_when_installed(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reset_state: None
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reset_dispatch: None
     ) -> None:
         tools_before = server.registered_tools(server.mcp)
 
@@ -661,3 +634,4 @@ class TestSchemaParity:
         assert local_native.install(config) is True
         assert local_native.enabled() is True
         assert server.registered_tools(server.mcp) == tools_before
+        assert len(tools_before) == 15
