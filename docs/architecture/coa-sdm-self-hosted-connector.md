@@ -307,7 +307,7 @@ ORDER BY material_count DESC, materials_type;
 
 ### VS-SDM-05　Tier 2 和 MCP
 
-当前 [MCP 入口](../../packages/mcp-server/src/coa_mcp/local_http/query.py#L74)与 [Serve 装配](../../packages/context-manager/src/coa_serve/local_serve.py#L261)聚焦显式 Cypher。新增自托管路由仅接收启用域的 `mode=standard`、`tierOverride=2`、`strategy=nl_to_sql`、`execute=true`（省略时沿用原生默认执行语义）。[原生 MCP query](../../packages/mcp-server/src/coa_mcp/server.py#L977) 同样仅将 Cypher 送往本地。实施前须验收并归档[通用扩展变更](../../openspec/changes/vs-native-mcp-extension-compatibility/design.md)，确认能在默认身份选择前注入目标域的身份及查询客户端。若缺少该能力，05 保持待接通，禁止在原生工具中新增 SDM 分支。独立 SQL Serve 入口保留原参数和权限边界，现有 Cypher 校验不变。
+当前 [MCP 入口](../../packages/mcp-server/src/coa_mcp/local_http/query.py#L74)与 [Serve 装配](../../packages/context-manager/src/coa_serve/local_serve.py#L261)聚焦显式 Cypher。新增自托管路由仅接收启用域的 `mode=standard`、`tierOverride=2`、`strategy=nl_to_sql`、`execute=true`（省略时沿用原生默认执行语义）。[原生 MCP query](../../packages/mcp-server/src/coa_mcp/server.py#L977) 同样仅将 Cypher 送往本地。实施前须验收并归档[通用扩展变更](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/design.md)，确认能在默认身份选择前注入目标域的身份及查询客户端。若缺少该能力，05 保持待接通，禁止在原生工具中新增 SDM 分支。独立 SQL Serve 入口保留原参数和权限边界，现有 Cypher 校验不变。
 
 MCP 先检查身份、绑定及域授权，Serve 独立复核主体、源状态、列和执行资格。按域装配 SQLGenerator、已发布本体检索、受信模型与目录读取、SQLFirewall、NLtoSQLStrategy 和请求级执行器。已选 SDM 路径遇依赖故障时返回受控失败。普通 Tier 2 为首期范围，受治理指标路径还有 [CompositeQueryExecutor 类型检查](../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/strategy.py#L1533)，不推断 Tier 1 或指标续算天然可用。
 
@@ -359,7 +359,7 @@ flowchart TD
 | 自托管变更 | 直接依赖 | 独立验收结果 |
 |---|---|---|
 | [VS-SDM-01 · 连接器登记与命名空间绑定](../../openspec/changes/archive/2026-12-26-vs-sdm-01-connector-registry/proposal.md) | 无 | 使用逻辑 ARN 完成创建、重放和删除，隔离命名空间 |
-| [MCP 通用分派扩展](../../openspec/changes/vs-native-mcp-extension-compatibility/tasks.md) | 原生 MCP 首单接入已归档 | 3 组 6 项任务，验证第二个查询目标、请求级隔离与启停回归 |
+| [MCP 通用分派扩展](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/tasks.md) | 原生 MCP 首单接入已归档 | 3 组 6 项任务，验证第二个查询目标、请求级隔离与启停回归 |
 | [VS-SDM-02 · SDM 元数据发现](../../openspec/changes/vs-sdm-02-model-discovery/proposal.md) | 01 | 读回 S00017H 的 40 个公开列和零外键 |
 | [VS-SDM-03 · 目录审核与本体绑定](../../openspec/changes/vs-sdm-03-ontology-binding/proposal.md) | 02 | 验证两份材料对应两个主体并绑定发布版本 |
 | [VS-SDM-04 · 单模型查询执行](../../openspec/changes/vs-sdm-04-query-executor/proposal.md) | 02 | 单表查询与 API 完整行集一致，跨页错误整体失败 |

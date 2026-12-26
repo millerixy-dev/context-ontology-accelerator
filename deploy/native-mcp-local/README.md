@@ -70,7 +70,7 @@ uv run python -m coa_mcp            # 默认 127.0.0.1:8000/mcp
 
 ## 扩展装配（SCL_MCPX_*：第二个查询后端）
 
-`SCL_MCPX_*` 启用显式后端扩展装配（`backend_extension`）：同一进程内注册共享本体发现与一条 `strategy=nl_to_sql` 显式查询路由，由独立启动的回环 SQL 入口执行。身份与授权栈独立装配——OIDC/trust 文件可与旧装配共用，state 目录与授权端点资源（`COA_AUTH_*`）按启动配置显式绑定，逐请求构建，不改写进程环境与默认 SDK 会话。设计见 [design.md](../../openspec/changes/vs-native-mcp-extension-compatibility/design.md)，验收矩阵见 [acceptance.md](../../openspec/changes/vs-native-mcp-extension-compatibility/acceptance.md)。
+`SCL_MCPX_*` 启用显式后端扩展装配（`backend_extension`）：同一进程内注册共享本体发现与一条 `strategy=nl_to_sql` 显式查询路由，由独立启动的回环 SQL 入口执行。身份与授权栈独立装配——OIDC/trust 文件可与旧装配共用，state 目录与授权端点资源（`COA_AUTH_*`）按启动配置显式绑定，逐请求构建，不改写进程环境与默认 SDK 会话。设计见 [design.md](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/design.md)，验收矩阵见 [acceptance.md](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/acceptance.md)。
 
 ```bash
 # SQL 后端先行就绪（回环地址；真实入口由 SDM-05 交付，验收可用记录型客户端替身）
@@ -89,7 +89,7 @@ uv run python -m coa_mcp            # 默认 127.0.0.1:8000/mcp
 - 五项 `SCL_MCPX_*` 全有全无；`SCL_AUTH_ENABLED=false`、非回环 SQL 端点或主机、非法域 UUID、reader 凭据缺失、`COA_AUTH_*` 非法均在监听前拒绝启动，不自动选择其他目标。
 - `SCL_LOCAL_*` 与 `SCL_MCPX_*` 不可同开：两套装配都会注册共享发现路由，重复范围在监听前以路由冲突拒绝——一个进程至多一条发现装配。
 - 路由只接管其域 UUID 范围内、`strategy=nl_to_sql` 且满足路由约束（`mode=standard`、`tierOverride=2`、`execute` 不为 false）的显式查询；域外请求、其他策略与全部其他工具保持原生路径。已选后端故障返回原生受控错误，不回退。
-- **回退**：移除全部 `SCL_MCPX_*` 重启即恢复默认原生分派（配置了 `SCL_LOCAL_*` 则回到本地装配）；分级关闭的两步撤除与关闭后依赖访问计数验证见 [acceptance.md](../../openspec/changes/vs-native-mcp-extension-compatibility/acceptance.md)。
+- **回退**：移除全部 `SCL_MCPX_*` 重启即恢复默认原生分派（配置了 `SCL_LOCAL_*` 则回到本地装配）；分级关闭的两步撤除与关闭后依赖访问计数验证见 [acceptance.md](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/acceptance.md)。
 
 ## 客户端接入
 
