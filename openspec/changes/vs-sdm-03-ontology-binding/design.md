@@ -1,0 +1,103 @@
+# Design
+
+## Context
+
+原生主体模板缺少主键时会选首个支持列。模型 S00017H 按材料展开，Hub 的 id 可能重复。实施前依赖 VS-SDM-02 完成归档。[总设计与源码边界](../../../docs/architecture/coa-sdm-self-hosted-connector.md#vs-sdm-03)。
+
+## Goals / Non-Goals
+
+用已审核目录与版本清单绑定实例身份，完成发布候选。单模型执行由 04 负责。
+
+## Decisions
+
+### EP3 · 组合审核和归纳，独立校验可激活的部署
+
+**符合，前提是发布资格由受控流程签发。** 新增 BindingWorkflow 组合现有接口，无需更改归纳策略或键编辑接口。[目录投影](../../../deploy/vs-onto-engine-local/data_catalog_endpoint.py#L115)会过滤未获准列，必须在审批后重新核对键列。[原生主体模板](../../../packages/ontology-engine/src/coa_ontology/inducer/strategies/base.py#L1600)缺键时可选首列。SDM 校验器在归纳前检查粒度、顺序、人工冲突和可见列，归纳后比对主体模板和版本。保留其他源的默认规则。
+
+以 SDM 独立保证或稳定完整结果作为键证据。只登记核准的出向关系，列对或分组不可还原则待审。将源、模型版本、审核快照、映射摘要及候选部署写入受控清单。即使其他入口直接完成原生部署，也无法仅凭该部署取得 EP5 的就绪资格。
+
+**交给 05 的发现依据**　让已有候选清单关联 02 的域、源和模型版本，分别记录本体发布标识、已审核目录版本和映射摘要。按[两条问句](../../../docs/architecture/coa-sdm-core-mcp.md)检查材料类以及名称、份数、必需性、类型四个属性与获准列的对应关系。缺失或歧义时阻止该候选进入 05，不借旧映射补全。
+
+[原有发现读取](../../../packages/mcp-server/src/coa_mcp/local_discovery.py#L62)只看目标域的活动部署。先用独立验收域按现有流程发布并切换本体，再通过已获准的发现调用核对 `ontologyVersion` 对应的发布标识及类、属性。SDM 发布版本独立比对，不能与本体版本直接比较。候选未切换时仍读原活动图。校验由外围流程与测试完成，不修改发现处理器，不向 MCP 暴露物理映射或给候选开启业务查询。
+
+#### UML 类图 · 扩展点与扩展方式
+
+```mermaid
+classDiagram
+    direction TB
+    class BindingWorkflow {
+        <<新增编排>>
+        +prepare()
+        +verifyCandidate()
+    }
+    class EvidenceValidator {
+        <<新增校验>>
+        +verifyKeys()
+        +verifyTemplate()
+    }
+    class CatalogAPI {
+        <<原生接口>>
+        +patchKeys()
+        +readApproved()
+    }
+    class ModelAPI {
+        <<原生接口>>
+        +induce()
+        +deploy()
+    }
+    class BindingManifest {
+        <<新增受控清单>>
+        +recordCandidate()
+    }
+    BindingWorkflow --> EvidenceValidator : EP3 前后校验
+    BindingWorkflow --> CatalogAPI : 组合键编辑和审核
+    BindingWorkflow --> ModelAPI : 复用归纳和部署
+    BindingWorkflow --> BindingManifest : 仅登记核准候选
+    EvidenceValidator ..> BindingManifest : 核查现有版本
+```
+
+#### UML 序列图 · 交互与失败处理
+
+```mermaid
+sequenceDiagram
+    actor A as 治理人员
+    participant W as BindingWorkflow
+    participant C as 原生目录
+    participant V as EvidenceValidator
+    participant M as 原生 Model
+    participant B as 绑定清单
+    A->>W: 提交行键与关系证据
+    W->>C: 读取结构、版本与人工键
+    W->>V: 核对行粒度及约束
+    break 证据不足或冲突
+        V-->>W: 拒绝候选
+        W-->>A: 保留待审
+    end
+    W->>C: PATCH keys 并回读
+    A->>C: 原生目录审核
+    W->>C: 重新读取已批准投影
+    W->>V: 确认键列齐全且版本一致
+    break 键列不可见或已漂移
+        W-->>A: 停止归纳
+    end
+    W->>M: 归纳或读取已有提案
+    M-->>W: OWL 与 R2RML
+    W->>V: 对照主体模板、映射与关系
+    alt 核验通过并获发布审批
+        W->>M: 部署候选并回读版本
+        W->>B: 条件写入匹配的候选摘要
+        W-->>A: 候选可供 EP5 复核
+    else 映射冲突
+        W-->>A: 拒绝签发候选，保留原绑定
+    end
+```
+
+**开闭原则验收**　任务 2.1、2.2 增加隐藏键列、复用旧提案及绕过编排直接部署的用例。证明没有核准记录时无法激活，普通源缺键行为不变。
+
+## Risks / Trade-offs
+
+空数组不触发清空。检查实际投影含所有键列，重用归纳提案时也比对版本和映射。在缺少真实稳定数据时使用合成键证据跑测试，真实候选待审。
+
+## Migration Plan
+
+隔离候选和活动版本。记录源、表、模型及映射摘要。恢复时复核 SDM 仍能提供对应模型，关闭后禁止产生新 SDM 绑定。
