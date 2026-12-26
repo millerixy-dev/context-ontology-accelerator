@@ -1,0 +1,846 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""The independent SQL Serve entry for SDM Tier-2 queries (VS-SDM-05, EP5).
+
+Subclasses the native loopback query app (:mod:`coa_serve.local_query_app`)
+and reuses its whole admission pipeline — token validation, namespace
+admission, the Cedar ``query`` decision, audit and the transport-level error
+contract. What this module adds is the SQL-side trust chain the Cypher app
+does not have:
+
+* a payload gate for the explicit ``nl_to_sql`` shape (strategy, tier pin,
+  mode, execution default and the option allow-list), refused before any
+  dispatch, retrieval or engine work;
+* a readiness verify against the :class:`~sdm_connector.readiness.ActivationCoordinator`
+  record, so a request whose activation chain has drifted stops with zero
+  business reads — and a pre-delivery recheck, so a response is serialized
+  only while the record still verifies;
+* the trusted ``dataSourceId`` (a caller-supplied value that differs is a
+  forgery and is refused) and the trusted profile rebuild that carries the
+  approved table as the SQL firewall's ``tableAllowlist``.
+
+The Tier-2 resolution itself stays native: the registered strategy is a thin
+adapter (:class:`SdmSqlStrategy`) that assembles the native
+:class:`~coa_serve.tier2.nl_to_sql.strategy.NLtoSQLStrategy` per request over
+the 04 request-level executor. The native shot loop swallows executor
+failures into correction retries — legitimate for a cloud executor, where a
+corrected statement may genuinely succeed — but an SDM execution failure must
+never surface as a fabricated empty result or a "no result" 404. The adapter
+therefore wraps the executor in a monitoring proxy: every ``execute()``
+outcome is recorded, and when the native ``resolve()`` returns after a FAILED
+final execution attempt, the adapter raises the mapped controlled ServeError
+instead of delivering an unverified outcome. A later fully successful attempt
+inside the same request still delivers — same budget, same snapshot, the
+retry discipline the design allows.
+
+Identity never travels through the payload: the adapter reads the verified
+user from the rebuilt profile, the trusted source from the injected options,
+and the approved columns from the fingerprint of the readiness record the
+dispatch verified moments before. Per-request state crosses the
+orchestrator/tier boundary (which passes only query, namespace and a shared
+context) through a context variable set by the app itself — the native
+machinery is untouched, and closing this entry restores the Cypher baseline.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import importlib
+import json
+import logging
+import os
+import signal
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+from coa_common.constants import StructuredBackend
+from coa_mcp.local_auth.http_identity import build_http_identity
+from coa_mcp.local_auth.runtime import build_service
+from coa_mcp.local_http.guard import is_loopback_host
+from coa_mcp.local_query_serve import (
+    DEFAULT_ALLOWED_CLIENT,
+    DEFAULT_MAX_WORKERS,
+    DEFAULT_QUERY_BUDGET_S,
+    DEFAULT_REQUEST_TIMEOUT_S,
+    JsonlAuditSink,
+    _AdmittedIdentityProvider,
+    _AdmittedValidator,
+)
+from coa_serve.deadline import Deadline
+from coa_serve.exceptions import AccessDeniedError, DataSourceUnavailableError, ServeError
+from coa_serve.local_query_app import (
+    _ENTRY_WAIT_SLACK_S,
+    _STAGE_DISPATCH,
+    _STAGE_PAYLOAD,
+    LocalQueryServeApp,
+    LocalQueryServeDeps,
+    _DispatchError,
+    _validation_body,
+    loopback_allowed_hosts,
+)
+from coa_serve.local_serve import DeferredDependency
+from coa_serve.models import InvokeRequest
+from coa_serve.orchestrator import Orchestrator
+from coa_serve.tier2.nl_to_sql.sql_generator import SQLGenerator
+from coa_serve.tier2.nl_to_sql.strategy import NLtoSQLStrategy
+from coa_serve.tier2.sql_firewall import SQLFirewall
+from coa_serve.tier2.strategy import StrategyOption, StructuredQueryTier
+from pydantic import ValidationError as PydanticValidationError
+
+from .api_client import SdmApiClient
+from .binding_manifest import BindingManifest
+from .credentials import CredentialResolutionError, SdmCredentialResolver
+from .query_client import SdmQueryClient
+from .query_executor import (
+    DEFAULT_MAX_FULL_ROWS,
+    RequestBudget,
+    SdmExecutionFailed,
+    SdmExecutionRefused,
+    SdmQueryExecutor,
+    SingleModelPolicy,
+    TrustedQueryContext,
+)
+from .readiness import (
+    ActivationCoordinator,
+    ReadinessRecordStore,
+    ReadinessUnavailable,
+    resolve_source_binding,
+)
+from .registry import ConnectorBinding, ConnectorRegistry
+from .sql_engine import LocalSqlEngine
+from .version_manifest import VersionManifest
+
+logger = logging.getLogger("sdm_connector.sql_serve")
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8903
+DEFAULT_BUDGET_FALLBACK_S = 120.0
+
+# The serve's readiness audit stage; the payload/dispatch stages come from the
+# native app module.
+_STAGE_READINESS = "readiness"
+
+_QUERY_ACTION = "query"
+
+
+# -- request-scoped trust -----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RequestTrust:
+    """The per-request facts verified by the app, stashed for the strategy.
+
+    ``bearer_header`` is the exact Authorization header admission validated —
+    the executor's authorization probe re-runs admission against it.
+    ``record`` is the readiness record the dispatch verified; the adapter
+    reads the approved columns from its fingerprint instead of freezing an
+    assembly-time copy that a later re-activation would silently outdate.
+    """
+
+    bearer_header: str
+    record: dict[str, Any] | None = None
+
+
+_REQUEST_TRUST: ContextVar[RequestTrust | None] = ContextVar("sdm_sql_request_trust", default=None)
+
+
+# -- payload gate --------------------------------------------------------------
+
+
+SQL_STRATEGY = "nl_to_sql"
+
+# Top-level payload keys an explicit SQL request may carry — the same set as
+# the Cypher gate: one non-streaming question, identity always rebuilt.
+ALLOWED_TOP_LEVEL_KEYS: frozenset[str] = frozenset({"query", "namespace", "profile", "options", "requestId"})
+
+# ``dataSourceId`` is allowed ONLY so the serve can overwrite it with the
+# trusted value; a caller-supplied value that differs is refused outright.
+ALLOWED_OPTION_KEYS: frozenset[str] = frozenset(
+    {
+        "strategy",
+        "tierOverride",
+        "mode",
+        "execute",
+        "maxResults",
+        "timeoutMs",
+        "includeSupporting",
+        "includeDebugInfo",
+        "allowClarification",
+        "nameCatalog",
+        "dataSourceId",
+    }
+)
+
+
+class SqlPayloadError(ValueError):
+    """An explicit SQL request carried a parameter the matrix forbids.
+
+    Raised before any dispatch, retrieval or engine work. ``field`` names the
+    refused field without echoing its value.
+    """
+
+    def __init__(self, field: str, reason: str) -> None:
+        """Carry the refused field name and the caller-safe refusal reason."""
+        self.field = field
+        self.reason = reason
+        super().__init__(f"{field}: {reason}")
+
+
+def _require_int(value: object, field: str) -> int:
+    """Return ``value`` as a genuine integer, refusing booleans and strings."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise SqlPayloadError(field, "must be an integer")
+    return value
+
+
+def _require_bool(value: object, field: str) -> bool:
+    """Return ``value`` as a genuine boolean."""
+    if not isinstance(value, bool):
+        raise SqlPayloadError(field, "must be a boolean")
+    return value
+
+
+def validate_sql_payload(payload: dict[str, Any]) -> None:
+    """Validate the raw payload of an explicit SDM SQL request.
+
+    Runs after identity and namespace admission but before dispatch,
+    readiness verification and orchestration, so a refused request reads no
+    trust state and calls no engine. Raises :class:`SqlPayloadError`.
+
+    The execution default follows the native contract: ``execute`` true or
+    omitted both mean native execution; only an explicit ``false`` is refused,
+    and here it is refused outright (the SQL serve never plans without
+    executing).
+    """
+    unknown_top = sorted(set(payload) - ALLOWED_TOP_LEVEL_KEYS)
+    if unknown_top:
+        raise SqlPayloadError(unknown_top[0], "not an accepted payload field")
+
+    options = payload.get("options")
+    if options is None:
+        raise SqlPayloadError("options.strategy", "must be nl_to_sql")
+    if not isinstance(options, dict):
+        raise SqlPayloadError("options", "must be an object")
+
+    unknown = sorted(set(options) - ALLOWED_OPTION_KEYS)
+    if unknown:
+        raise SqlPayloadError(f"options.{unknown[0]}", "not an accepted option")
+
+    if options.get("strategy") != SQL_STRATEGY:
+        raise SqlPayloadError("options.strategy", "must be nl_to_sql")
+
+    tier = options.get("tierOverride")
+    if tier is None:
+        raise SqlPayloadError("options.tierOverride", "must be pinned to 2")
+    if _require_int(tier, "options.tierOverride") != 2:
+        raise SqlPayloadError("options.tierOverride", "must be pinned to 2")
+
+    mode = options.get("mode")
+    if mode is not None and mode != "standard":
+        raise SqlPayloadError("options.mode", "only standard is supported")
+
+    execute = options.get("execute")
+    if execute is not None and _require_bool(execute, "options.execute") is False:
+        raise SqlPayloadError("options.execute", "must not disable execution")
+
+    if options.get("dimensions"):
+        raise SqlPayloadError("options.dimensions", "not supported")
+
+    max_results = options.get("maxResults")
+    if max_results is not None and _require_int(max_results, "options.maxResults") < 1:
+        raise SqlPayloadError("options.maxResults", "must be a positive integer")
+
+    timeout_ms = options.get("timeoutMs")
+    if timeout_ms is not None and _require_int(timeout_ms, "options.timeoutMs") < 1:
+        raise SqlPayloadError("options.timeoutMs", "must be a positive integer")
+
+    source = options.get("dataSourceId")
+    if source is not None and (not isinstance(source, str) or not source.strip()):
+        raise SqlPayloadError("options.dataSourceId", "must be a non-empty string when supplied")
+
+    for field in ("includeSupporting", "includeDebugInfo", "allowClarification", "nameCatalog"):
+        value = options.get(field)
+        if value is not None:
+            _require_bool(value, f"options.{field}")
+
+
+# -- monitored executor --------------------------------------------------------
+
+
+class _MonitoredExecutor:
+    """Proxy over the request executor recording every ``execute()`` outcome.
+
+    The native NL→SQL shot loop classifies executor failures and retries, and
+    can end on an empty fallback or a decline. For the SDM executor a final
+    outcome is only deliverable when the LAST execution attempt completed —
+    a full read whose pages, version, snapshot and delivery probe all
+    verified. The adapter consults :meth:`unverified_failure` after the native
+    ``resolve()`` returns and refuses otherwise; a successful attempt clears
+    the recorded failure, so an in-budget retry still delivers.
+    """
+
+    def __init__(self, executor: Any) -> None:
+        self._executor = executor
+        self._last_failure: BaseException | None = None
+
+    async def execute(self, sql: str, **kwargs: Any) -> Any:
+        """Delegate one execution, recording failures and clearing on success."""
+        try:
+            result = await self._executor.execute(sql, **kwargs)
+        except BaseException as exc:
+            self._last_failure = exc
+            raise
+        self._last_failure = None
+        return result
+
+    def __getattr__(self, name: str) -> Any:
+        """Every other executor capability passes through unchanged."""
+        return getattr(self._executor, name)
+
+    def unverified_failure(self) -> BaseException | None:
+        """The failure of the final execution attempt, or ``None``."""
+        return self._last_failure
+
+
+def _mapped_failure(failure: BaseException) -> ServeError:
+    """Map the final executor failure onto the native controlled error shape.
+
+    The precise SDM reason is logged server-side only; the client body never
+    carries it (CWE-209).
+    """
+    reason = getattr(failure, "reason", "")
+    logger.warning("sdm_sql_execution_unverified", extra={"failure": type(failure).__name__, "reason": str(reason)})
+    if isinstance(failure, SdmExecutionRefused):
+        return AccessDeniedError(str(reason) or None)
+    if isinstance(failure, SdmExecutionFailed) and reason == "revoked":
+        return AccessDeniedError("revoked")
+    return DataSourceUnavailableError("The query could not be completed.")
+
+
+# -- the Tier-2 adapter strategy -----------------------------------------------
+
+
+class SdmSqlStrategy:
+    """The one registered Tier-2 strategy: native NL→SQL over the 04 executor.
+
+    Constructed once by the assembly with the deployment's trusted binding,
+    manifest entry and read-side dependencies. Every ``resolve()`` builds the
+    request-level :class:`SdmQueryExecutor` from the trust the dispatch just
+    verified — identity from the rebuilt profile, the approved columns from
+    the readiness record's fingerprint — and runs the native strategy
+    unchanged against it.
+    """
+
+    name: str = StrategyOption.NL_TO_SQL
+    supported_backends: frozenset[StructuredBackend] = frozenset({StructuredBackend.SQL})
+
+    def __init__(
+        self,
+        *,
+        sql_generator: SQLGenerator,
+        firewall: SQLFirewall,
+        binding: ConnectorBinding,
+        manifest_entry: dict[str, Any],
+        protocol_reader: Callable[[], Any],
+        credential_resolver: SdmCredentialResolver,
+        snapshot_basis: str,
+        page_reader_factory: Callable[[str], Any],
+        probe_factory: Callable[[str, str], Callable[[], None]],
+        activation_reader: Callable[[], str | None],
+        oss_ontology_index: str = "",
+        session_factory: Callable[[], Any] | None = None,
+        health_reader: Callable[[], Any] | None = None,
+        max_full_rows: int = DEFAULT_MAX_FULL_ROWS,
+        budget_fallback_s: float = DEFAULT_BUDGET_FALLBACK_S,
+    ) -> None:
+        """Bind the trusted assembly inputs; nothing here touches the network."""
+        self._sql_generator = sql_generator
+        self._firewall = firewall
+        self._binding = binding
+        self._manifest = manifest_entry
+        self._protocol_reader = protocol_reader
+        self._credentials = credential_resolver
+        self._snapshot_basis = snapshot_basis
+        self._page_reader_factory = page_reader_factory
+        self._probe_factory = probe_factory
+        self._activation_reader = activation_reader
+        self._oss_ontology_index = oss_ontology_index
+        self._session_factory = session_factory or LocalSqlEngine
+        self._health_reader = health_reader
+        self._max_full_rows = max_full_rows
+        self._budget_fallback_s = budget_fallback_s
+
+    async def resolve(self, query: str, namespace: str, context: Any) -> Any:
+        """Assemble the request executor and run the native strategy over it."""
+        trust = _REQUEST_TRUST.get()
+        if trust is None or trust.record is None:
+            raise RuntimeError("the SQL serve dispatch verified no readiness record for this request")
+        user_id = str(context.profile.get("userId", ""))
+        data_source_id = str(context.options.get("dataSourceId", ""))
+        if not user_id or not data_source_id:
+            raise RuntimeError("the trusted profile or dataSourceId is missing from the dispatch")
+        approved = frozenset(str(column) for column in trust.record["fingerprint"]["approvedColumns"])
+        # The executor's approval chain re-checks the candidate the dispatch
+        # verified: the composite order keys, the cited discovery snapshot and
+        # the active release all come from the readiness record, never from
+        # assembly-time copies or request payload.
+        fingerprint = trust.record["fingerprint"]
+        candidate = {
+            "namespaceId": str(trust.record.get("namespaceId", "")),
+            "sourceId": str(trust.record.get("sourceId", "")),
+            "code": str(trust.record.get("code", "")),
+            "modelVersion": str(fingerprint.get("modelVersion", "")),
+            "discoveryDigest": str(fingerprint.get("discoveryDigest", "")),
+            "primaryKey": tuple(str(column) for column in fingerprint.get("orderKeys", [])),
+            "release": str(fingerprint.get("release", "")),
+        }
+        try:
+            query_bearer = self._credentials.bearer_for(self._binding.query_credential_ref)
+        except CredentialResolutionError:
+            logger.warning("sdm_sql_credential_unavailable", extra={"ref": self._binding.query_credential_ref})
+            raise DataSourceUnavailableError("The query credential is not configured.") from None
+
+        executor = SdmQueryExecutor(
+            context=TrustedQueryContext(
+                subject=user_id,
+                namespace_id=namespace,
+                source_id=data_source_id,
+                authorized_columns=approved,
+                credential_scope_columns=approved,
+                query_bearer=query_bearer,
+                snapshot_basis=self._snapshot_basis,
+                authorization_probe=self._probe_factory(trust.bearer_header, namespace),
+                budget=RequestBudget(wall_clock_seconds=self._budget_seconds(context)),
+            ),
+            policy=SingleModelPolicy(
+                binding=self._binding,
+                manifest_entry=self._manifest,
+                protocol_reader=self._protocol_reader,
+                binding_candidate=candidate,
+                activation_reader=self._activation_reader,
+            ),
+            page_reader_factory=self._page_reader_factory,
+            session_factory=self._session_factory,
+            health_reader=self._health_reader,
+            max_full_rows=self._max_full_rows,
+        )
+        monitored = _MonitoredExecutor(executor)
+        strategy = NLtoSQLStrategy(
+            sql_generator=self._sql_generator,
+            firewall=self._firewall,
+            query_executor=monitored,
+            oss_ontology_index=self._oss_ontology_index,
+            graph_client=None,
+        )
+        result = await strategy.resolve(query, namespace, context)
+        failure = monitored.unverified_failure()
+        if failure is not None:
+            raise _mapped_failure(failure)
+        return result
+
+    def _budget_seconds(self, context: Any) -> float:
+        """The wall-clock budget the request's deadline still allows."""
+        deadline = getattr(context, "deadline", None)
+        remaining = getattr(deadline, "remaining_s", None)
+        if remaining is None:
+            return self._budget_fallback_s
+        return max(remaining(), 0.0)
+
+
+# -- the serve app --------------------------------------------------------------
+
+
+class SqlServeApp(LocalQueryServeApp):
+    """The native loopback query app with the SDM SQL trust chain.
+
+    Admission (token, namespace, Cedar, audit, transport errors) is entirely
+    the native pipeline. The dispatch override adds the SQL payload gate, the
+    readiness verify, the trusted source injection and the pre-delivery
+    recheck; everything between follows the native dispatch shape.
+    """
+
+    def __init__(
+        self,
+        deps: LocalQueryServeDeps,
+        *,
+        allowed_hosts: frozenset[str],
+        coordinator: ActivationCoordinator,
+        source_id: str,
+        model_code: str,
+        approved_table: str,
+    ) -> None:
+        """Pin the trust sources the dispatch override rechecks per request."""
+        super().__init__(deps, allowed_hosts=allowed_hosts)
+        self._coordinator = coordinator
+        self._source_id = source_id
+        self._model_code = model_code
+        self._approved_table = approved_table
+
+    async def _authenticate(self, loop: Any, scope: dict) -> Any:
+        """Run the native admission, then stash the validated bearer for the probe."""
+        identity = await super()._authenticate(loop, scope)
+        header = next(
+            (
+                value.decode("latin-1")
+                for key, value in scope.get("headers") or []
+                if key.decode("latin-1").lower() == "authorization"
+            ),
+            "",
+        )
+        _REQUEST_TRUST.set(RequestTrust(bearer_header=header))
+        return identity
+
+    async def _dispatch(
+        self, loop: Any, payload: dict[str, Any], identity: Any, decision: Any, request_id: str
+    ) -> dict[str, Any]:
+        """The SQL trust chain around the native dispatch shape."""
+        try:
+            validate_sql_payload(payload)
+        except SqlPayloadError as error:
+            raise _DispatchError(
+                _STAGE_PAYLOAD, "invalid_payload", _validation_body(f"Invalid {error.field}.", request_id)
+            ) from None
+
+        options = payload.get("options") or {}
+        supplied = options.get("dataSourceId")
+        if supplied is not None and supplied != self._source_id:
+            raise _DispatchError(
+                _STAGE_PAYLOAD, "invalid_payload", _validation_body("Invalid options.dataSourceId.", request_id)
+            ) from None
+        options["dataSourceId"] = self._source_id
+
+        namespace = payload["namespace"]
+        try:
+            record = self._coordinator.verify(namespace, self._source_id, self._model_code)
+        except ReadinessUnavailable as error:
+            logger.warning("sdm_sql_readiness_refused", extra={"reason": error.reason})
+            raise _DispatchError(
+                _STAGE_READINESS,
+                "not_ready",
+                DataSourceUnavailableError("The data source is not ready for queries.").to_dict(request_id),
+            ) from None
+        stashed = _REQUEST_TRUST.get()
+        _REQUEST_TRUST.set(RequestTrust(bearer_header=stashed.bearer_header if stashed else "", record=record))
+
+        # The body's claims never grant anything: the trusted profile is
+        # rebuilt from the verified identity, with the approved table as the
+        # firewall's table allowlist.
+        payload["profile"] = {
+            "userId": self._user_id(identity),
+            "namespace": namespace,
+            "tableAllowlist": [self._approved_table],
+        }
+        payload["requestId"] = request_id
+        try:
+            request = InvokeRequest(**payload)
+        except PydanticValidationError as error:
+            raise _DispatchError(
+                _STAGE_PAYLOAD, "invalid_payload", _validation_body(str(error.errors()[0]["msg"]), request_id)
+            ) from None
+
+        deadline = Deadline.from_budget(self._deps.query_budget_s, options.get("timeoutMs"))
+        try:
+            response = await asyncio.wait_for(
+                self._deps.orchestrator.resolve(request, deadline=deadline),
+                timeout=deadline.budget_s + _ENTRY_WAIT_SLACK_S,
+            )
+        except TimeoutError:
+            raise _DispatchError(
+                _STAGE_DISPATCH,
+                "timeout",
+                DataSourceUnavailableError("The query timed out", reason="timeout").to_dict(request_id),
+            ) from None
+        except ServeError as error:
+            raise _DispatchError(_STAGE_DISPATCH, error.error_type, error.to_dict(request_id)) from None
+        except Exception as error:  # noqa: BLE001 - the boundary maps every unknown to a controlled body
+            raise _DispatchError(
+                _STAGE_DISPATCH,
+                f"unexpected:{type(error).__name__}",
+                {"error": "InternalError", "message": "Internal error", "requestId": request_id, "statusCode": 500},
+            ) from None
+
+        # Pre-delivery recheck: drift after the read stops the delivery, even
+        # though the rows are already computed.
+        try:
+            self._coordinator.verify(namespace, self._source_id, self._model_code)
+        except ReadinessUnavailable as error:
+            logger.warning("sdm_sql_delivery_refused", extra={"reason": error.reason})
+            raise _DispatchError(
+                _STAGE_READINESS,
+                "not_ready",
+                DataSourceUnavailableError("The data source is no longer ready for queries.").to_dict(request_id),
+            ) from None
+        return response.model_dump(by_alias=True, exclude_none=True, mode="json")
+
+
+# -- assembly and entry ---------------------------------------------------------
+
+
+class SqlServeConfigError(RuntimeError):
+    """A trusted serve input is missing or invalid; the entry never starts."""
+
+
+@dataclass(frozen=True)
+class SqlServeConfig:
+    """The validated serve configuration: one namespace, one source, one model."""
+
+    namespace_id: str
+    source_id: str
+    model_code: str
+    registry_path: str
+    version_manifest_path: str
+    binding_manifest_path: str
+    readiness_store_path: str
+    snapshot_basis: str
+
+
+def load_sql_serve_config(path: Path) -> SqlServeConfig:
+    """Read and validate the operator's serve configuration file."""
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as error:
+        raise SqlServeConfigError(f"serve config {path} is unreadable: {type(error).__name__}") from None
+    except ValueError as error:
+        raise SqlServeConfigError(f"serve config {path} is not valid JSON: {type(error).__name__}") from None
+    if not isinstance(raw, dict):
+        raise SqlServeConfigError("serve config must be a JSON object")
+    fields = {
+        "namespaceId": "namespace_id",
+        "sourceId": "source_id",
+        "modelCode": "model_code",
+        "registryPath": "registry_path",
+        "versionManifestPath": "version_manifest_path",
+        "bindingManifestPath": "binding_manifest_path",
+        "readinessStorePath": "readiness_store_path",
+    }
+    values: dict[str, str] = {}
+    for key, attribute in fields.items():
+        value = raw.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise SqlServeConfigError(f"serve config field '{key}' must be a non-empty string")
+        values[attribute] = value
+    snapshot = str(raw.get("snapshotBasis", ""))
+    if not snapshot.strip():
+        raise SqlServeConfigError("serve config field 'snapshotBasis' must name the deployed snapshot basis")
+    return SqlServeConfig(snapshot_basis=snapshot.strip(), **values)
+
+
+def sources_reader_from_env() -> Callable[[str, str], dict[str, Any] | None]:
+    """The sources-table row reader over the ambient DynamoDB endpoint."""
+    import boto3
+
+    table_name = os.environ.get("SOURCES_TABLE", "")
+    if not table_name:
+        raise SqlServeConfigError("SOURCES_TABLE is not set; cannot read source records")
+    resource = boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "us-east-1")).Table(table_name)
+
+    def read(namespace_id: str, source_id: str) -> dict[str, Any] | None:
+        return resource.get_item(Key={"PK": f"NS#{namespace_id}", "SK": f"SRC#{source_id}"}).get("Item")
+
+    return read
+
+
+def _client_from_factory_env(env_name: str) -> Any:
+    """Instantiate the deployment-provided client factory (``module:callable``).
+
+    The SQL writer needs a concrete LLM/vector client; the serve never
+    imports one itself, so a deployment that names none stays down.
+    """
+    target = os.environ.get(env_name, "").strip()
+    if not target:
+        raise SqlServeConfigError(f"{env_name} is not set; the SQL writer needs a deployment-provided client")
+    module_name, _, attribute = target.partition(":")
+    if not module_name or not attribute:
+        raise SqlServeConfigError(f"{env_name} must name a factory as 'module:callable'")
+    try:
+        factory = getattr(importlib.import_module(module_name), attribute)
+    except (ImportError, AttributeError) as error:
+        raise SqlServeConfigError(f"{env_name} names an unimportable factory: {type(error).__name__}") from None
+    return factory()
+
+
+def _admission_probe_factory(
+    validator: Any,
+    identity_provider_factory: Callable[[], Any],
+    allowed_clients: frozenset[str],
+) -> Callable[[str, str], Callable[[], None]]:
+    """The default probe: re-run admission for the stashed bearer and namespace.
+
+    Any failure — expired token, withdrawn grant, removed client — surfaces as
+    an executor revocation and aborts the whole query with zero delivery.
+    """
+
+    def factory(bearer_header: str, namespace: str) -> Callable[[], None]:
+        def probe() -> None:
+            token = validator.validate(bearer_header)
+            if allowed_clients and getattr(token, "client_id", "") not in allowed_clients:
+                raise PermissionError("client_not_permitted_for_query")
+            identity = identity_provider_factory().resolve(token)
+            allows = getattr(identity, "allows_namespace", None)
+            if callable(allows) and not allows(namespace):
+                raise PermissionError("namespace_not_allowed")
+            decision = build_service().require(identity.principal, _QUERY_ACTION, namespace)
+            if not getattr(decision, "allowed", False):
+                raise PermissionError("cedar_denied")
+
+        return probe
+
+    return factory
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI parser; every argument documents its trusted source."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--host",
+        default=DEFAULT_HOST,
+        help=f"loopback bind address ({', '.join(sorted({'127.0.0.1', '::1', 'localhost'}))})",
+    )
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="explicit port for the /invoke endpoint")
+    parser.add_argument("--config", type=Path, required=True, help="serve configuration file (source and model)")
+    parser.add_argument("--oidc-config", type=Path, help="trusted issuer/client configuration file")
+    parser.add_argument("--trust-config", type=Path, help="trusted local principal configuration file")
+    parser.add_argument("--test-accounts", type=Path, help="loopback fixed test credential file")
+    parser.add_argument(
+        "--allowed-client",
+        action="append",
+        default=[],
+        dest="allowed_clients",
+        help="azp values permitted on the /invoke route (default: " + DEFAULT_ALLOWED_CLIENT + ")",
+    )
+    parser.add_argument("--audit-jsonl", type=Path, default=None, help="JSONL file for sanitized audit records")
+    parser.add_argument(
+        "--max-workers", type=int, default=DEFAULT_MAX_WORKERS, help="bounded blocking worker pool size"
+    )
+    parser.add_argument(
+        "--request-timeout",
+        type=float,
+        default=DEFAULT_REQUEST_TIMEOUT_S,
+        help="per-request blocking admission timeout in seconds",
+    )
+    parser.add_argument(
+        "--query-budget",
+        type=float,
+        default=DEFAULT_QUERY_BUDGET_S,
+        help="entry wall-clock budget for one query, in seconds",
+    )
+    return parser
+
+
+def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
+    """Assemble the guarded SQL app from validated inputs (no port bound yet)."""
+    host = args.host.strip().lower()
+    if not is_loopback_host(host):
+        raise SqlServeConfigError(f"host must be a loopback address, got {args.host!r}")
+    config = load_sql_serve_config(args.config)
+    requested_clients = frozenset(args.allowed_clients or [DEFAULT_ALLOWED_CLIENT])
+    validator, identity_provider_factory = build_http_identity(
+        oidc_config=args.oidc_config,
+        trust_config=args.trust_config,
+        test_accounts=args.test_accounts,
+        allowed_clients=requested_clients,
+    )
+    sink = JsonlAuditSink(args.audit_jsonl) if args.audit_jsonl else None
+
+    sources_reader = sources_reader_from_env()
+    registry = ConnectorRegistry.from_path(config.registry_path)
+    versions = VersionManifest(config.version_manifest_path)
+    coordinator = ActivationCoordinator(
+        registry=registry,
+        version_manifest=versions,
+        binding_manifest=BindingManifest(config.binding_manifest_path),
+        readiness_store=ReadinessRecordStore(config.readiness_store_path),
+        sources_reader=sources_reader,
+    )
+    entry = versions.entry(config.namespace_id, config.source_id, config.model_code)
+    if entry is None:
+        raise SqlServeConfigError(
+            f"model {config.model_code!r} has no discovered contract; run discovery before starting the serve"
+        )
+    row = sources_reader(config.namespace_id, config.source_id)
+    if row is None:
+        raise SqlServeConfigError(
+            f"source {config.source_id!r} has no sources-table record; run scan before starting the serve"
+        )
+    binding = resolve_source_binding(registry, config.namespace_id, row)
+    resolver = SdmCredentialResolver()
+
+    def read_active_release() -> str | None:
+        record = coordinator.verify(config.namespace_id, config.source_id, config.model_code)
+        return str(record["fingerprint"]["release"])
+
+    metadata_client = SdmApiClient(binding.endpoint, bearer=resolver.bearer_for(binding.metadata_credential_ref))
+    strategy = SdmSqlStrategy(
+        sql_generator=SQLGenerator(
+            llm_client=_client_from_factory_env("SDM_SQL_LLM_FACTORY"),
+            vector_client=_client_from_factory_env("SDM_SQL_VECTOR_FACTORY"),
+            dialect="trino",
+        ),
+        firewall=SQLFirewall(),
+        binding=binding,
+        manifest_entry=entry,
+        protocol_reader=lambda: metadata_client.api_protocol(config.model_code),
+        credential_resolver=resolver,
+        snapshot_basis=config.snapshot_basis,
+        page_reader_factory=lambda bearer: SdmQueryClient(binding.endpoint, bearer=bearer),
+        probe_factory=_admission_probe_factory(validator, identity_provider_factory, requested_clients),
+        activation_reader=read_active_release,
+    )
+    orchestrator = Orchestrator(
+        metric_resolver=DeferredDependency("metric_resolver"),
+        knowledge_retriever=DeferredDependency("knowledge_retriever"),
+        structured_query_tier=StructuredQueryTier(strategies=[strategy]),
+    )
+    deps = LocalQueryServeDeps(
+        validator=_AdmittedValidator(validator),
+        identity_provider_factory=lambda: _AdmittedIdentityProvider(identity_provider_factory()),
+        authorization_service_factory=build_service,
+        orchestrator=orchestrator,
+        executor=ThreadPoolExecutor(max_workers=max(1, args.max_workers), thread_name_prefix="coa-sdm-sql"),
+        request_timeout_s=args.request_timeout,
+        query_budget_s=max(1.0, args.query_budget),
+        allowed_clients=requested_clients,
+        audit_sink=sink,
+    )
+    return SqlServeApp(
+        deps,
+        allowed_hosts=loopback_allowed_hosts(host, args.port),
+        coordinator=coordinator,
+        source_id=config.source_id,
+        model_code=config.model_code,
+        approved_table=str(entry["table"]),
+    )
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Validate all trusted inputs, then serve /invoke on the loopback port."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        app = build_sql_serve_runtime(args)
+    except Exception as exc:  # trusted configuration failures exit early
+        parser.error(f"{type(exc).__name__}: {exc}")
+
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=args.host.strip().lower(),
+            port=args.port,
+            log_level="warning",
+            lifespan="on",
+        )
+    )
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: setattr(server, "should_exit", True))
+    print(f"sdm sql serve listening on http://{args.host}:{args.port}/invoke", flush=True)
+    server.run()
+
+
+if __name__ == "__main__":
+    main()

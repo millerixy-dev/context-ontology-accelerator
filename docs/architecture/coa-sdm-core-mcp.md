@@ -45,6 +45,35 @@
 
 **查询聚合**　保留相同参数，只把问题换成“按材料类型统计材料记录数”。核对每个 `materials_type` 的 `COUNT(*)`，包括重复记录。份数 `copy_cnt` 与材料记录数是两个口径。
 
+**客户端示例（Python）**　token 来自既有 OIDC 凭据链（本地 Keycloak 域的用户名登录，令牌不落盘、不写入代码或日志）。工具允许清单只控制客户端选择范围，服务端仍逐请求鉴权：
+
+```python
+from mcp import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
+
+NAMESPACE = "<获准的域 UUID>"
+TOOL_ALLOWLIST = {"describe_schema", "query"}
+
+
+async def run(token: str, mcp_url: str = "http://127.0.0.1:8000/mcp") -> None:
+    async with streamablehttp_client(mcp_url, headers={"Authorization": f"Bearer {token}"}) as (read, write, _):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            await session.list_tools()  # 服务端仍列默认 15 项；客户端只调用允许清单内的两个工具
+            await session.call_tool("describe_schema", {"namespaceId": NAMESPACE, "includeProperties": True})
+            await session.call_tool(
+                "query",
+                {
+                    "namespaceId": NAMESPACE,
+                    "query": "该事项的每份材料叫什么、需要几份、是否必需？",
+                    "mode": "standard",
+                    "tierOverride": 2,
+                    "strategy": "nl_to_sql",
+                    "execute": True,
+                },
+            )
+```
+
 首版不要求列域、指标服务、自动选层、RAG 或多模型联邦。客户端无需提供 SDM 地址、模型 SQL、密钥或上游数据库信息。
 
 ## 2　只接一条显式 SQL 路径
