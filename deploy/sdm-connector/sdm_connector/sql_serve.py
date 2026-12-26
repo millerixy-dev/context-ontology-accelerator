@@ -57,7 +57,7 @@ import json
 import logging
 import os
 import signal
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -102,6 +102,7 @@ from pydantic import ValidationError as PydanticValidationError
 from .api_client import SdmApiClient
 from .binding_manifest import BindingManifest
 from .credentials import CredentialResolutionError, SdmCredentialResolver
+from .federation import FederatedParticipant, FederatedPlanPolicy
 from .query_client import SdmQueryClient
 from .query_executor import (
     DEFAULT_MAX_FULL_ROWS,
@@ -144,13 +145,16 @@ class RequestTrust:
 
     ``bearer_header`` is the exact Authorization header admission validated —
     the executor's authorization probe re-runs admission against it.
-    ``record`` is the readiness record the dispatch verified; the adapter
-    reads the approved columns from its fingerprint instead of freezing an
-    assembly-time copy that a later re-activation would silently outdate.
+    ``record`` is the readiness record the dispatch verified for the primary
+    model; ``records`` carries one record per federated participant (EP6),
+    primary first in ``model_codes``. The adapter reads the approved columns
+    from each record's fingerprint instead of freezing an assembly-time copy
+    that a later re-activation would silently outdate.
     """
 
     bearer_header: str
     record: dict[str, Any] | None = None
+    records: dict[str, dict[str, Any]] | None = None
 
 
 _REQUEST_TRUST: ContextVar[RequestTrust | None] = ContextVar("sdm_sql_request_trust", default=None)
@@ -340,6 +344,45 @@ def _mapped_failure(failure: BaseException) -> ServeError:
 # -- the Tier-2 adapter strategy -----------------------------------------------
 
 
+@dataclass(frozen=True)
+class FederatedModel:
+    """One companion model's assembly-level federation inputs (EP6).
+
+    The manifest entry and the per-model readers come from the deployment's
+    trusted discovery, metadata and approval stores; per-request facts (the
+    approved columns and the activation state) are re-read from the readiness
+    record the dispatch verified, never from here.
+    """
+
+    code: str
+    manifest_entry: dict[str, Any]
+    protocol_reader: Callable[[], Any]
+    activation_reader: Callable[[], str | None]
+    candidate_reader: Callable[[], Any]
+
+
+@dataclass(frozen=True)
+class FederatedAssembly:
+    """The assembly-side federation configuration: primary evidence plus companions."""
+
+    primary_candidate_reader: Callable[[], Any]
+    companions: tuple[FederatedModel, ...]
+
+
+def _candidate_from_record(record: dict[str, Any]) -> dict[str, Any]:
+    """The executor's approval-chain candidate, re-derived from a verified record."""
+    fingerprint = record["fingerprint"]
+    return {
+        "namespaceId": str(record.get("namespaceId", "")),
+        "sourceId": str(record.get("sourceId", "")),
+        "code": str(record.get("code", "")),
+        "modelVersion": str(fingerprint.get("modelVersion", "")),
+        "discoveryDigest": str(fingerprint.get("discoveryDigest", "")),
+        "primaryKey": tuple(str(column) for column in fingerprint.get("orderKeys", [])),
+        "release": str(fingerprint.get("release", "")),
+    }
+
+
 class SdmSqlStrategy:
     """The one registered Tier-2 strategy: native NL→SQL over the 04 executor.
 
@@ -372,6 +415,7 @@ class SdmSqlStrategy:
         health_reader: Callable[[], Any] | None = None,
         max_full_rows: int = DEFAULT_MAX_FULL_ROWS,
         budget_fallback_s: float = DEFAULT_BUDGET_FALLBACK_S,
+        federation: FederatedAssembly | None = None,
     ) -> None:
         """Bind the trusted assembly inputs; nothing here touches the network."""
         self._sql_generator = sql_generator
@@ -389,6 +433,7 @@ class SdmSqlStrategy:
         self._health_reader = health_reader
         self._max_full_rows = max_full_rows
         self._budget_fallback_s = budget_fallback_s
+        self._federation = federation
 
     async def resolve(self, query: str, namespace: str, context: Any) -> Any:
         """Assemble the request executor and run the native strategy over it."""
@@ -399,26 +444,28 @@ class SdmSqlStrategy:
         data_source_id = str(context.options.get("dataSourceId", ""))
         if not user_id or not data_source_id:
             raise RuntimeError("the trusted profile or dataSourceId is missing from the dispatch")
-        approved = frozenset(str(column) for column in trust.record["fingerprint"]["approvedColumns"])
         # The executor's approval chain re-checks the candidate the dispatch
         # verified: the composite order keys, the cited discovery snapshot and
         # the active release all come from the readiness record, never from
         # assembly-time copies or request payload.
-        fingerprint = trust.record["fingerprint"]
-        candidate = {
-            "namespaceId": str(trust.record.get("namespaceId", "")),
-            "sourceId": str(trust.record.get("sourceId", "")),
-            "code": str(trust.record.get("code", "")),
-            "modelVersion": str(fingerprint.get("modelVersion", "")),
-            "discoveryDigest": str(fingerprint.get("discoveryDigest", "")),
-            "primaryKey": tuple(str(column) for column in fingerprint.get("orderKeys", [])),
-            "release": str(fingerprint.get("release", "")),
-        }
+        records = trust.records if trust.records is not None else {str(trust.record["code"]): trust.record}
         try:
             query_bearer = self._credentials.bearer_for(self._binding.query_credential_ref)
         except CredentialResolutionError:
             logger.warning("sdm_sql_credential_unavailable", extra={"ref": self._binding.query_credential_ref})
             raise DataSourceUnavailableError("The query credential is not configured.") from None
+
+        if self._federation is None:
+            approved = frozenset(str(column) for column in trust.record["fingerprint"]["approvedColumns"])
+            policy: SingleModelPolicy | FederatedPlanPolicy = SingleModelPolicy(
+                binding=self._binding,
+                manifest_entry=self._manifest,
+                protocol_reader=self._protocol_reader,
+                binding_candidate=_candidate_from_record(trust.record),
+                activation_reader=self._activation_reader,
+            )
+        else:
+            policy, approved = self._federated_policy(records)
 
         executor = SdmQueryExecutor(
             context=TrustedQueryContext(
@@ -432,13 +479,7 @@ class SdmSqlStrategy:
                 authorization_probe=self._probe_factory(trust.bearer_header, namespace),
                 budget=RequestBudget(wall_clock_seconds=self._budget_seconds(context)),
             ),
-            policy=SingleModelPolicy(
-                binding=self._binding,
-                manifest_entry=self._manifest,
-                protocol_reader=self._protocol_reader,
-                binding_candidate=candidate,
-                activation_reader=self._activation_reader,
-            ),
+            policy=policy,
             page_reader_factory=self._page_reader_factory,
             session_factory=self._session_factory,
             health_reader=self._health_reader,
@@ -459,6 +500,62 @@ class SdmSqlStrategy:
             _MAPPED_FAILURE.set(mapped)
             raise mapped
         return result
+
+    def _federated_policy(self, records: Mapping[str, dict[str, Any]]) -> tuple[FederatedPlanPolicy, frozenset[str]]:
+        """The federated plan policy over every verified participant record.
+
+        Each participant's SingleModelPolicy re-runs its own approval chain,
+        live protocol and order-key checks; the join structure, its approved
+        relation and the per-model column grants are the federated policy's
+        checks. The request context carries the union grant — the credential
+        cannot reach beyond it, and every column is still checked against its
+        own model's approved columns before any read.
+        """
+        assert self._federation is not None
+        primary_code = str(self._manifest["code"])
+        approved_of: dict[str, frozenset[str]] = {}
+        for code, record in records.items():
+            approved_of[code] = frozenset(str(column) for column in record["fingerprint"]["approvedColumns"])
+        primary = FederatedParticipant(
+            code=primary_code,
+            manifest_entry=self._manifest,
+            policy=SingleModelPolicy(
+                binding=self._binding,
+                manifest_entry=self._manifest,
+                protocol_reader=self._protocol_reader,
+                binding_candidate=_candidate_from_record(records[primary_code]),
+                activation_reader=self._activation_reader,
+            ),
+        )
+        companions = tuple(
+            FederatedParticipant(
+                code=model.code,
+                manifest_entry=model.manifest_entry,
+                policy=SingleModelPolicy(
+                    binding=self._binding,
+                    manifest_entry=model.manifest_entry,
+                    protocol_reader=model.protocol_reader,
+                    binding_candidate=_candidate_from_record(records[model.code]),
+                    activation_reader=model.activation_reader,
+                ),
+            )
+            for model in self._federation.companions
+        )
+        candidate_readers = {
+            primary_code: self._federation.primary_candidate_reader,
+            **{model.code: model.candidate_reader for model in self._federation.companions},
+        }
+        union = frozenset().union(*approved_of.values())
+        return (
+            FederatedPlanPolicy(
+                primary=primary,
+                companions=companions,
+                approved_of=approved_of,
+                candidate_readers=candidate_readers,
+                binding=self._binding,
+            ),
+            union,
+        )
 
     def _budget_seconds(self, context: Any) -> float:
         """The wall-clock budget the request's deadline still allows."""
@@ -490,6 +587,8 @@ class SqlServeApp(LocalQueryServeApp):
         source_id: str,
         model_code: str,
         approved_table: str,
+        model_codes: tuple[str, ...] | None = None,
+        approved_tables: tuple[str, ...] | None = None,
     ) -> None:
         """Pin the trust sources the dispatch override rechecks per request."""
         super().__init__(deps, allowed_hosts=allowed_hosts)
@@ -497,6 +596,8 @@ class SqlServeApp(LocalQueryServeApp):
         self._source_id = source_id
         self._model_code = model_code
         self._approved_table = approved_table
+        self._model_codes = model_codes or (model_code,)
+        self._approved_tables = approved_tables or (approved_table,)
 
     async def _authenticate(self, loop: Any, scope: dict) -> Any:
         """Run the native admission, then stash the validated bearer for the probe."""
@@ -533,8 +634,10 @@ class SqlServeApp(LocalQueryServeApp):
         options["dataSourceId"] = self._source_id
 
         namespace = payload["namespace"]
+        records: dict[str, dict[str, Any]] = {}
         try:
-            record = self._coordinator.verify(namespace, self._source_id, self._model_code)
+            for code in self._model_codes:
+                records[code] = self._coordinator.verify(namespace, self._source_id, code)
         except ReadinessUnavailable as error:
             logger.warning("sdm_sql_readiness_refused", extra={"reason": error.reason})
             raise _DispatchError(
@@ -543,15 +646,21 @@ class SqlServeApp(LocalQueryServeApp):
                 DataSourceUnavailableError("The data source is not ready for queries.").to_dict(request_id),
             ) from None
         stashed = _REQUEST_TRUST.get()
-        _REQUEST_TRUST.set(RequestTrust(bearer_header=stashed.bearer_header if stashed else "", record=record))
+        _REQUEST_TRUST.set(
+            RequestTrust(
+                bearer_header=stashed.bearer_header if stashed else "",
+                record=records[self._model_codes[0]],
+                records=records,
+            )
+        )
 
         # The body's claims never grant anything: the trusted profile is
-        # rebuilt from the verified identity, with the approved table as the
+        # rebuilt from the verified identity, with the approved tables as the
         # firewall's table allowlist.
         payload["profile"] = {
             "userId": self._user_id(identity),
             "namespace": namespace,
-            "tableAllowlist": [self._approved_table],
+            "tableAllowlist": list(self._approved_tables),
         }
         payload["requestId"] = request_id
         try:
@@ -589,9 +698,11 @@ class SqlServeApp(LocalQueryServeApp):
             ) from None
 
         # Pre-delivery recheck: drift after the read stops the delivery, even
-        # though the rows are already computed.
+        # though the rows are already computed. Every participant's record
+        # must still verify — one drifted model stops the whole delivery.
         try:
-            self._coordinator.verify(namespace, self._source_id, self._model_code)
+            for code in self._model_codes:
+                self._coordinator.verify(namespace, self._source_id, code)
         except ReadinessUnavailable as error:
             logger.warning("sdm_sql_delivery_refused", extra={"reason": error.reason})
             raise _DispatchError(
@@ -611,7 +722,12 @@ class SqlServeConfigError(RuntimeError):
 
 @dataclass(frozen=True)
 class SqlServeConfig:
-    """The validated serve configuration: one namespace, one source, one model."""
+    """The validated serve configuration: one namespace, one source, its models.
+
+    ``federation_models`` lists the companion codes (EP6) the deployment
+    enables for same-source multi-model JOIN plans; empty keeps the
+    single-model serve.
+    """
 
     namespace_id: str
     source_id: str
@@ -621,6 +737,7 @@ class SqlServeConfig:
     binding_manifest_path: str
     readiness_store_path: str
     snapshot_basis: str
+    federation_models: tuple[str, ...] = ()
 
 
 def load_sql_serve_config(path: Path) -> SqlServeConfig:
@@ -651,7 +768,19 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
     snapshot = str(raw.get("snapshotBasis", ""))
     if not snapshot.strip():
         raise SqlServeConfigError("serve config field 'snapshotBasis' must name the deployed snapshot basis")
-    return SqlServeConfig(snapshot_basis=snapshot.strip(), **values)
+    raw_models = raw.get("federationModels", [])
+    if not isinstance(raw_models, list):
+        raise SqlServeConfigError("serve config field 'federationModels' must be a list of model codes")
+    federation_models: list[str] = []
+    for item in raw_models:
+        if not isinstance(item, str) or not item.strip():
+            raise SqlServeConfigError("serve config field 'federationModels' must be a list of model codes")
+        if item == values["model_code"]:
+            raise SqlServeConfigError("serve config field 'federationModels' must not repeat the primary model")
+        if item in federation_models:
+            raise SqlServeConfigError("serve config field 'federationModels' must not repeat a model code")
+        federation_models.append(item)
+    return SqlServeConfig(snapshot_basis=snapshot.strip(), federation_models=tuple(federation_models), **values)
 
 
 def sources_reader_from_env() -> Callable[[str, str], dict[str, Any] | None]:
@@ -774,10 +903,11 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
     sources_reader = sources_reader_from_env()
     registry = ConnectorRegistry.from_path(config.registry_path)
     versions = VersionManifest(config.version_manifest_path)
+    binding_manifest = BindingManifest(config.binding_manifest_path)
     coordinator = ActivationCoordinator(
         registry=registry,
         version_manifest=versions,
-        binding_manifest=BindingManifest(config.binding_manifest_path),
+        binding_manifest=binding_manifest,
         readiness_store=ReadinessRecordStore(config.readiness_store_path),
         sources_reader=sources_reader,
     )
@@ -799,6 +929,43 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         return str(record["fingerprint"]["release"])
 
     metadata_client = SdmApiClient(binding.endpoint, bearer=resolver.bearer_for(binding.metadata_credential_ref))
+    companion_models: list[FederatedModel] = []
+    approved_tables = [str(entry["table"])]
+    seen_tables = {str(entry["table"])}
+    for code in config.federation_models:
+        companion_entry = versions.entry(config.namespace_id, config.source_id, code)
+        if companion_entry is None:
+            raise SqlServeConfigError(
+                f"federation model {code!r} has no discovered contract; run discovery before starting the serve"
+            )
+        table = str(companion_entry["table"])
+        if table in seen_tables:
+            raise SqlServeConfigError(
+                f"models {config.model_code!r} and {code!r} share logical table {table!r}; "
+                "a federated plan needs distinct logical tables"
+            )
+        seen_tables.add(table)
+        approved_tables.append(table)
+
+        def read_companion_protocol(code: str = code) -> Any:
+            return metadata_client.api_protocol(code)
+
+        def read_companion_release(code: str = code) -> str | None:
+            record = coordinator.verify(config.namespace_id, config.source_id, code)
+            return str(record["fingerprint"]["release"])
+
+        def read_companion_candidate(code: str = code) -> Any:
+            return binding_manifest.candidate(config.namespace_id, config.source_id, code)
+
+        companion_models.append(
+            FederatedModel(
+                code=code,
+                manifest_entry=companion_entry,
+                protocol_reader=read_companion_protocol,
+                activation_reader=read_companion_release,
+                candidate_reader=read_companion_candidate,
+            )
+        )
     strategy = SdmSqlStrategy(
         sql_generator=SQLGenerator(
             llm_client=_client_from_factory_env("SDM_SQL_LLM_FACTORY"),
@@ -814,6 +981,16 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         page_reader_factory=lambda bearer: SdmQueryClient(binding.endpoint, bearer=bearer),
         probe_factory=_admission_probe_factory(validator, identity_provider_factory, requested_clients),
         activation_reader=read_active_release,
+        federation=(
+            FederatedAssembly(
+                primary_candidate_reader=lambda: binding_manifest.candidate(
+                    config.namespace_id, config.source_id, config.model_code
+                ),
+                companions=tuple(companion_models),
+            )
+            if companion_models
+            else None
+        ),
     )
     orchestrator = Orchestrator(
         metric_resolver=DeferredDependency("metric_resolver"),
@@ -838,6 +1015,8 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         source_id=config.source_id,
         model_code=config.model_code,
         approved_table=str(entry["table"]),
+        model_codes=(config.model_code, *config.federation_models) if companion_models else None,
+        approved_tables=tuple(approved_tables) if companion_models else None,
     )
 
 
