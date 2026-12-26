@@ -18,10 +18,6 @@ from typing import Any
 import pytest
 from coa_mcp import backend_dispatch, backend_extension, server
 from coa_mcp.auth.claims import ClaimsExtractionError
-from coa_mcp.config import MCPConfig
-from coa_mcp.local_auth.identity import PrincipalIdentity
-from coa_mcp.local_auth.oidc_identity import RequestIdentity
-from coa_mcp.local_auth.service import Decision
 
 # isort: off
 
@@ -29,56 +25,16 @@ from coa_mcp.local_auth.service import Decision
 from vs_sdm_05_harness import (
     NS,
     TEST_TOKEN_VALUE,
+    RecordingContext,
     ServeBackedClient,
-    ServeStack,
-    TrustState,
-    activated,
-    fixture_server,
+    install_sql_route,
+    run_query,
+    serving_stack,
 )
 
 pytestmark = pytest.mark.unit
 
 OTHER_NS = "22222222-2222-4222-8222-222222222222"
-QUESTION = "按物料明细列出材料需求"
-
-
-class StubValidator:
-    """Accepts any bearer and records the header; the serve's own validator judges again."""
-
-    def __init__(self) -> None:
-        self.calls: list[str | None] = []
-
-    def validate(self, header: str | None, *, allowed_clients: frozenset[str] | None = None) -> object:
-        self.calls.append(header)
-        return object()
-
-
-class StubProvider:
-    def resolve(self, token: object) -> RequestIdentity:
-        return RequestIdentity(principal=PrincipalIdentity(user_id="alice"), namespaces=None)
-
-
-class StubService:
-    def require(self, identity: object, action: str, domain: str, **kwargs: object) -> Decision:
-        return Decision(code="ALLOWED", allowed=True, global_roles=[], resource_roles=[])
-
-
-class RecordingContext:
-    """A request context recording the lifecycle notifications the handler emits."""
-
-    def __init__(self, token: str = TEST_TOKEN_VALUE) -> None:
-        request = type("R", (), {"headers": {"authorization": f"Bearer {token}"}})()
-        self.request_context = type("RC", (), {"request": request})()
-        self.notifications: list[tuple[float | None, str]] = []
-
-    async def report_progress(self, progress: float, message: str | None = None) -> None:
-        self.notifications.append((progress, message or ""))
-
-    async def info(self, message: str) -> None:
-        self.notifications.append((None, message))
-
-    async def debug(self, message: str) -> None:
-        self.notifications.append((None, message))
 
 
 @pytest.fixture()
@@ -105,55 +61,6 @@ def audit(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
     monkeypatch.setattr(server, "log_tool_invocation", record)
     return recording
-
-
-def install_sql_route(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: ServeBackedClient, *, namespaces: str = NS
-) -> None:
-    """The original registration point; the extension's identity stack is stubbed."""
-    for name in (
-        "SCL_MCPX_OIDC_CONFIG",
-        "SCL_MCPX_TRUST_CONFIG",
-        "SCL_MCPX_STATE_DIR",
-        "SCL_MCPX_SQL_ENDPOINT",
-        "SCL_MCPX_SQL_NAMESPACES",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("COA_AUTH_ENDPOINT", "http://127.0.0.1:8123")
-    monkeypatch.setenv("COA_AUTH_ENDPOINT_PORT", "8123")
-    monkeypatch.setenv("COA_AUTH_REGION", "us-east-1")
-    monkeypatch.setenv("COA_AUTH_ROLES_TABLE", "Roles")
-    monkeypatch.setenv("COA_AUTH_RRM_TABLE", "RRM")
-    monkeypatch.setenv("COA_AUTH_ACCESS_KEY_ID", "test")
-    monkeypatch.setenv("COA_AUTH_SECRET_ACCESS_KEY", "test")
-    monkeypatch.setenv("COA_VS01_READER_USER", "reader")
-    monkeypatch.setenv("COA_VS01_READER_PASSWORD", "pw")
-    monkeypatch.setattr(
-        backend_extension, "build_http_identity", lambda **kwargs: (StubValidator(), lambda: StubProvider())
-    )
-    monkeypatch.setattr(backend_extension, "build_explicit_service", lambda endpoint: StubService())
-    (tmp_path / "state").mkdir(exist_ok=True)
-    config = MCPConfig(
-        mcpx_oidc_config=Path("/tmp/coa-mcpx/oidc.json"),
-        mcpx_trust_config=Path("/tmp/coa-mcpx/trust.json"),
-        mcpx_state_dir=tmp_path / "state",
-        mcpx_sql_endpoint="http://127.0.0.1:8903/invoke",
-        mcpx_sql_namespaces=namespaces,
-    )
-    assert backend_extension.install(config, query_client_factory=lambda: client) is True
-
-
-async def run_query(ctx: RecordingContext, **kwargs: Any) -> Any:
-    base: dict[str, Any] = {"strategy": "nl_to_sql", "tierOverride": 2, "mode": "standard"}
-    base.update(kwargs)
-    return await server.query(ctx, QUESTION, NS, **base)
-
-
-def serving_stack(tmp_path: Path) -> tuple[Any, ServeStack]:
-    loopback = fixture_server()
-    trust = TrustState(tmp_path, loopback.endpoint)
-    activated(trust)
-    return loopback, ServeStack(trust, loopback)
 
 
 async def routed(

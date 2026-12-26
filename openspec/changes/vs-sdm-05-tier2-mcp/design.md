@@ -133,7 +133,6 @@ sequenceDiagram
 **开闭原则验收**　1.1 记录通用分派的提交、归档规格、协议签名和入口顺序，复用 [MCP 分派测试](../../../packages/mcp-server/tests/unit/test_local_native_dispatch.py)与[载荷测试](../../../packages/mcp-server/tests/unit/test_execution_tools.py)核对配置关闭后的行为。1.2、1.3 和 2.2 从真实 `tools/call` 检查半完成激活、串域、撤权及回退。选中 SDM 后的失败不得转入默认云客户端。
 
 ### 实施决策（1.1–1.4 实施期间记录）
-
 - **路由矩阵经原注册点接入真实 Serve**（1.1）　不复制分派逻辑：`backend_extension.install(config, query_client_factory=...)` 以原注册点接入进程内 `SqlServeApp`（harness `ServeBackedClient`），在无 Cypher 端点的配置下核对载荷、预算、进度、审计与错误映射；越域请求保持原生分派，约束拒绝发生在身份判权之前。
 - **harness 客户端镜像生产传输契约**　`ServeBackedClient` 按生产 `LocalServeClient` 语义映射：受控错误（`statusCode>=400`）走 HTTP 200 体；任何非 200——含 Serve 准入阶段（auth/identity/cedar）的拒绝——映射为调用方安全的 503，MCP 侧落 `SERVICE_UNAVAILABLE`。拒绝原因不出网。
 - **生命周期通知成对发射**　每阶段先 `report_progress`（0.0/1.0）后客户端日志（info/debug）。测试按“进度序列恰为 [0.0, 1.0]、全部消息携带关联号”断言，不假设末条是进度。
@@ -142,6 +141,11 @@ sequenceDiagram
 - **激活引用在激活时核验**　候选引用的 `discoveryDigest` 必须与版本清单当前 `contractDigest` 一致，重扫改写清单后旧审核引用在激活即以 `approval-reference-drift` 拒绝，不等到读取。
 - **/mcp 端到端装配**（1.4）　FastMCP 单例按 module 级启动一次（缓存 session manager 的约束）；身份栈用真实 RS256 校验（mock 回环 JWKS），绑定存储与 Cedar 服务为桩；Serve 侧 admission validator 以同一测试密钥验签转发的 JWT，保持“Serve 独立校验凭据”的语义。词表版本断言与激活记录核验的 `publishedVersion` 绑定。四类主体（仅发现、仅查询、两者都有、跨域令牌）证明两项授权独立、拒绝零转发。
 - **客户端示例落在核心 MCP 文档**　[coa-sdm-core-mcp.md](../../../docs/architecture/coa-sdm-core-mcp.md) §1 提供可运行的 Python 客户端示例（OIDC 令牌经既有凭据链获取、两工具允许清单、initialize/tools/list/tools/call），与 1.4 端到端测试互为证据。
+
+### 实施决策（2.2–2.3 实施期间记录）
+
+- **SDM 执行失败经 ContextVar 在 Serve 边界还原，封死伪空集路径**（2.3）　原生 `StructuredQueryTier` 循环把策略异常记为"未命中"并继续（仅三类终止错误除外）→ 编排层返回 404 `NoResultError` → MCP 工具把非 Cypher 策略的 404 译成"成功空集"（`resultRows: []`）。SDM 的分页 502、快照漂移等执行失败会被伪装成合法空结果。修复限定在 SDM 模块（不触碰原生策略循环，OCP）：[sql_serve.py](../../../deploy/sdm-connector/sdm_connector/sql_serve.py) 以 `_MAPPED_FAILURE` ContextVar 由适配器在抛出前记录受控错误，每次 dispatch 复位，`_dispatch` 的 `except ServeError` 优先还原其自身状态与类型——交付的是受控错误而非空集。故障矩阵四例断言 `"resultRows" not in parsed` 即回归证据。
+- **路由移除后的原生语义按检查顺序断言**（2.2）　原生 query 工具先过 Cypher 能力门（该装配下 `nl_to_cypher` → `STRATEGY_UNAVAILABLE`，先于判权），未路由的 `nl_to_sql` 落入原生分派由身份边界拒绝（`AUTHENTICATION_REQUIRED`）。两种应答都证明路由移除生效且原生契约自答；Cypher 装配的显式图查询回归由前置归档的分派扩展测试保留，shutdown 套件证明 SQL 路由从不认领该策略。
 
 ## Risks / Trade-offs
 

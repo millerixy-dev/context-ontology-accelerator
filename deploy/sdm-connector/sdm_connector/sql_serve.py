@@ -31,7 +31,13 @@ outcome is recorded, and when the native ``resolve()`` returns after a FAILED
 final execution attempt, the adapter raises the mapped controlled ServeError
 instead of delivering an unverified outcome. A later fully successful attempt
 inside the same request still delivers — same budget, same snapshot, the
-retry discipline the design allows.
+retry discipline the design allows. Because the native Tier-2 loop treats a
+strategy exception as a strategy miss (swallowing everything but a small
+terminal set and letting the orchestration answer 404), the adapter also
+stashes the mapped error on a request-scoped context variable; the serve
+boundary restores it ahead of the orchestration 404, so the caller always
+sees the SDM failure's own controlled status (403/502), never an empty
+result.
 
 Identity never travels through the payload: the adapter reads the verified
 user from the rebuilt profile, the trusted source from the injected options,
@@ -148,6 +154,14 @@ class RequestTrust:
 
 
 _REQUEST_TRUST: ContextVar[RequestTrust | None] = ContextVar("sdm_sql_request_trust", default=None)
+
+# The mapped controlled failure of the last SDM execution attempt. The native
+# Tier-2 loop treats a strategy exception as a miss and moves on — a final
+# orchestration 404 the MCP layer then renders as a fabricated empty result.
+# The serve boundary restores the mapped error instead, so an SDM execution
+# failure always surfaces as its own controlled status (403/502), never as an
+# empty answer.
+_MAPPED_FAILURE: ContextVar[ServeError | None] = ContextVar("sdm_sql_mapped_failure", default=None)
 
 
 # -- payload gate --------------------------------------------------------------
@@ -441,7 +455,9 @@ class SdmSqlStrategy:
         result = await strategy.resolve(query, namespace, context)
         failure = monitored.unverified_failure()
         if failure is not None:
-            raise _mapped_failure(failure)
+            mapped = _mapped_failure(failure)
+            _MAPPED_FAILURE.set(mapped)
+            raise mapped
         return result
 
     def _budget_seconds(self, context: Any) -> float:
@@ -500,6 +516,7 @@ class SqlServeApp(LocalQueryServeApp):
         self, loop: Any, payload: dict[str, Any], identity: Any, decision: Any, request_id: str
     ) -> dict[str, Any]:
         """The SQL trust chain around the native dispatch shape."""
+        _MAPPED_FAILURE.set(None)
         try:
             validate_sql_payload(payload)
         except SqlPayloadError as error:
@@ -557,6 +574,12 @@ class SqlServeApp(LocalQueryServeApp):
                 DataSourceUnavailableError("The query timed out", reason="timeout").to_dict(request_id),
             ) from None
         except ServeError as error:
+            # An SDM execution failure the native tier loop recorded as a miss
+            # surfaces here as the orchestration 404; the mapped controlled
+            # error — its own status, never an empty answer — takes precedence.
+            mapped = _MAPPED_FAILURE.get()
+            if mapped is not None:
+                raise _DispatchError(_STAGE_DISPATCH, mapped.error_type, mapped.to_dict(request_id)) from None
             raise _DispatchError(_STAGE_DISPATCH, error.error_type, error.to_dict(request_id)) from None
         except Exception as error:  # noqa: BLE001 - the boundary maps every unknown to a controlled body
             raise _DispatchError(

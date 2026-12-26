@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,8 +44,13 @@ import os  # noqa: E402
 
 os.environ.setdefault("AWS_REGION", "us-east-1")
 
+from coa_mcp import backend_dispatch, backend_extension, server  # noqa: E402
 from coa_mcp.clients.context_manager import ContextManagerError  # noqa: E402
+from coa_mcp.config import MCPConfig  # noqa: E402
+from coa_mcp.local_auth.identity import PrincipalIdentity  # noqa: E402
+from coa_mcp.local_auth.oidc_identity import RequestIdentity  # noqa: E402
 from coa_mcp.local_auth.oidc_token import LocalOidcError  # noqa: E402
+from coa_mcp.local_auth.service import Decision  # noqa: E402
 from coa_mcp.local_query_serve import _AdmittedIdentityProvider, _AdmittedValidator  # noqa: E402
 from coa_serve.local_query_app import LocalQueryServeDeps, loopback_allowed_hosts  # noqa: E402
 from coa_serve.local_serve import DeferredDependency  # noqa: E402
@@ -67,6 +73,7 @@ from sdm_connector.version_manifest import VersionManifest  # noqa: E402
 # The 04 harness pins the fixture contract the serve reads through.
 from vs_sdm_04_harness import (  # noqa: E402
     ACTIVE_RELEASE,
+    AGGREGATE_SQL,  # noqa: F401 - re-exported for the slice's suites
     ARN,
     CODE,
     DATABASE,
@@ -477,6 +484,131 @@ class ServeBackedClient:
 def run(coro: Any) -> Any:
     """Run one coroutine for tests that prefer the sync style."""
     return asyncio.run(coro)
+
+
+# -- MCP route helpers (shared by the route/pages/shutdown suites) --------------
+
+MCP_QUESTION = "按物料明细列出材料需求"
+
+
+class RouteStubValidator:
+    """Accepts any bearer and records the header; the serve's own validator judges again."""
+
+    def __init__(self) -> None:
+        self.calls: list[str | None] = []
+
+    def validate(self, header: str | None, *, allowed_clients: frozenset[str] | None = None) -> object:
+        self.calls.append(header)
+        return object()
+
+
+class RouteStubProvider:
+    """The extension-side identity: one principal, no token domain restriction."""
+
+    def resolve(self, token: object) -> RequestIdentity:
+        return RequestIdentity(principal=PrincipalIdentity(user_id="alice"), namespaces=None)
+
+
+class RouteStubService:
+    """The extension-side Cedar: allow every judged action."""
+
+    def require(self, identity: object, action: str, domain: str, **kwargs: object) -> Decision:
+        return Decision(code="ALLOWED", allowed=True, global_roles=[], resource_roles=[])
+
+
+class RecordingContext:
+    """A request context recording the lifecycle notifications the handler emits."""
+
+    def __init__(self, token: str = TEST_TOKEN_VALUE) -> None:
+        request = type("R", (), {"headers": {"authorization": f"Bearer {token}"}})()
+        self.request_context = type("RC", (), {"request": request})()
+        self.notifications: list[tuple[float | None, str]] = []
+
+    async def report_progress(self, progress: float, message: str | None = None) -> None:
+        self.notifications.append((progress, message or ""))
+
+    async def info(self, message: str) -> None:
+        self.notifications.append((None, message))
+
+    async def debug(self, message: str) -> None:
+        self.notifications.append((None, message))
+
+
+@pytest.fixture()
+def reset_dispatch() -> Iterator[None]:
+    yield
+    backend_dispatch.reset_selector()
+    backend_extension._STATE = None
+
+
+@pytest.fixture()
+def no_native_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse() -> object:
+        raise AssertionError("the native default client must never run for a routed SQL request")
+
+    monkeypatch.setattr(server, "_get_cm_client", refuse)
+
+
+@pytest.fixture()
+def audit(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    recording: list[dict[str, Any]] = []
+
+    def record(caller: Any, tool: str, namespace: str | None, **kwargs: Any) -> None:
+        recording.append({"tool": tool, "namespace": namespace, "user_id": caller.user_id, **kwargs})
+
+    monkeypatch.setattr(server, "log_tool_invocation", record)
+    return recording
+
+
+def install_sql_route(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: ServeBackedClient, *, namespaces: str = NS
+) -> None:
+    """The original registration point; the extension's identity stack is stubbed."""
+    for name in (
+        "SCL_MCPX_OIDC_CONFIG",
+        "SCL_MCPX_TRUST_CONFIG",
+        "SCL_MCPX_STATE_DIR",
+        "SCL_MCPX_SQL_ENDPOINT",
+        "SCL_MCPX_SQL_NAMESPACES",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("COA_AUTH_ENDPOINT", "http://127.0.0.1:8123")
+    monkeypatch.setenv("COA_AUTH_ENDPOINT_PORT", "8123")
+    monkeypatch.setenv("COA_AUTH_REGION", "us-east-1")
+    monkeypatch.setenv("COA_AUTH_ROLES_TABLE", "Roles")
+    monkeypatch.setenv("COA_AUTH_RRM_TABLE", "RRM")
+    monkeypatch.setenv("COA_AUTH_ACCESS_KEY_ID", "test")
+    monkeypatch.setenv("COA_AUTH_SECRET_ACCESS_KEY", "test")
+    monkeypatch.setenv("COA_VS01_READER_USER", "reader")
+    monkeypatch.setenv("COA_VS01_READER_PASSWORD", "pw")
+    monkeypatch.setattr(
+        backend_extension, "build_http_identity", lambda **kwargs: (RouteStubValidator(), lambda: RouteStubProvider())
+    )
+    monkeypatch.setattr(backend_extension, "build_explicit_service", lambda endpoint: RouteStubService())
+    (tmp_path / "state").mkdir(exist_ok=True)
+    config = MCPConfig(
+        mcpx_oidc_config=Path("/tmp/coa-mcpx/oidc.json"),
+        mcpx_trust_config=Path("/tmp/coa-mcpx/trust.json"),
+        mcpx_state_dir=tmp_path / "state",
+        mcpx_sql_endpoint="http://127.0.0.1:8903/invoke",
+        mcpx_sql_namespaces=namespaces,
+    )
+    assert backend_extension.install(config, query_client_factory=lambda: client) is True
+
+
+def serving_stack(tmp_path: Path) -> tuple[Any, ServeStack]:
+    """A fixture server with the standard 501-row snapshot and its activated serve."""
+    loopback = fixture_server()
+    trust = TrustState(tmp_path, loopback.endpoint)
+    activated(trust)
+    return loopback, ServeStack(trust, loopback)
+
+
+async def run_query(ctx: RecordingContext, question: str = MCP_QUESTION, namespace: str = NS, **kwargs: Any) -> Any:
+    """One native query tool call with the pinned SQL matrix."""
+    base: dict[str, Any] = {"strategy": "nl_to_sql", "tierOverride": 2, "mode": "standard"}
+    base.update(kwargs)
+    return await server.query(ctx, question, namespace, **base)
 
 
 def activated(trust: TrustState) -> dict[str, Any]:
