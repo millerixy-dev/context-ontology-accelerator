@@ -322,6 +322,10 @@ MCP 先检查身份、绑定及域授权，Serve 独立复核主体、源状态�
 
 用合成 A 事项和 B 材料验收。A 有两条事项，B 有两条同属第一事项的材料，第二事项没有材料。INNER JOIN 期望两行，LEFT JOIN 期望三行，按事项 COUNT(B.material_id) 得到 2 和 0。S00017H 当前无声明外键，禁止将此样例写成真实关系。
 
+**容量与预算**　联合请求与单模型请求共用同一预算模型：请求级墙钟预算（Serve 的查询预算）与执行器满行上限（`max_full_rows`，默认 50 000）都在全部参与者之间共享，累计行数只计一次；任一参与者读取触顶即取消整个请求（`resource-limit` / `budget-exhausted`），已注册的临时会话仍会关闭，零部分交付。批准列之外的列不注册，注册结构按各模型发布序。
+
+**停用与回退**　Serve 配置省略 `federationModels`（或留空）即装配单模型 EP4，多表语句在读取前被拒（每来源一张逻辑表），单表语句与启用联邦时的交付逐字节一致——以同一单表请求在两种装配下的平价回归为据。回退顺序沿用[验收与回退](#acceptance-and-fallback)：先撤回伴生模型的激活资格，再停用联邦装配，已审核候选与批准关系保留不动。
+
 ## 5. 变更计划与交付条件
 
 <a id="implementation-plan"></a>
@@ -370,6 +374,8 @@ flowchart TD
 | [VS-SDM-06 · 同源多模型联邦查询](../../openspec/changes/vs-sdm-06-model-federation/proposal.md) | 05 | 用两个获准模型验证一对多 JOIN、撤权与资源清理 |
 
 02 验收归档后，03 与 04 可并行实施。各变更独立记录进度。归档后按变更名在 `openspec/changes/archive/` 查阅验收记录，长期行为以 `openspec/specs/` 对应能力为准。
+
+<a id="acceptance-and-fallback"></a>
 
 ### 验收与回退
 
