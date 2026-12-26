@@ -4,6 +4,8 @@
 
 **原生查询机制**　[COA v0.4.0 的本体驱动查询](./coa-native-ontology-query.md) · 六个典型场景、MCP 参数与调用路径、三种 Tier 2 策略及 NLU 源码入口。
 
+**自托管 MCP**　[原生 15 个工具的复用设计](./coa-mcp-self-hosted.md) · 工具与权限矩阵、UML 类图与时序图、扩展边界、OpenSpec 垂直切片和验收计划。
+
 **原生指标查询**　[Tier 1 指标查询层设计](./coa-native-tier1-metrics.md) · 图指标、SQL 片段与单指标模板、维度绑定、口径转交及订单金额核对。
 
 **原生结构化查询**　[Tier 2 结构化查询层设计](./coa-native-tier2-query.md) · 四个执行引擎、策略选择与回退、权限边界及 S2 订单核对示例。
