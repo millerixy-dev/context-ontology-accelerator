@@ -29,6 +29,7 @@ import pytest
 import uvicorn
 from coa_mcp import backend_dispatch, backend_extension, local_native, server
 from coa_mcp.auth.claims import ClaimsExtractionError
+from coa_mcp.local_auth.oidc_binding import BindingUnavailableError
 from coa_mcp.local_auth.service import Decision
 from coa_mcp.local_discovery import DiscoveryResult
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -55,6 +56,9 @@ def _jwk() -> dict[str, Any]:
     return {"kty": "RSA", "kid": KID, "use": "sig", "alg": "RS256", "n": b64(numbers.n, 256), "e": b64(numbers.e, 3)}
 
 
+_FORGED_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
 def make_token(sub: str = "subject-a") -> str:
     """Sign an RS256 access token carrying the claims the validator checks."""
     claims: dict[str, Any] = {
@@ -68,11 +72,24 @@ def make_token(sub: str = "subject-a") -> str:
     return jwt.encode(claims, _PRIVATE_KEY, algorithm="RS256", headers={"kid": KID})
 
 
+def make_forged_token() -> str:
+    """A well-formed token signed by a key the trusted JWKS never published."""
+    claims: dict[str, Any] = {
+        "iss": ISSUER,
+        "sub": "subject-a",
+        "aud": AUDIENCE,
+        "azp": "coa-local-mcp",
+        "exp": int(time.time()) + 3600,
+        "coa_token_use": "access",
+    }
+    return jwt.encode(claims, _FORGED_KEY, algorithm="RS256", headers={"kid": KID})
+
+
 class StubBindingStore:
     """Issuer+subject to principal mapping with per-request read evidence."""
 
     def __init__(self) -> None:
-        self.bindings = {"subject-a": "alice"}
+        self.bindings = {"subject-a": "alice", "subject-b": "bob"}
         self.calls: list[tuple[str, str]] = []
 
     def resolve(self, *, issuer: str, subject: str) -> str | None:
@@ -81,14 +98,19 @@ class StubBindingStore:
 
 
 class StubService:
-    """Cedar service stand-in: allow every action, record the decision domain."""
+    """Cedar service stand-in: allow every action unless the test pins decisions."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.decisions: dict[str, tuple[bool, str]] | None = None
 
     def require(self, identity: Any, action: str, domain: str, **kwargs: Any) -> Decision:
         self.calls.append((action, domain))
-        return Decision(code="ALLOWED", allowed=True, global_roles=[], resource_roles=[])
+        if self.decisions is not None:
+            allowed, code = self.decisions.get(action, (True, "ALLOWED"))
+        else:
+            allowed, code = True, "ALLOWED"
+        return Decision(code=code, allowed=allowed, global_roles=[], resource_roles=[])
 
 
 class RecordingSqlClient:
@@ -142,7 +164,10 @@ def write_oidc_config(path: Path) -> None:
 
 
 def write_trust_config(path: Path) -> None:
-    """Persist the trusted principal configuration the identity provider reads."""
+    """Persist the trusted principal configuration the identity provider reads.
+
+    ``bob`` is registered but disabled: resolving it must deny the request.
+    """
     path.write_text(
         json.dumps(
             {
@@ -154,6 +179,7 @@ def write_trust_config(path: Path) -> None:
                         "email_verified": True,
                         "enabled": True,
                     },
+                    "bob": {"user_id": "bob", "enabled": False},
                 },
                 "groups": {},
             }
@@ -515,3 +541,132 @@ class TestExtensionSurface:
         # namespace is still authorized per request (Cedar stub allows).
         assert result.structuredContent["result"]["state"] == "OK"
         assert running.discovery_calls[0]["namespace_id"] == LOGISTICS
+
+
+@pytest.mark.unit
+class TestExtensionIdentityIsolation:
+    """Every request is admitted by the extension assembly's own verify-bind-restrict-Cedar stack."""
+
+    def _open(self, running: Any, token: str) -> Any:
+        return open_session(running, token)
+
+    async def test_view_only_principal_cannot_query(self, native_server: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        running = native_server
+        running.service.decisions = {"query": (False, "ACCESS_DENIED")}
+        context, session = await self._open(running, make_token())
+        try:
+            described = await session.call_tool("describe_schema", {"namespaceId": RETAIL})
+            result = await session.call_tool(
+                "query",
+                {"query": "q", "namespaceId": RETAIL, "strategy": "nl_to_sql", "mode": "standard", "tierOverride": 2},
+            )
+        finally:
+            await session.__aexit__(None, None, None)
+            await context.__aexit__(None, None, None)
+            running.service.decisions = None
+
+        assert described.structuredContent["result"]["state"] == "OK"
+        # A 403-grade authorization refusal keeps the query tool's own envelope.
+        assert result.structuredContent["result"]["code"] == "NAMESPACE_UNAVAILABLE"
+        assert running.client is not None and running.client.invocations == 0
+
+    async def test_query_only_principal_cannot_discover(
+        self, native_server: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        running = native_server
+        running.service.decisions = {"viewOntology": (False, "ACCESS_DENIED")}
+        context, session = await self._open(running, make_token())
+        try:
+            described = await session.call_tool("describe_schema", {"namespaceId": RETAIL})
+            result = await session.call_tool(
+                "query",
+                {"query": "q", "namespaceId": RETAIL, "strategy": "nl_to_sql", "mode": "standard", "tierOverride": 2},
+            )
+        finally:
+            await session.__aexit__(None, None, None)
+            await context.__aexit__(None, None, None)
+            running.service.decisions = None
+
+        assert described.structuredContent["result"]["code"] == "NAMESPACE_UNAVAILABLE"
+        assert running.discovery_calls == []
+        assert result.structuredContent["result"]["requestId"] is not None
+        assert running.client is not None and running.client.invocations == 1
+
+    async def test_unbound_subject_is_refused_before_any_read(self, native_server: Any) -> None:
+        running = native_server
+        context, session = await self._open(running, make_token(sub="nobody"))
+        try:
+            described = await session.call_tool("describe_schema", {"namespaceId": RETAIL})
+            result = await session.call_tool("query", {"query": "q", "namespaceId": RETAIL, "strategy": "nl_to_sql"})
+        finally:
+            await session.__aexit__(None, None, None)
+            await context.__aexit__(None, None, None)
+
+        assert described.structuredContent["result"]["code"] == "NAMESPACE_UNAVAILABLE"
+        assert result.structuredContent["result"]["code"] == "NAMESPACE_UNAVAILABLE"
+        assert running.store.calls == [(ISSUER, "nobody"), (ISSUER, "nobody")]
+        assert running.discovery_calls == []
+        assert running.client is not None and running.client.invocations == 0
+
+    async def test_forged_token_is_refused_before_binding(self, native_server: Any) -> None:
+        running = native_server
+        context, session = await self._open(running, make_forged_token())
+        try:
+            result = await session.call_tool("describe_schema", {"namespaceId": RETAIL})
+        finally:
+            await session.__aexit__(None, None, None)
+            await context.__aexit__(None, None, None)
+
+        assert result.structuredContent["result"]["code"] == "AUTHENTICATION_REQUIRED"
+        # The validator rejects the signature, so the binding store is never read.
+        assert running.store.calls == []
+        assert running.discovery_calls == []
+
+    async def test_disabled_principal_is_refused(self, native_server: Any) -> None:
+        running = native_server
+        context, session = await self._open(running, make_token(sub="subject-b"))
+        try:
+            result = await session.call_tool("describe_schema", {"namespaceId": RETAIL})
+        finally:
+            await session.__aexit__(None, None, None)
+            await context.__aexit__(None, None, None)
+
+        assert result.structuredContent["result"]["code"] == "NAMESPACE_UNAVAILABLE"
+        assert running.discovery_calls == []
+        assert running.client is not None and running.client.invocations == 0
+
+    async def test_binding_failure_is_a_controlled_503(
+        self, native_server: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        running = native_server
+
+        def broken_resolve(*, issuer: str, subject: str) -> str | None:
+            raise BindingUnavailableError("binding table unreachable")
+
+        monkeypatch.setattr(running.store, "resolve", broken_resolve)
+        context, session = await self._open(running, make_token())
+        try:
+            result = await session.call_tool("describe_schema", {"namespaceId": RETAIL})
+        finally:
+            await session.__aexit__(None, None, None)
+            await context.__aexit__(None, None, None)
+
+        assert result.structuredContent["result"]["code"] == "SERVICE_UNAVAILABLE"
+        assert running.discovery_calls == []
+        assert running.client is not None and running.client.invocations == 0
+
+    async def test_native_tool_never_uses_the_extension_identity(self, native_server: Any) -> None:
+        running = native_server
+        context, session = await self._open(running, make_token())
+        try:
+            result = await session.call_tool("list_metrics", {"namespaceId": RETAIL})
+        finally:
+            await session.__aexit__(None, None, None)
+            await context.__aexit__(None, None, None)
+
+        # The native path's identity layer is out of scope for this harness; the
+        # point is that no extension dependency is consulted for a native tool.
+        assert result.structuredContent["result"]["code"] == "AUTHENTICATION_REQUIRED"
+        assert running.store.calls == []
+        assert running.service.calls == []
+        assert running.client is not None and running.client.invocations == 0
