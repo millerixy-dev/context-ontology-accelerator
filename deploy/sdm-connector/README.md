@@ -95,3 +95,10 @@
 - 注册表文件快照与启动校验结果：登记了哪些 ARN/namespace/database，缺陷拒绝样例。
 - 管理端点侧证据：归属索引拒绝样例（无源行、未受信 ARN）、并发创建仅一胜者、重复登记幂等、撤销后删除不受注册表影响。
 - 以上证据均可在 `tests/unit/test_vs_sdm_01_connector_registry.py`、`test_vs_sdm_01_management_endpoint.py`、`test_vs_sdm_01_registration_flow.py` 中复现：三个文件分别覆盖受信登记与路由装配、管理端点线缆协议、原生创建/更新/删除流程（moto 模拟 AWS 后端，全程无出网）。
+
+
+## 04A 契约适配
+
+注册表的 models 项使用 SDM 控制台资源 ID，例如 S00017H。扫描清单同时记录 viewId、发布 code 与逻辑表名，验收夹具可使用不同的 ID 和编码。公开列保留协议给定的 0 基或 1 基序号。
+
+元数据客户端使用 metadataCredentialRef 对应的 Bearer。受信查询装配根据已证实的协议，为 SdmQueryClient 从查询凭据引用解析一种认证方式，传入 bearer 或 api_key。客户端拒绝重定向、越界路径与认证失败。线上使用的查询认证方式和分页契约以授权环境的对照记录为准。

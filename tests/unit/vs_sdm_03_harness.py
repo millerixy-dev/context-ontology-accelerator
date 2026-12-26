@@ -158,6 +158,25 @@ def discovered_sdm_metadata(server: FixtureServer, manifest_path: Path) -> Any:
     )
 
 
+def discovery_snapshot(manifest_path: Path, code: str = CODE) -> dict[str, Any]:
+    """The immutable discovery snapshot the recorded scan entry cites.
+
+    The binding publish and the executor both consume this exact snapshot:
+    the digest it carries is the approval reference 03 records and 04
+    re-checks before any business read.
+    """
+    from sdm_connector.version_manifest import VersionManifest
+
+    manifest = VersionManifest(manifest_path)
+    entry = manifest.entry(NS, SRC, code)
+    if entry is None:
+        raise AssertionError(f"no discovery entry recorded for {NS}/{SRC}/{code}")
+    snapshot = manifest.snapshot(NS, SRC, code, str(entry["contractDigest"]))
+    if snapshot is None:
+        raise AssertionError(f"no discovery snapshot recorded for {NS}/{SRC}/{code}")
+    return snapshot
+
+
 def _patch_native_sources(monkeypatch: Any, fake: FakeDataZone) -> None:
     """Point the baked handler constants and client factories at this test's
     backend, whichever module imported first in the shared pytest process."""

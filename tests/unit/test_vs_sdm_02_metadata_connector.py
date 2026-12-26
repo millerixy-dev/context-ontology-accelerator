@@ -398,3 +398,38 @@ def test_multi_model_whitelist_discovers_each_mapping(server: Any, resolver: Cou
         server.serve(stage, body, view_id="S00018H")
     metadata = _discover(server, resolver, tmp_path, models=(CODE, "S00018H"))
     assert sorted(t.name for t in metadata.tables) == ["item_material", "item_material_requirement"]
+
+
+def test_published_code_and_zero_based_ordinals(server: Any, resolver: CountingResolver, tmp_path: Path) -> None:
+    """The trusted resource ID addresses the API independently of the published SQL name."""
+    published_code = "item_material_requirement"
+    for stage, filename in (("api-protocol", "api_protocol"), ("detail", "detail"), ("relations", "relations")):
+        payload = _fixture(filename)
+        payload["code"] = published_code
+        server.serve(stage, payload)
+    server.serve("inputs", {**_fixture("inputs"), "code": published_code})
+    outputs = {**_fixture("outputs"), "code": published_code}
+    for field in outputs["fields"]:
+        field["ordinal"] -= 1
+    server.serve("outputs", outputs)
+
+    metadata = _discover(server, resolver, tmp_path)
+    entry = VersionManifest(tmp_path / "manifest.json").entry(NS, SRC, published_code)
+    assert entry is not None
+    assert entry["viewId"] == CODE
+    assert entry["code"] == metadata.tables[0].name == published_code
+    assert [column["ordinal"] for column in entry["columns"]] == list(range(40))
+    assert sum(column["role"] == "metric" for column in entry["columns"]) == 1
+    assert metadata.tables[0].foreign_keys == []
+
+
+@pytest.mark.parametrize("ordinal", [True, -1, 2, 10**9])
+def test_invalid_or_duplicate_ordinal_is_refused(
+    ordinal: int, server: Any, resolver: CountingResolver, tmp_path: Path
+) -> None:
+    outputs = _fixture("outputs")
+    outputs["fields"][0]["ordinal"] = ordinal
+    server.serve("outputs", outputs)
+    with pytest.raises(SdmContractError) as excinfo:
+        _discover(server, resolver, tmp_path)
+    assert excinfo.value.stage == "outputs"

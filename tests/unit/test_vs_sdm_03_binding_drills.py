@@ -81,6 +81,7 @@ class PublishedRun:
     manifest: Any
     inducer: Any
     candidate: Any
+    snapshot: Any
 
     def __init__(self, **kwargs: Any) -> None:
         for name, value in kwargs.items():
@@ -131,6 +132,7 @@ def _publish_once(stack: Any, tmp_path: Any) -> PublishedRun:
         inducer=inducer,
         deployer=domain,
         manifest=manifest,
+        snapshot=harness.discovery_snapshot(tmp_path / "manifest.json"),
     )
     return PublishedRun(
         _stack=stack,
@@ -140,6 +142,7 @@ def _publish_once(stack: Any, tmp_path: Any) -> PublishedRun:
         manifest=manifest,
         inducer=inducer,
         candidate=candidate,
+        snapshot=harness.discovery_snapshot(tmp_path / "manifest.json"),
     )
 
 
@@ -156,6 +159,7 @@ def _publish(run: PublishedRun, evidence: Any) -> Any:
         inducer=run.inducer,
         deployer=run.domain,
         manifest=run.manifest,
+        snapshot=run.snapshot,
     )
 
 
@@ -202,6 +206,7 @@ def test_an_unavailable_catalog_stops_the_publish_and_changes_nothing(
                 inducer=inducer,
                 deployer=domain,
                 manifest=manifest,
+                snapshot=harness.discovery_snapshot(tmp_path / "manifest.json"),
             )
         assert inducer.proposals == {}
         assert domain.current_release() == "seed-baseline"
@@ -239,6 +244,7 @@ def test_a_pending_key_change_blocks_republish(tmp_path: Any, monkeypatch: pytes
                 inducer=inducer,
                 deployer=domain,
                 manifest=manifest,
+                snapshot=harness.discovery_snapshot(tmp_path / "manifest.json"),
             )
         assert inducer.proposals == {}
         assert domain.current_release() == "seed-baseline"

@@ -308,11 +308,13 @@ class BindingWorkflow:
         inducer: Any,
         deployer: Any,
         manifest: Any,
+        snapshot: Mapping[str, Any],
     ) -> Any:
         """Run the publish chain over the APPROVED catalog; record only on success.
 
         Re-reads the approved projection and re-checks the candidate (visible
-        keys, unchanged pair, manifest version), induces — or reuses a
+        keys, unchanged pair, manifest version), binds the publish to the exact
+        discovery snapshot the scan produced, induces — or reuses a
         structurally identical proposal, which does NOT skip the checks — then
         verifies the R2RML subject template, the subject cardinality against
         the evidence, and the property mappings, deploys the candidate release
@@ -337,6 +339,15 @@ class BindingWorkflow:
         approved = approved_table(catalog, table_name)
         verify_candidate_binding(
             evidence, approved, manifest_candidate=manifest.candidate(namespace_id, source_id, code)
+        )
+        # The recorded approval must cite the exact discovery snapshot; the
+        # manifest version gate above already refuses cross-version republish,
+        # so these reference gates guard the same-version path.
+        _verify_snapshot_binding(
+            snapshot,
+            approved=approved,
+            evidence=evidence,
+            manifest_candidate=manifest.candidate(namespace_id, source_id, code),
         )
         artifacts = inducer.induce(catalog=catalog, ontology_prefix=ontology_prefix, code=code)
 
@@ -397,6 +408,7 @@ class BindingWorkflow:
                 "subjectTemplate": candidate.subject_template,
                 "approvedColumns": list(candidate.approved_columns),
                 "release": candidate.release,
+                "discoveryDigest": str(snapshot["contractDigest"]),
             }
         )
         return candidate
@@ -410,3 +422,56 @@ def _registered(table_id: str, table: Mapping[str, Any], foreign_keys: tuple[dic
         primary_key_source=pk.get("source"),
         foreign_keys=foreign_keys,
     )
+
+
+def _verify_snapshot_binding(
+    snapshot: Mapping[str, Any],
+    *,
+    approved: Any,
+    evidence: KeyEvidence,
+    manifest_candidate: Mapping[str, Any] | None,
+) -> str:
+    """Bind the publish to the exact discovery snapshot the scan produced.
+
+    The snapshot must name the published version and granularity the evidence
+    was verified against, its public columns must all survive into the
+    approved projection (a renamed, retyped or dropped field is a contract
+    change that needs its own review), and a recorded candidate from a
+    DIFFERENT snapshot of the same version cannot inherit its approval — the
+    new contract must be rescanned and re-reviewed. Returns the digest the
+    candidate will cite.
+    """
+    digest = str(snapshot.get("contractDigest", ""))
+    if not digest:
+        raise BindingRefused(
+            "discovery snapshot carries no contract digest",
+            ["a publish must cite the exact immutable snapshot the scan recorded"],
+        )
+    if str(snapshot.get("publishedVersion", "")) != evidence.model_version:
+        raise BindingRefused(
+            "key evidence does not match the discovery snapshot's published version",
+            [f"snapshot holds {snapshot.get('publishedVersion')!r}, evidence verified {evidence.model_version!r}"],
+        )
+    if snapshot.get("granularity") and evidence.granularity != str(snapshot["granularity"]):
+        raise BindingRefused(
+            "key evidence does not match the discovery snapshot's granularity",
+            [f"snapshot holds {snapshot['granularity']!r}, evidence verified {evidence.granularity!r}"],
+        )
+    snapshot_columns = [str(column.get("name", "")) for column in snapshot.get("columns") or ()]
+    missing = [column for column in snapshot_columns if column not in approved.columns]
+    if missing:
+        raise BindingRefused(
+            "approved projection does not match the discovery snapshot",
+            [f"{column} left the approved projection since the scan" for column in missing],
+        )
+    if manifest_candidate is not None and str(manifest_candidate.get("modelVersion", "")) == evidence.model_version:
+        recorded_digest = str(manifest_candidate.get("discoveryDigest", ""))
+        if recorded_digest and recorded_digest != digest:
+            raise BindingRefused(
+                "recorded approval references a different discovery snapshot",
+                [
+                    "the same model version changed checksum, columns or relations; "
+                    "rescan and re-review the new contract before publishing"
+                ],
+            )
+    return digest

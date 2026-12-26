@@ -23,12 +23,9 @@ raise :class:`~sdm_connector.api_client.SdmApiError`. Both share the
 
 from __future__ import annotations
 
-import json
-import urllib.error
 import urllib.parse
-import urllib.request
 
-from sdm_connector.api_client import DEFAULT_TIMEOUT_SECONDS, SdmApiError, SdmContractError
+from sdm_connector.api_client import DEFAULT_TIMEOUT_SECONDS, SdmContractError, read_sdm_json
 
 
 class SdmQueryError(SdmContractError):
@@ -47,7 +44,14 @@ class SdmQueryError(SdmContractError):
 class SdmQueryClient:
     """Read one authorized page per call from the approved model's query path."""
 
-    def __init__(self, endpoint: str, *, bearer: str, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self,
+        endpoint: str,
+        *,
+        bearer: str = "",
+        api_key: str = "",
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    ) -> None:
         """Bind the connector's endpoint URL and the query credential header.
 
         The bearer value is resolved by the assembly from the *query*
@@ -55,7 +59,9 @@ class SdmQueryClient:
         resolves or holds a metadata credential.
         """
         self._endpoint = endpoint.rstrip("/")
-        self._bearer = bearer
+        if bool(bearer) == bool(api_key):
+            raise SdmQueryError("query-auth", "configure exactly one query credential")
+        self._headers = {"Authorization": bearer} if bearer else {"X-API-Key": api_key}
         self._timeout = timeout
 
     def read_page(
@@ -74,19 +80,11 @@ class SdmQueryClient:
             SdmQueryError: the body is not the published page envelope.
         """
         params = urllib.parse.urlencode({"page": page, "page_size": page_size, "sort": sort, "batch": batch})
-        url = f"{self._endpoint}{query_path}?{params}"
-        request = urllib.request.Request(
-            url,
-            headers={"Authorization": self._bearer, "Accept": "application/json"},
-            method="GET",
+        if "?" in query_path or "#" in query_path:
+            raise SdmQueryError("query-path", "the approved query endpoint must be a path")
+        payload = read_sdm_json(
+            self._endpoint, f"{query_path}?{params}", "query", headers=self._headers, timeout=self._timeout
         )
-        try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raise SdmApiError("query", exc.code, _safe_body(exc)) from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
-            raise SdmApiError("query", 0, str(exc)) from exc
         if not isinstance(payload, dict):
             raise SdmQueryError("query-shape", "query response is not a JSON object")
         for key in ("version", "rows"):
@@ -96,12 +94,3 @@ class SdmQueryClient:
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise SdmQueryError("query-shape", "query response rows must be a list of objects")
         return payload
-
-
-def _safe_body(exc: urllib.error.HTTPError) -> str:
-    """The error body's first line, capped — never logged or stored in full."""
-    try:
-        text = exc.read().decode("utf-8", errors="replace")
-    except Exception:  # noqa: BLE001 — the body is diagnostic only
-        return ""
-    return text.strip().splitlines()[0][:200] if text.strip() else ""

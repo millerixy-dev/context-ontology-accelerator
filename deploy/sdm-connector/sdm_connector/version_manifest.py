@@ -15,16 +15,36 @@ manifest instead of re-deriving the contract.
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
 import os
+import tempfile
 import threading
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+_DIGEST_EXCLUDED_FIELDS = frozenset({"upstream", "recordedAt", "manifestKey", "contractDigest"})
+
 
 class ManifestPathError(RuntimeError):
     """The manifest file cannot be used (directory missing or not writable)."""
+
+
+def contract_digest(entry: Mapping[str, Any]) -> str:
+    """The canonical digest of one discovery entry's contract surface.
+
+    Credential values, business rows, collection timestamps and lineage never
+    take part: two scans of the same published contract produce the same
+    digest, and any checksum, column, relation or query-protocol change
+    produces a different one — the approval reference 03 records and 04
+    re-checks.
+    """
+    contract = {k: v for k, v in entry.items() if k not in _DIGEST_EXCLUDED_FIELDS}
+    canonical = json.dumps(contract, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class VersionManifest:
@@ -49,18 +69,40 @@ class VersionManifest:
                 cannot be written fails the scan instead of degrading silently.
         """
         key = f"{entry['namespaceId']}/{entry['sourceId']}/{entry['code']}"
-        stored = {"manifestKey": key, "recordedAt": datetime.now(UTC).isoformat(), **entry}
-        with self._lock:
-            data = self._read_unlocked()
-            data.setdefault("entries", {})[key] = stored
-            try:
-                self._path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = self._path.with_suffix(self._path.suffix + ".tmp")
-                tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-                tmp.replace(self._path)
-            except OSError as exc:
-                raise ManifestPathError(f"cannot write version manifest {self._path}: {exc}") from exc
+        digest = contract_digest(entry)
+        stored = {"manifestKey": key, "recordedAt": datetime.now(UTC).isoformat(), **entry, "contractDigest": digest}
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            with self._lock, self._path.with_suffix(self._path.suffix + ".lock").open("a") as lock_file:
+                fcntl.flock(lock_file, fcntl.LOCK_EX)
+                data = self._read_unlocked()
+                snapshots = data.setdefault("snapshots", {})
+                snapshots.setdefault(digest, stored)
+                data.setdefault("entries", {})[key] = stored
+                temp_name = ""
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        mode="w", encoding="utf-8", dir=self._path.parent, delete=False
+                    ) as temp:
+                        temp_name = temp.name
+                        json.dump(data, temp, ensure_ascii=False, indent=2)
+                        temp.flush()
+                        os.fsync(temp.fileno())
+                    os.replace(temp_name, self._path)
+                finally:
+                    if temp_name and os.path.exists(temp_name):
+                        os.unlink(temp_name)
+        except OSError as exc:
+            raise ManifestPathError(f"cannot write version manifest {self._path}: {exc}") from exc
         return stored
+
+    def snapshot(self, namespace_id: str, source_id: str, code: str, digest: str) -> dict[str, Any] | None:
+        """Return an immutable snapshot only for its original model scope."""
+        with self._lock:
+            entry = self._read_unlocked().get("snapshots", {}).get(digest)
+        if entry is None or entry.get("manifestKey") != f"{namespace_id}/{source_id}/{code}":
+            return None
+        return entry
 
     def entry(self, namespace_id: str, source_id: str, code: str) -> dict[str, Any] | None:
         """The recorded entry for a (domain, source, model) triple, or ``None``."""

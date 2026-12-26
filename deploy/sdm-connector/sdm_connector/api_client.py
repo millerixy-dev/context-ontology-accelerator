@@ -17,7 +17,9 @@ Every failure carries the stage it came from (``api-protocol`` / ``detail`` /
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
+import urllib.parse
 import urllib.request
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
@@ -51,6 +53,47 @@ class SdmApiError(SdmContractError):
         self.status = status
 
 
+class _RejectRedirect(urllib.request.HTTPRedirectHandler):
+    """Keep credentials on the original SDM endpoint."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        return None
+
+
+def read_sdm_json(endpoint: str, path: str, stage: str, *, headers: dict[str, str], timeout: float) -> object:
+    """Read an SDM path on the configured HTTP origin without following redirects."""
+    base = urllib.parse.urlsplit(endpoint)
+    target = urllib.parse.urlsplit(path)
+    if (
+        base.scheme not in ("http", "https")
+        or not base.hostname
+        or base.username is not None
+        or base.query
+        or base.fragment
+        or target.scheme
+        or target.netloc
+        or target.fragment
+        or not re.fullmatch(r"/[A-Za-z0-9._~/-]+", target.path)
+        or "//" in target.path
+        or {".", ".."} & set(target.path.split("/"))
+        or any(ord(character) < 32 or character == " " for character in path)
+    ):
+        raise SdmContractError(stage, "endpoint or request path is outside the allowed SDM URL format")
+
+    request = urllib.request.Request(
+        endpoint + path,
+        headers={"Accept": "application/json", **headers},
+        method="GET",
+    )
+    try:
+        with urllib.request.build_opener(_RejectRedirect()).open(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise SdmApiError(stage, exc.code, "SDM rejected the request") from None
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        raise SdmApiError(stage, 0, "SDM transport or response decoding failed") from None
+
+
 class SdmApiClient:
     """Issue authenticated GETs against one SDM deployment's metadata API."""
 
@@ -71,19 +114,9 @@ class SdmApiClient:
         Raises:
             SdmApiError: any HTTP or transport failure, naming ``stage``.
         """
-        url = f"{self._endpoint}{path}"
-        request = urllib.request.Request(
-            url,
-            headers={"Authorization": self._bearer, "Accept": "application/json"},
-            method="GET",
+        return read_sdm_json(
+            self._endpoint, path, stage, headers={"Authorization": self._bearer}, timeout=self._timeout
         )
-        try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raise SdmApiError(stage, exc.code, _safe_body(exc)) from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
-            raise SdmApiError(stage, 0, str(exc)) from exc
 
     def api_protocol(self, view_id: str) -> object:
         """The published API protocol document for ``view_id``."""
@@ -116,12 +149,3 @@ class SdmApiClient:
             return self.request(f"/v1/console/views/{view_id}/dag", "dag")
         except SdmApiError:
             return None
-
-
-def _safe_body(exc: urllib.error.HTTPError) -> str:
-    """The error body's first line, capped — never logged or stored in full."""
-    try:
-        text = exc.read().decode("utf-8", errors="replace")
-    except Exception:  # noqa: BLE001 — the body is diagnostic only
-        return ""
-    return text.strip().splitlines()[0][:200] if text.strip() else ""

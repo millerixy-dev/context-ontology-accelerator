@@ -5,7 +5,8 @@
 One JSON file (``SDM_BINDING_MANIFEST``) records, per
 ``(namespace, source, model code)``, the candidate a verified binding produced:
 the approved primary key and relations, the model version they were verified
-against, the induction proposal identity (id + structural fingerprint), the
+against, the discovery contract digest that snapshot the approval cites, the
+induction proposal identity (id + structural fingerprint), the
 ontology prefix and subject template, the approved columns the mapping was
 checked against, and the candidate release that was deployed but NOT activated.
 
@@ -43,6 +44,7 @@ REQUIRED_CANDIDATE_FIELDS = (
     "subjectTemplate",
     "approvedColumns",
     "release",
+    "discoveryDigest",
 )
 
 

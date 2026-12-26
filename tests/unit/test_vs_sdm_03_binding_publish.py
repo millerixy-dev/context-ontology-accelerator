@@ -135,6 +135,7 @@ def published(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
         inducer = harness.InProcessInducer()
         reader = harness.ApprovedCatalogReader(stack)
         reads_before_publish = stack.server.served_paths()
+        snapshot = harness.discovery_snapshot(tmp_path / "manifest.json")
 
         candidate = workflow.publish_candidate(
             namespace_id=NS,
@@ -148,6 +149,7 @@ def published(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
             inducer=inducer,
             deployer=domain,
             manifest=manifest,
+            snapshot=snapshot,
         )
         yield Published(
             stack=stack,
@@ -157,6 +159,7 @@ def published(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
             manifest=manifest,
             inducer=inducer,
             reader=reader,
+            snapshot=snapshot,
             candidate=candidate,
             reads_before_publish=reads_before_publish,
         )
@@ -249,6 +252,7 @@ def test_a_structurally_identical_proposal_is_reused_with_all_gates_run(publishe
         inducer=published.inducer,
         deployer=published.domain,
         manifest=published.manifest,
+        snapshot=published.snapshot,
     )
     assert second.reused is True
     assert second.proposal_id == first.proposal_id
@@ -287,6 +291,7 @@ def test_a_recorded_version_drift_refuses_before_induction_or_deployment(
                 "subjectTemplate": _expected_template(),
                 "approvedColumns": list(VISIBLE_COLUMNS),
                 "release": f"{CODE}-v2",
+                "discoveryDigest": "d" * 64,
             }
         )
         inducer = harness.InProcessInducer()
@@ -303,6 +308,7 @@ def test_a_recorded_version_drift_refuses_before_induction_or_deployment(
                 inducer=inducer,
                 deployer=domain,
                 manifest=manifest,
+                snapshot=harness.discovery_snapshot(tmp_path / "manifest.json"),
             )
         assert inducer.proposals == {}  # induction never ran
         assert domain.current_release() == "seed-baseline"  # deployment untouched

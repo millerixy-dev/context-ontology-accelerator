@@ -3,7 +3,7 @@
 
 """SdmMetadataConnector — the SDM contract to native ``DiscoveredMetadata`` adapter (VS-SDM-02).
 
-One whitelisted model code maps to one logical table. For each model the
+One whitelisted console view ID maps to one logical table. For each model the
 adapter reads the published contract (protocol + detail + exposed outputs +
 inputs + relations, DAG optional), verifies the three identity-bearing
 documents agree (view id, code, published version, checksum — a disagreement
@@ -79,7 +79,7 @@ class SdmMetadataConnector:
         """Discover every whitelisted model the table filters leave in scope.
 
         Args:
-            model_codes: the trusted binding's model whitelist. Empty means the
+            model_codes: the trusted binding's console view ID whitelist. Empty means the
                 deployer declared no model scope, which refuses the scan: a
                 connector without a declared model scope must not discover
                 whatever the platform happens to publish.
@@ -137,8 +137,10 @@ class SdmMetadataConnector:
         _verify_identity(code, protocol, detail)
 
         outputs = _as_dict(self._client.outputs(code), "outputs", code)
+        _check_response_identity(code, protocol, outputs, "outputs")
         fields = _output_fields(code, outputs)
         inputs = _as_dict(self._client.inputs(code), "inputs", code)
+        _check_response_identity(code, protocol, inputs, "inputs")
         fixed_inputs, unbound_required = _split_inputs(code, inputs)
         if unbound_required:
             names = ", ".join(sorted(unbound_required))
@@ -154,6 +156,10 @@ class SdmMetadataConnector:
 
         dag = self._client.dag(code)
         upstream = _dag_upstream_summary(dag)
+        current_protocol = _as_dict(self._client.api_protocol(code), "api-protocol", code)
+        _verify_identity(code, current_protocol, detail)
+        if current_protocol.get("apiProtocol") != protocol.get("apiProtocol"):
+            raise SdmContractError("api-protocol", f"model {code}: query declaration changed during discovery")
 
         hidden = [field["name"] for field in fields if not field.get("exposed", False)]
         exposed = [field for field in fields if field.get("exposed", False)]
@@ -185,8 +191,10 @@ class SdmMetadataConnector:
                 "namespaceId": namespace_id,
                 "sourceId": source_id,
                 "modelId": str(detail.get("modelId", "")),
-                "code": code,
+                "viewId": code,
+                "code": str(protocol["code"]),
                 "publishedVersion": str(protocol["publishedVersion"]),
+                "queryProtocol": protocol.get("apiProtocol"),
                 "checksum": str(protocol.get("checksum", "")),
                 "table": table.name,
                 "granularity": str(detail.get("granularity", "")),
@@ -254,15 +262,26 @@ def _verify_identity(code: str, protocol: dict[str, Any], detail: dict[str, Any]
                 f"model {code}: {key} disagrees between api-protocol ({left!r}) and detail ({right!r}); "
                 "refusing a mixed-version scan",
             )
-    if str(protocol["code"]) != code:
+    if str(protocol["viewId"]) != code:
         raise SdmContractError(
             "identity",
-            f"model {code}: the published contract carries code {protocol['code']!r}; the registry whitelist "
-            "and the published contract must name the same model",
+            f"model {code}: published viewId does not match the trusted registry",
         )
     logical_table = _require(detail, "logicalTable", "detail", code)
-    if not str(logical_table).strip():
+    published_code = protocol["code"]
+    if not isinstance(published_code, str) or not published_code.strip():
+        raise SdmContractError("identity", f"model {code}: invalid published code")
+    if not isinstance(logical_table, str) or not logical_table.strip():
         raise SdmContractError("detail", f"model {code}: logicalTable is empty")
+    if published_code != code and logical_table != published_code:
+        raise SdmContractError("identity", f"model {code}: logical table does not match the published code")
+
+
+def _check_response_identity(view_id: str, protocol: dict[str, Any], response: dict[str, Any], stage: str) -> None:
+    """Verify any release identity fields echoed by a subordinate resource."""
+    for key in ("viewId", "code", "checksum", "publishedVersion"):
+        if key in response and str(response[key]) != str(protocol[key]):
+            raise SdmContractError(stage, f"model {view_id}: {stage} disagrees on {key}")
 
 
 def _verify_relations_version(code: str, protocol: dict[str, Any], relations: dict[str, Any]) -> None:
@@ -271,6 +290,9 @@ def _verify_relations_version(code: str, protocol: dict[str, Any], relations: di
     The relation summary is the third identity-bearing read; a version that
     lags or leads the protocol's is a mixed-version conflict.
     """
+    for key in ("viewId", "code", "checksum"):
+        if key in relations and relations[key] != protocol[key]:
+            raise SdmContractError("relations", f"model {code}: relations disagree on {key}")
     version = _require(relations, "publishedVersion", "relations", code)
     if str(version) != str(protocol["publishedVersion"]):
         raise SdmContractError(
@@ -283,7 +305,7 @@ def _verify_relations_version(code: str, protocol: dict[str, Any], relations: di
 def _output_fields(code: str, outputs: dict[str, Any]) -> list[dict[str, Any]]:
     """Validate and return the public field list, in published ordinal order.
 
-    Ordinals must be contiguous from 1 and unique (they define the logical
+    Ordinals must be contiguous from 0 or 1 and unique (they define the logical
     table's column order, which the steward reviews and SDM-04 replays);
     roles must be ``attribute`` or ``metric``.
     """
@@ -291,14 +313,15 @@ def _output_fields(code: str, outputs: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(fields, list) or not fields:
         raise SdmContractError("outputs", f"model {code}: outputs response carries no fields")
     seen_ordinals: set[int] = set()
+    seen_names: set[str] = set()
     for field in fields:
         if not isinstance(field, dict):
             raise SdmContractError("outputs", f"model {code}: outputs entry is not an object")
         for key in ("ordinal", "name", "role", "dataType"):
             _require(field, key, "outputs", code)
         ordinal = field["ordinal"]
-        if not isinstance(ordinal, int) or ordinal < 1:
-            raise SdmContractError("outputs", f"model {code}: ordinal {ordinal!r} is not a positive integer")
+        if not isinstance(ordinal, int) or isinstance(ordinal, bool) or ordinal < 0:
+            raise SdmContractError("outputs", f"model {code}: invalid ordinal")
         if ordinal in seen_ordinals:
             raise SdmContractError("outputs", f"model {code}: duplicate ordinal {ordinal}")
         seen_ordinals.add(ordinal)
@@ -306,11 +329,16 @@ def _output_fields(code: str, outputs: dict[str, Any]) -> list[dict[str, Any]]:
             raise SdmContractError(
                 "outputs", f"model {code}: field {field['name']!r} has unknown role {field['role']!r}"
             )
-        if not str(field["dataType"]).strip():
+        name = field["name"]
+        if not isinstance(name, str) or not name.strip() or name.casefold() in seen_names:
+            raise SdmContractError("outputs", f"model {code}: invalid or duplicate output name")
+        seen_names.add(name.casefold())
+        if not isinstance(field["dataType"], str) or not field["dataType"].strip():
             raise SdmContractError("outputs", f"model {code}: field {field['name']!r} carries no declared type")
-    missing = sorted(set(range(1, max(seen_ordinals) + 1)) - seen_ordinals)
-    if missing:
-        raise SdmContractError("outputs", f"model {code}: ordinal gap at {missing}; public fields must be contiguous")
+    first_ordinal = 0 if 0 in seen_ordinals else 1
+    if max(seen_ordinals) != first_ordinal + len(seen_ordinals) - 1:
+        missing = next(i for i in range(first_ordinal, first_ordinal + len(seen_ordinals)) if i not in seen_ordinals)
+        raise SdmContractError("outputs", f"model {code}: ordinal gap at {missing}; fields must be contiguous")
     return sorted(fields, key=lambda field: field["ordinal"])
 
 
