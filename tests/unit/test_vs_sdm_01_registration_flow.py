@@ -67,6 +67,11 @@ from sdm_connector.registry import ConnectorRegistry  # noqa: E402
 # sources_handler opens the sources_handler ↔ database_routes import cycle and must
 # start first; importlib keeps that order explicit where import sorting cannot.
 sources_handler = importlib.import_module("coa_sources.api.sources_handler")
+# An earlier-collected module (test_graph_source_entry_points) may have imported
+# sources_handler before this module set its env vars; the handler captures table
+# names at import, so reload in place when the captured env is stale.
+if os.environ["NAMESPACES_TABLE"] != sources_handler._NAMESPACES_TABLE:
+    importlib.reload(sources_handler)
 database_routes = importlib.import_module("coa_sources.api.database_routes")
 
 ARN = "arn:aws:lambda:us-east-1:000000000000:function:sdm-gz"
