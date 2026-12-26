@@ -1,0 +1,97 @@
+# VS-SDM-01 自托管 SDM 连接器登记（connector registry & namespace binding）
+
+`openspec/changes/vs-sdm-01-connector-registry` 的部署物：独立源登记入口（`sdm_connector.entry`）+ Lambda/Athena 管理兼容端点。设计见 [design.md](../../openspec/changes/vs-sdm-01-connector-registry/design.md)，总体实施规划见 [COA 自托管 SDM 连接器](../../docs/architecture/coa-sdm-self-hosted-connector.md)。
+
+## 组成
+
+| 进程 | 入口 | 端口 | 职责 |
+|---|---|---|---|
+| SDM 源登记入口 | `python -m sdm_connector.entry`（在 `deploy/sdm-connector/` 下） | `API_ENTRY_PORT`（默认 `8337`，与原装配入口错开时用 `API_ENTRY_HOST`/`API_ENTRY_PORT` 指定） | 只装配 `SdmSourceRoutes` 路由组：原生鉴权 → `BindingGuard` 受信绑定检查 → 原生 sources handler |
+| 管理兼容端点 | 同一进程内 `SdmManagementEndpoint` | `SDM_MANAGEMENT_HOST:SDM_MANAGEMENT_PORT`（默认 `127.0.0.1:8343`） | 只服务 `ListTags` 与 `Get/Create/DeleteDataCatalog`，供原生 create/delete 流程的 SDK 客户端解析 |
+
+普通源（JDBC、Glue、文档等）不经此进程，继续走未修改的原装配入口 `deploy/vs-onto-engine-local/api_entry.py`。
+
+## 信任边界
+
+- 受信决定只来自部署侧的注册表文件（`SDM_CONNECTOR_REGISTRY`），请求本身永远不能扩大绑定：namespace、ARN、database、模型范围与表范围全部以注册表为准。
+- 注册表只保存凭据**引用**（`metadataCredentialRef`/`queryCredentialRef`），不保存密钥值；源记录、公开响应和日志同样不含密钥。
+- 管理端点的目录归属索引由可信源记录与派生目录名构建：登记一个目录必须存在派生自 `sourceId` 的源行，且该行记录的 ARN 在注册表内；否则拒绝。删除目录从不查注册表——绑定撤销后清理仍可用。
+- 启动即拒绝回退云端：`AWS_ENDPOINT_URL_LAMBDA` 与 `AWS_ENDPOINT_URL_ATHENA` 缺失时进程拒绝启动，原生 SDK 客户端在本机永远不会解析到 AWS 默认端点。
+- 绑定撤销（从注册表移除）后：新登记与配置更新被拒；已登记源的读取与重扫被后续切片复核；删除清理不受影响。
+
+## 环境变量
+
+必填（缺失即拒绝启动）：
+
+| 变量 | 用途 |
+|---|---|
+| `SDM_CONNECTOR_REGISTRY` | 受信注册表 JSON 路径，启动时一次性完整校验 |
+| `AWS_ENDPOINT_URL_LAMBDA` | 原生 ListTags 客户端指向管理端点 |
+| `AWS_ENDPOINT_URL_ATHENA` | 原生 Get/Create/DeleteDataCatalog 客户端指向管理端点 |
+| `ONTOLOGY_ENGINE_ENDPOINT` / `JWKS_ISSUER` | 原生 authorizer 装配所需 |
+| `AWS_REGION` | 区域；注册表 ARN 区域必须与之一致 |
+| `RESOURCE_PREFIX` | 目录名派生前缀（如 `coa-local`） |
+| `ALLOWED_ORIGIN` | 响应 CORS 头 |
+| `SOURCES_TABLE` / `SOURCE_SCAN_JOBS_TABLE` / `NAMESPACES_TABLE` / `IDEMPOTENCY_TABLE` / `BUCKET_NAME` | 原生 sources 流程的表与桶 |
+| `RESOURCE_ROLE_MAPPINGS_TABLE_NAME` / `ROLES_TABLE_NAME` / `NAMESPACES_TABLE_NAME` | 原生 authorizer 表 |
+
+可选：
+
+| 变量 | 默认 | 用途 |
+|---|---|---|
+| `SDM_CONNECTOR_CATALOGS_TABLE` | `vs-sdm-connector-catalogs` | 管理端点的目录归属存储 |
+| `SDM_MANAGEMENT_HOST` / `SDM_MANAGEMENT_PORT` | `127.0.0.1` / `8343` | 管理端点监听地址 |
+| `API_ENTRY_HOST` / `API_ENTRY_PORT` | `127.0.0.1` / `8337` | 登记入口监听地址（沿用 `api_entry`） |
+| `AWS_ENDPOINT_URL_DYNAMODB` | — | 本机 DynamoDB 兼容服务时，管理端点与原生流程共用 |
+| `SOURCE_SCAN_JOBS_TABLE` 隔离 | — | 扫描任务只落这张表；通用 worker 的表在 02 上线前不得指向它 |
+
+## 注册表文件
+
+```json
+{"connectors": {"sdm-gz": {
+  "type": "sdm",
+  "arn": "arn:aws:lambda:us-east-1:000000000000:function:sdm-gz",
+  "endpoint": "https://sdm.example.cn",
+  "database": "sdm_gz",
+  "namespaces": ["<namespace-uuid>"],
+  "metadataCredentialRef": "sdm-metadata",
+  "queryCredentialRef": "sdm-query",
+  "models": ["S00017H"],
+  "tables": ["item_material_requirement"]}}}
+```
+
+- `arn` 必须是完整 Lambda 函数 ARN 且区域等于 `AWS_REGION`；`namespaces` 非空且为规范 UUID；`models`/`tables` 可省略（省略 `tables` 表示不检查表范围）。任一项缺陷在启动时整体拒绝，不做部分降级。
+- 修改注册表需重启进程（启动时读取一次）。收紧范围（移除 namespace、收窄 tables）即对后续请求生效的撤销。
+
+## 启停顺序
+
+**启动**
+
+1. 先备好注册表文件与本机 DynamoDB 兼容服务及所需表（sources、scan-jobs、namespaces、idempotency、catalogs）。
+2. 启动管理端点所在进程（即 `sdm_connector.entry`，端点在入口内先于 HTTP 服务启动）。
+3. 确认日志 `sdm_entry_listening` 中 `connectors=N` 与预期一致，再放开流量。
+
+**停止 / 回退**
+
+1. 停止新登记流量（回退第一步：不让新请求进入）。
+2. 停进程。目录与源记录保留——源记录是目录归属的唯一句柄，先删记录会孤儿化目录。
+3. 需要彻底下线时按补偿步骤逐源清理，再撤表。
+
+## 补偿步骤
+
+| 情形 | 现象 | 处置 |
+|---|---|---|
+| 创建成功但回包丢失 | 调用方未知 `sourceId` | 用同一 `clientToken` 重放；幂等层返回同一结果。或按派生目录名反查（`<净化前缀>ds_<sourceId 哈希前 16 位>`，见 [glue_connection_provisioner.py#L200](../../packages/sources/src/coa_sources/database/connectors/glue_connection_provisioner.py#L200)） |
+| 目录登记冲突（500 `Failed to register the Athena data catalog`） | 派生名已被他人占用 | 原生只补偿本次资源：源行已回滚、外部目录原样保留。排查归属后重试（同 `clientToken` 允许重试） |
+| 扫描任务误入隔离表之外的表 | 通用 worker 可能误领 | 01 验收期间以 `SOURCE_SCAN_JOBS_TABLE` 隔离为准；误写行手工删除 |
+| 注册表撤销后需下线源 | DELETE 仍可用（清理不查注册表） | 正常 `DELETE /namespaces/{ns}/sources/{id}`：先删目录，再删行；目录删除失败时整次删除 500、可重试 |
+| 目录删除失败但源行已删 | 行是归属唯一句柄 | 原生顺序保证行后删；若出现该状态，以 catalog 归属存储（`SDM_CONNECTOR_CATALOGS_TABLE`）核对后手工 `DeleteDataCatalog` |
+
+## 证据留存（禁止 AWS 出网环境）
+
+验收在无 AWS 出网的本机进行，管理调用与绑定证据按以下口径留存：
+
+- 进程日志：`sdm_entry_listening`（登记数）、`athena_data_catalog_registered`（目录、参数键）、`database_source_created`（源与 namespace）。脱敏字段以结构化日志为准，不含 ARN 账号与凭据。
+- 注册表文件快照与启动校验结果：登记了哪些 ARN/namespace/database，缺陷拒绝样例。
+- 管理端点侧证据：归属索引拒绝样例（无源行、未受信 ARN）、并发创建仅一胜者、重复登记幂等、撤销后删除不受注册表影响。
+- 以上证据均可在 `tests/unit/test_vs_sdm_01_connector_registry.py`、`test_vs_sdm_01_management_endpoint.py`、`test_vs_sdm_01_registration_flow.py` 中复现：三个文件分别覆盖受信登记与路由装配、管理端点线缆协议、原生创建/更新/删除流程（moto 模拟 AWS 后端，全程无出网）。
