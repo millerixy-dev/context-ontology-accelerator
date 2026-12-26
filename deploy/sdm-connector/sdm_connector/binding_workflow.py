@@ -28,25 +28,10 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sdm_connector.binding_evidence import KeyEvidence
+from sdm_connector.binding_evidence import BindingRefused, KeyEvidence
 
 _PATCH_KEYS_RESOURCE = "/namespaces/{namespaceId}/sources/{sourceId}/tables/{tableId}/keys"
 _GET_TABLE_RESOURCE = "/namespaces/{namespaceId}/sources/{sourceId}/tables/{tableId}"
-
-
-class BindingRefused(Exception):
-    """The binding workflow stops and the candidate stays pending.
-
-    ``details`` carries one entry per refused item (reasons from the evidence
-    check, pending relations, or the native error), so a steward sees every
-    blocker in one place.
-    """
-
-    def __init__(self, reason: str, details: Sequence[str] = ()) -> None:
-        """Carry the refusal reason and its per-item details."""
-        self.reason = reason
-        self.details = tuple(details)
-        super().__init__(reason if not self.details else f"{reason}: {'; '.join(self.details)}")
 
 
 def primary_key_patch_body(candidate: Sequence[str]) -> dict[str, Any]:
@@ -308,6 +293,113 @@ class BindingWorkflow:
                 [f"expected {list(expected)}, read back {list(stored)}"],
             )
         return _registered(table_id, table, _fk_entries(table))
+
+    def publish_candidate(
+        self,
+        *,
+        namespace_id: str,
+        source_id: str,
+        code: str,
+        table_name: str,
+        evidence: KeyEvidence,
+        rows: Sequence[Mapping[str, Any]],
+        ontology_prefix: str,
+        catalog_reader: Any,
+        inducer: Any,
+        deployer: Any,
+        manifest: Any,
+    ) -> Any:
+        """Run the publish chain over the APPROVED catalog; record only on success.
+
+        Re-reads the approved projection and re-checks the candidate (visible
+        keys, unchanged pair, manifest version), induces — or reuses a
+        structurally identical proposal, which does NOT skip the checks — then
+        verifies the R2RML subject template, the subject cardinality against
+        the evidence, and the property mappings, deploys the candidate release
+        WITHOUT activating it, and only then conditionally records the
+        manifest entry. Every refusal leaves the current deployment and the
+        manifest untouched.
+        """
+        from rdflib import Graph
+
+        from sdm_connector.binding_candidate import (  # noqa: PLC0415 — avoids an import cycle
+            BindingCandidate,
+            approved_table,
+            extract_subject_template,
+            mint_subjects,
+            verify_business_properties,
+            verify_candidate_binding,
+            verify_subject_minting,
+            verify_subject_template,
+        )
+
+        catalog = catalog_reader.read_approved(namespace_id=namespace_id, source_id=source_id)
+        approved = approved_table(catalog, table_name)
+        verify_candidate_binding(
+            evidence, approved, manifest_candidate=manifest.candidate(namespace_id, source_id, code)
+        )
+        artifacts = inducer.induce(catalog=catalog, ontology_prefix=ontology_prefix, code=code)
+
+        r2rml_graph = Graph()
+        r2rml_graph.parse(data=artifacts.r2rml_turtle, format="turtle")
+        template = extract_subject_template(r2rml_graph, table_name=table_name)
+        template = verify_subject_template(
+            template,
+            ontology_prefix=ontology_prefix,
+            table_name=table_name,
+            candidate_columns=evidence.candidate_columns,
+        )
+        verify_subject_minting(mint_subjects(template, rows), evidence)
+
+        ontology_graph = Graph()
+        ontology_graph.parse(data=artifacts.ontology_turtle, format="turtle")
+        verify_business_properties(
+            ontology_graph,
+            ontology_prefix=ontology_prefix,
+            table_name=table_name,
+            expected_columns=approved.columns,
+        )
+
+        release = deployer.deploy(
+            code=code,
+            model_version=evidence.model_version,
+            ontology_turtle=artifacts.ontology_turtle,
+            r2rml_turtle=artifacts.r2rml_turtle,
+        )
+        candidate = BindingCandidate(
+            code=code,
+            model_version=evidence.model_version,
+            table_id=approved.table_id,
+            primary_key=evidence.candidate_columns,
+            foreign_keys=approved.foreign_keys,
+            proposal_id=artifacts.proposal_id,
+            structural_fingerprint=artifacts.structural_fingerprint,
+            reused=artifacts.reused,
+            ontology_prefix=ontology_prefix,
+            subject_template=template,
+            approved_columns=approved.columns,
+            release=release,
+        )
+        manifest.record_candidate(
+            {
+                "namespaceId": namespace_id,
+                "sourceId": source_id,
+                "code": code,
+                "modelVersion": candidate.model_version,
+                "tableId": candidate.table_id,
+                "primaryKey": list(candidate.primary_key),
+                "foreignKeys": [dict(fk) for fk in candidate.foreign_keys],
+                "proposalId": candidate.proposal_id,
+                "structuralFingerprint": candidate.structural_fingerprint,
+                "reused": candidate.reused,
+                "duplicateOf": artifacts.duplicate_of,
+                "ontologyPrefix": candidate.ontology_prefix,
+                "subjectTemplate": candidate.subject_template,
+                "approvedColumns": list(candidate.approved_columns),
+                "release": candidate.release,
+            }
+        )
+        return candidate
 
 
 def _registered(table_id: str, table: Mapping[str, Any], foreign_keys: tuple[dict[str, Any], ...]) -> RegisteredKeys:

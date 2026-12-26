@@ -46,9 +46,8 @@ from vs_sdm_03_harness import (  # noqa: E402
 
 # isort: on
 
-from sdm_connector.binding_evidence import SDM_KEY_ATTESTATION, verify_keys  # noqa: E402
+from sdm_connector.binding_evidence import SDM_KEY_ATTESTATION, BindingRefused, verify_keys  # noqa: E402
 from sdm_connector.binding_workflow import (  # noqa: E402
-    BindingRefused,
     BindingWorkflow,
     ForeignKeyEntry,
     ForeignKeyPlan,

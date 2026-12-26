@@ -31,6 +31,22 @@ AUTHORIZED_RESULT_SCAN = "authorized-result-scan"
 ACCEPTED_EVIDENCE_SOURCES = frozenset({SDM_KEY_ATTESTATION, AUTHORIZED_RESULT_SCAN})
 
 
+class BindingRefused(Exception):
+    """The binding stops and the candidate stays pending.
+
+    Shared refusal contract for the evidence validator, the native key
+    workflow and the candidate verification: ``details`` carries one entry per
+    refused item (evidence reasons, pending relations, or the native error),
+    so a steward sees every blocker in one place.
+    """
+
+    def __init__(self, reason: str, details: Sequence[str] = ()) -> None:
+        """Carry the refusal reason and its per-item details."""
+        self.reason = reason
+        self.details = tuple(details)
+        super().__init__(reason if not self.details else f"{reason}: {'; '.join(self.details)}")
+
+
 @dataclass(frozen=True)
 class KeyEvidence:
     """The verdict a binding workflow records for one key candidate."""

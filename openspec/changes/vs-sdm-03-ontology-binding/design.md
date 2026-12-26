@@ -105,6 +105,17 @@ sequenceDiagram
 - **目录命名事实**　原生扫描管线传给 `write_to_datazone` 的 `datasourceId` 是 `DS#<uuid>` 形态，资产名逐字嵌入该前缀；审核路由按 `DS#<source>:<db>.<table>` 精确查找。夹具据此传 `DS#{SRC}` 并在源行提供 `discoveredSchemas`，与生产一致。
 - **夹具连接列**　S00017H 契约不暴露物理连接列，夹具在写目录前为 `item_material_requirement` 追加 `matter_id BIGINT` 列，模拟物理表实际持有该列，使 VERIFIED 出向关系能通过原生外键校验。
 
+### 实施决策（任务 2.1）
+
+- **发布链组装**　`BindingWorkflow.publish_candidate` 按序编排：重读已审投影 → 复核候选（隐藏键列、主键漂移、清单版本）→ 归纳或复用 → 校验主体模板、主体基数、业务属性 → 部署（不激活）→ 条件写入清单。四个协作对象（`catalog_reader` / `inducer` / `deployer` / `manifest`）均为协议式注入；生产 HTTP 传输适配器不在 SDM-03 范围——控制台与引擎各自拥有既有 wire 路径，本变更不重复实现。
+- **测试适配器走真实代码**　目录投影用引擎 HTTP 端点同款 `build_catalog`，归纳用真实 `TableToOntologyStrategy._build_proposal_ontology` + `build_r2rml`（离线构建，全部表视为 novel、零匹配），复用判定用真实 `_compute_structural_fingerprint`，部署用真实 `LocalControl`/`LocalArtifacts`，发现用真实 `resolve_schema` 控制路径；唯一替身是 Fuseki schema 适配器（受控 turtle 解析器，按真实适配器响应形状组装）。测试因此锚定引擎实际产物而非手写样张。
+- **真实产物暴露的两处修正**　`extract_subject_template` 需剥离 `sql_ident` 定界引号再比对（引擎 `rr:tableName` 是 SQL 定界字面量，共享名时还会带 schema 前缀）；`verify_business_properties` 构造 IRI 必须用 `rdflib.Namespace`（`URIRef` 是 str 子类，`[name]` 触发 str 下标错误）。这两点只有把候选校验接到真实引擎产物上才会暴露，合成样张测试发现不了。
+- **BindingRefused 下沉**　共享拒绝异常移入叶子模块 `binding_evidence.py`，`binding_candidate` 与 `binding_workflow` 从它导入；`publish_candidate` 对 `binding_candidate` 采用函数内延迟导入以避免模块环。
+- **清单为受控 JSON 文件**　`BindingManifest` 原子写（临时文件 + rename + 线程锁），`REQUIRED_CANDIDATE_FIELDS` 缺一即拒——没有核准记录就无法形成发布证据；同 `(namespace, source, code)` 覆盖旧条目，历史保存在提案库与部署控制状态中。
+- **验收域种子激活**　`AcceptanceDomain` 先部署并激活 seed 基线（`expected_seq=0`），候选发布仅注册不激活；`set_active` 切换用 `expected_seq=1`。`describe_schema` 在切换前后分别返回 seed 版本（无材料类）与候选版本（四个业务属性齐全），把“禁止提前激活查询”变成可观察断言。
+- **部署幂等**　同一 release 名重复部署为 no-op 返回既有 release（对齐引擎部署路由语义），使复用链路的第二次发布可完整走通。
+- **零业务读取断言**　发布与发现全程对 fixture 服务器的 `served_paths` 快照比对不变，证明链路在业务读取前终止于本地目录与控制状态。
+
 ## Risks / Trade-offs
 
 空数组不触发清空。检查实际投影含所有键列，重用归纳提案时也比对版本和映射。在缺少真实稳定数据时使用合成键证据跑测试，真实候选待审。
