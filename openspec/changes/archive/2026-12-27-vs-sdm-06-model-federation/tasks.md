@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　待 [SDM-05](../vs-sdm-05-tier2-mcp/tasks.md) 验收归档后开工。本切片独立交付同源多模型联邦查询，不阻塞首版核心 MCP。见[实施依赖图](../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。
+**实施依赖**　待 [SDM-05](../2026-12-27-vs-sdm-05-tier2-mcp/tasks.md) 验收归档后开工。本切片独立交付同源多模型联邦查询，不阻塞首版核心 MCP。见[实施依赖图](../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。
 
 ## 1. 联合计划
 
