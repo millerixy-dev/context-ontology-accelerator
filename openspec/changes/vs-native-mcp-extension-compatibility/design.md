@@ -1,88 +1,76 @@
+# Design
+
 ## Context
 
-本 Change 承接 [原生 MCP 本地接入](../vs-native-mcp-local-query/design.md)的四项开闭原则评审问题。用户确认前置变更已开始实施。创建本工件时，本工作树的前置任务仍为 0/5，实际完成范围以实施衔接时记录的提交和验收证据为准。
+[主规格](../../specs/native-mcp-local-query/spec.md)和[首单验收](../archive/2026-12-24-vs-native-mcp-local-query/acceptance.md)已覆盖原生工具列举、活动本体发现、显式 Cypher 首单及越权拒绝。评审发现三处缺口。
 
-当前源码中已有可复用接口及以下限制。
-
-| 评审项 | 已有实现及缺口 |
-| --- | --- |
-| R1 工具与执行边界 | `tools/execution.py::QueryInvokeClient` 已支持 AgentCore 与回环客户端。`server.py::query` 还承担参数拒绝消费、能力检查、身份解析、审计、执行生命周期与结果转换。通用客户端工厂与身份依赖尚需按前置实施结果核对。 |
-| R2 身份边界 | `local_http/guard.py::GuardMiddleware` 在所有 HTTP 请求上执行本地身份绑定。将该 guard 直接作用于完整原生服务，会为其他工具增加本地准入条件。 |
-| R3 SDK 边界 | `local_auth/endpoint.py::install` 写入全局环境，`runtime.py::build_service` 和 CLI 的绑定 DAO 从环境构造客户端。超时配置只控制请求行为，端点、身份和 region 还需显式绑定。 |
-| R4 生命周期 | 原设计声明关闭配置恢复默认路径，任务尚缺启用后关闭、移除本地文件以及跨后端交错调用的具体证据。 |
+| 现有实现 | 对第二个后端的影响 |
+|---|---|
+| [query](../../../packages/mcp-server/src/coa_mcp/server.py#L976) 在 Cypher 判断中提前返回，其他请求继续解析原生身份和 AgentCore 客户端 | 替换地址或只实现 [QueryInvokeClient](../../../packages/mcp-server/src/coa_mcp/tools/execution.py#L22) 无法改变选择顺序，复制工具会重复执行与审计逻辑 |
+| [启动配置](../../../packages/mcp-server/src/coa_mcp/config.py#L63) 将旧装配的四项配置绑定在一起，[安装逻辑](../../../packages/mcp-server/src/coa_mcp/local_native.py#L91) 固定创建 Cypher 回环客户端 | 直接复用整个装配会要求 SQL 部署提供无关的 Cypher 端点 |
+| [授权端点安装](../../../packages/mcp-server/src/coa_mcp/local_auth/endpoint.py#L117) 改写进程环境，[授权服务](../../../packages/mcp-server/src/coa_mcp/local_auth/runtime.py#L21) 依赖默认构造 | 路由间可能串用 SDK 端点、凭据与 region |
 
 ## Goals / Non-Goals
 
-实施范围为 macOS/Docker 下的原生 MCP 接入。依赖方向为启动装配模块向原生通用接口注入适配器，工具执行模块依赖协议。域、图源、账号与规则来自已有配置和制品。VS02A 新用户和 QueryGrant 的验收沿用前置变更。
+交付可从原生 `tools/call` 验证的通用分派。一个受信域可只启用已有发现和第二个查询客户端，无需启动 Neo4j。保留旧装配的显式 Cypher 能力和全部原生默认行为。范围限于发现与查询的接入，其他工具沿用原路径。通用组件不依赖 SDM 包、特定模型、业务域或实际 SQL 服务。
 
 ## Decisions
 
-### D1 复用原生处理流程并注入后端依赖（R1）
+### D1　启动注册与请求分派（R1）
 
-优先复用前置变更已经引入的通用扩展点。以 `QueryInvokeClient` 为查询客户端契约，在原生 `query` 的现有参数检查之后解析本次所需的身份和客户端。原生工具函数继续完成能力拒绝、关联号、审计、`execute_query`、执行生命周期和结果归一化。
+| 归属 | 职责 |
+|---|---|
+| 原生复用 | FastMCP 注册、原始参数校验、能力门、Cedar 动作、`execute_query`、进度、预算、会话、审计、字段过滤及结果转换。沿用 `QueryInvokeClient.invoke(payload, bearer_token, *, runtime_session_id=None)` |
+| 通用扩展 | 在 [query](../../../packages/mcp-server/src/coa_mcp/server.py#L976) 的原始参数拒绝与能力检查之后，默认身份解析和客户端构造之前注入请求级依赖选择器。默认实现沿用原生身份和客户端。发现复用[原有处理器](../../../packages/mcp-server/src/coa_mcp/server.py#L722)与[活动本体读取](../../../packages/mcp-server/src/coa_mcp/local_discovery.py#L62)，只注入身份和读取依赖，结果只转换一次 |
+| 自托管装配 | 从[进程启动入口](../../../packages/mcp-server/src/coa_mcp/__main__.py)委派给独立装配模块。旧四项 `SCL_LOCAL_*` 继续全有或全无、认证开启、回环限制及禁用模拟本体。新增路由由显式装配提供，按启用项校验，不复用旧 Cypher 地址冒充 SQL 端点 |
+| 测试新增 | 用只记录调用目标、脱敏载荷与计数的客户端实现同一协议。显式 SQL 是注册样例，条件和客户端均由夹具传入。05 通过同一位置换成真实适配器 |
 
-若前置实现通过替换工具函数承载本地逻辑，应将替换范围收敛到客户端和身份解析依赖。原生工具处理器通过通用接口取得这些依赖，本地策略的配置与选择放在启动装配处。发现路径同样复用原生工具定义和结果转换，由注入的发现后端提供数据。
-
-确需增加接口时，实施记录列出已有扩展点不足的证据、接口签名、默认实现、原生调用方与本地调用方。新增参数具有默认实现，原生工具函数体保持通用业务顺序。调用规则按单次请求传递，禁止在请求期间替换模块全局函数。
-
-参数模型中的 Cypher gate 可能先记录拒绝再由原生工具体消费，扩展接入必须保留这一顺序。测试从真实 MCP `tools/call` 进入，覆盖未声明字段、能力关闭、默认值、预算、进度通知、结果信封和拒绝关联号。
-
-### D2 按凭据来源和工具后端解析身份（R2）
-
-同一个原生 MCP 服务在启用扩展时支持已配置的原生凭据与本地凭据。初始化和列举接受这两类有效凭据。来源按受信认证配置选择并完成该来源要求的验证，失败时终止该次认证。工具参数和元数据均不能提供可信主体。
-
-本地 `describe_schema` 和显式 Cypher 查询在调用其本地后端前执行本地身份绑定、主体状态、域限制和 Cedar 检查。本地 Serve 继续独立复核。其他工具沿用原生身份解析和后端授权，本地绑定读取不会成为其额外前置条件。
-
-复用 guard 中适用的来源与凭据检查逻辑，并把本地绑定与 Cedar 放到本地工具的依赖中。若前置实现已经有按工具配置的认证适配器，继续复用。依赖故障仅终止依赖该后端的调用。对只持本地固定测试凭据的其他工具调用，按原生认证契约拒绝。
-
-本地装配在启动前确认认证依赖完整，运行中仍逐请求解析绑定和主体。本地故障不能触发该工具改走 AgentCore，也不能把本地主体的 profile 当作原生工具的授权凭据。
-
-### D3 本地 SDK 实例显式隔离（R3）
-
-在启动配置中读取并校验 `COA_AUTH_*`，为本地授权构造专属 `boto3.Session` 及资源，显式指定 region、端点、凭据、超时、重试和代理策略。角色、RRM 和 OIDC 绑定 DAO 都使用该资源或显式 Table 依赖。
-
-当前原生 `DynamoDBDAO` 构造器内部创建默认资源。若前置实现尚未提供资源注入，最小扩展为可选资源依赖，现有调用方继续使用默认构造。绑定存储和授权服务从同一受控本地客户端工厂取得各自独立实例。共享协议和存储层保持面向通用资源的接口。
-
-统一 MCP 进程的本地装配通过这些显式依赖工作。原生客户端从自身的原生配置构造。本地 adapter 的生命周期涵盖本地资源，关闭时释放对应资源。测试比较启动前后环境、默认 Session 及客户端目标，并交错执行本地和原生请求，确认端点、凭据与 region 的归属。
-
-### D4 生命周期与兼容矩阵（R4）
-
-| 验收 | 触发条件 | 预期证据 |
-| --- | --- | --- |
-| 原生基线 | 本地配置尚未启用 | 工具 Schema、认证、审计、默认后端调用与基线一致 |
-| 本地扩展开启 | 本地发现与显式 Cypher 调用 | 现有校验和原生转换路径被执行，本地调用得到 VS02A 结果 |
-| 混合调用 | 原生调用者与本地调用者交错或并发调用各自支持的工具 | 身份、关联号和后端客户端各自独立，原生工具的本地绑定读取数为零 |
-| 本地依赖故障 | 授权服务或本地 Serve 在运行中不可用 | 本地工具返回受控错误，业务读取与云端替代调用均为零，原生工具对照仍按原契约执行 |
-| 扩展配置损坏 | 启用状态缺少必需文件或地址非法 | 启动校验失败，端口尚未开放 |
-| 关闭并移除配置 | 停止进程，移除扩展开关、模型目录与本地凭据文件引用后重启 | 原生启动成功，恢复原生后端，工具 Schema 与基线一致，本地依赖访问数为零 |
-
-关闭后显式 Cypher 请求按原生能力配置处理。测试对照同一构建和同一能力开关，避免把能力关闭与客户端切换混为同一个场景。
-
-关闭验收使用独立测试目录内的模型与凭据副本，通过撤走测试挂载或移动副本模拟配置移除。原生云端调用可用记录型客户端提供可重复的请求证据，验证仍从原生 MCP 入口经过实际分派和授权逻辑。外部云服务实测范围在验收记录中单独列明。
-
-### 装配结构
-
-图中通用依赖接口表示待对接的职责。实施时优先采用前置变更已提供的接口。
+**最小接口**　图中 `QueryBackendResolver` 表示职责，具体名称以实现为准。启动时一次注入只读路由集合，条目提供可信来源、工具、域和显式策略的匹配范围、参数约束、身份解析依赖及客户端工厂。解析器接收受信请求上下文和已校验工具参数，返回默认路径、唯一匹配的请求依赖或受控拒绝。路由只选择依赖，不执行查询、不构造工具结果。无需动态插件框架或按请求替换全局函数。
 
 ```mermaid
-flowchart LR
-    Boot["启动装配"] -->|注入| Deps["通用身份、查询与发现依赖"]
-    Native["原生工具<br/>参数 gate、能力、审计、执行和结果转换"] --> Deps
-    Deps -->|本地路径| Local["本地身份与查询适配"]
-    Deps -->|原生路径| Cloud["原生身份与云端客户端"]
-    Local --> Session["显式本地 Session 与授权 DAO"]
-    Local --> Invoke["QueryInvokeClient · 回环 Serve"]
-    Cloud --> Aws["原生 SDK 配置"]
+classDiagram
+    class QueryBackendResolver {
+        <<Extension>>
+        +resolve(context, tool, namespace, strategy)
+    }
+    class QueryInvokeClient {
+        <<Native>>
+        +invoke(payload, bearer_token, runtime_session_id)
+    }
+    NativeQuery ..> QueryBackendResolver : select dependencies
+    Bootstrap ..> QueryBackendResolver : register once
+    QueryBackendResolver ..> IdentityProvider
+    QueryBackendResolver ..> QueryInvokeClient
+    NativeQuery ..> QueryInvokeClient : execute_query
+    QueryInvokeClient <|.. ContextManagerClient
+    QueryInvokeClient <|.. LocalServeClient
+    QueryInvokeClient <|.. RecordingClient
 ```
 
-## Migration Plan
+**选择顺序**　先消费原生拒绝，包括 Cypher 参数和能力门。依据受信配置确定认证来源并完成该来源的验证，不信任未校验声明。按来源、工具、域和显式策略确定目标，再执行目标路由的参数约束、身份绑定和 Cedar 判权。默认客户端只能在确定沿用原生路径后构造。
 
-按 [proposal.md 的依赖顺序](./proposal.md#dependencies)衔接前置变更。先记录其提交和接口签名，再将 R1–R4 映射到已有实现与测试。已经满足的项补充证据，缺失项按最小修改实施。
+| 条件 | 结果 |
+|---|---|
+| 未启用扩展，或原生请求未命中扩展 | 按原生契约处理，不读取额外绑定。非目标工具和策略保留既有分派、认证与拒绝语义 |
+| 唯一命中 | 只用该路由的身份与客户端，沿用原生工具处理顺序。显式 SQL 夹具检查 `mode=standard`、`tierOverride=2` 及执行开启，约束由注册方提供 |
+| 路由冲突、缺依赖 | 启动能识别的冲突或必需配置缺失在监听前拒绝。运行时歧义、来源验证失败、越域或授权失败均终止，不试另一凭据来源 |
+| 命中后参数不符、绑定失效或客户端故障 | 受控拒绝或依赖错误。参数不符不能解释为未命中，故障不能退回 AgentCore 或 Cypher。禁止向原生后端转交自托管身份 |
 
-同一能力的主规格由前置 Change 归档建立，本 Change 只新增后端兼容要求。归档前对两套工件做一致性复核，记录被收紧的设计位置和对应证据。若前置实现已经选用新的装配接口，UML 的候选依赖名按实际接口同步。
+### D2　身份与资源隔离（R2、R3）
+
+复用 OIDC、主体绑定、状态、令牌域限制与 Cedar。初始化和列举按各自受信来源准入，不能给所有工具套用 [专项 HTTP guard](../../../packages/mcp-server/src/coa_mcp/local_http/guard.py)。`describe_schema` 检查 `viewOntology`，`query` 检查 `query`，每次调用独立授权。请求体、元数据和工具参数不能指定客户端地址、凭据或可信 profile。仅将本次 Bearer、受信上下文、预算和关联号交给获准目标，Serve 独立复核。
+
+为 ExtendDB 绑定和角色访问显式注入独立 Session、资源或 Table，固定端点、region、凭据、代理、超时与重试。优先复用已有构造参数；若 [DynamoDBDAO](../../../libs/common/src/coa_common/dao/dynamodb.py#L26) 阻止注入，仅增加可选资源参数，默认构造不变。启动和请求期间均不改写默认 SDK 会话和进程环境。请求完成释放请求状态，关闭时释放自托管资源。
+
+### D3　交付给下游的证据（R4）
+
+从同一构建的原生 `/mcp` 进入，使用同组工具请求对照启用前、启用后、故障和撤除配置重启。对照原生和显式 Cypher 客户端可使用记录型实现验证分派；真实验证范围单列。保留既有首单成功与越权拒绝回归，不要求在 SQL 部署重复搭建 Neo4j。记录注册接口、调用顺序、Schema、动作、目标计数、脱敏关联号、拒绝阶段和关闭步骤，作为 VS-SDM-05 的接入依据。
 
 ## Risks / Trade-offs
 
-- 依赖的实现还在演进，需要在实施开始前记录明确提交，并核对本增量的接口建议是否已被满足。
-- 混合后端支持需要分别证明凭据来源和工具权限。测试应覆盖有效原生凭据未做本地绑定，以及本地凭据请求原生工具的情况。
-- SDK 环境污染可能只在并发时出现。运行级验收同时检查原生与本地客户端的实际目标及调用计数。
+- 记录型 SQL 客户端只证明通用路径可替换。SQL 生成、双重授权、就绪和真实数据正确性由 05 证明。
+- 用交错与并发契约测试检查凭据污染。真实跨环境长时间混合运行属于后续部署验证，首版不得据此声称已完成实网联调。
+
+## Migration Plan
+
+先以未扩展构建和现有四项配置分别固定基线。将现有提前返回收敛到依赖选择，保留原生工具签名与旧启动语义。仅在显式装配中加入第二条路由。撤去该路由应恢复原有发现和 Cypher；撤去所有扩展配置、挂载并重启应恢复原生默认路径。验收归档后按主规格 `native-mcp-backend-compatibility` 交接，05 无需依赖可移动的变更目录。
