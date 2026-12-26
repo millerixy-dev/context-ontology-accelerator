@@ -56,7 +56,8 @@ flowchart TB
 | [VS-SDM-02 扫描](../../openspec/changes/archive/2026-12-26-vs-sdm-02-model-discovery/design.md) | 有条件符合 | 注册表作用于整个进程，worker 先认领再读源。专用任务表隔离生产和消费，专用进程一次注册实现。 |
 | [VS-SDM-03 本体](../../openspec/changes/archive/2026-12-26-vs-sdm-03-ontology-binding/design.md) | 符合组合扩展方式 | 保留原生归纳的首列回退规则。在外围检查获准键和主体模板，未经核验的部署无法激活。 |
 | [VS-SDM-04 执行](../../openspec/changes/archive/2026-12-26-vs-sdm-04-query-executor/design.md) | 符合协议扩展方式 | 实现异步 QueryExecutor。通过构造注入身份和内部 PlanPolicy，保持原生方法签名。 |
-| [VS-SDM-05 入口](../../openspec/changes/vs-sdm-05-tier2-mcp/design.md) | 存在前置缺口 | 现有本地分派限定 Cypher。先落实通用身份与客户端分派，独立装配 SQL Serve。仅替换客户端不足以接通。 |
+| [VS-SDM-04A 契约对齐](../../openspec/changes/vs-sdm-04a-real-contract-alignment/design.md) | 组合 02 至 04 | 固定发现引用、审核证据与活动制品，按请求核验绑定和分页依据。 |
+| [VS-SDM-05 入口](../../openspec/changes/vs-sdm-05-tier2-mcp/design.md) | 依赖 04A 和通用分派 | 复用通用身份与客户端分派及执行绑定校验，负责激活和独立 SQL Serve 装配。 |
 | [VS-SDM-06 联邦](../../openspec/changes/vs-sdm-06-model-federation/design.md) | 依赖 04 的内部协议 | 新增策略装饰器，单表委派原策略，多表统一审批。保持执行循环和 MCP 工具不变。 |
 
 **复用边界**　部署入口依赖原生协议与自托管实现。原生包不导入 SDM 包，不新增按模型编码或部署环境判断的分支。禁用装配后验证原生启动、工具签名、鉴权动作、非目标源与默认客户端配置。若必须更改通用入口，先在独立变更中验证默认行为和调用方兼容性。
@@ -307,7 +308,7 @@ ORDER BY material_count DESC, materials_type;
 
 ### VS-SDM-05　Tier 2 和 MCP
 
-当前 [MCP 入口](../../packages/mcp-server/src/coa_mcp/local_http/query.py#L74)与 [Serve 装配](../../packages/context-manager/src/coa_serve/local_serve.py#L261)聚焦显式 Cypher。新增自托管路由仅接收启用域的 `mode=standard`、`tierOverride=2`、`strategy=nl_to_sql`、`execute=true`（省略时沿用原生默认执行语义）。[原生 MCP query](../../packages/mcp-server/src/coa_mcp/server.py#L977) 同样仅将 Cypher 送往本地。实施前须验收并归档[通用扩展变更](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/design.md)，确认能在默认身份选择前注入目标域的身份及查询客户端。若缺少该能力，05 保持待接通，禁止在原生工具中新增 SDM 分支。独立 SQL Serve 入口保留原参数和权限边界，现有 Cypher 校验不变。
+当前 [MCP 入口](../../packages/mcp-server/src/coa_mcp/local_http/query.py#L74)与 [Serve 装配](../../packages/context-manager/src/coa_serve/local_serve.py#L261)聚焦显式 Cypher。新增自托管路由仅接收启用域的 `mode=standard`、`tierOverride=2`、`strategy=nl_to_sql`、`execute=true`（省略时沿用原生默认执行语义）。复用[已归档的通用分派扩展](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/acceptance.md)与 [04A 执行绑定](../../openspec/changes/vs-sdm-04a-real-contract-alignment/design.md)。若缺少前置能力，05 保持待接通，禁止在原生工具中新增 SDM 分支。独立 SQL Serve 入口保留原参数和权限边界，现有 Cypher 校验不变。
 
 MCP 先检查身份、绑定及域授权，Serve 独立复核主体、源状态、列和执行资格。按域装配 SQLGenerator、已发布本体检索、受信模型与目录读取、SQLFirewall、NLtoSQLStrategy 和请求级执行器。已选 SDM 路径遇依赖故障时返回受控失败。普通 Tier 2 为首期范围，受治理指标路径还有 [CompositeQueryExecutor 类型检查](../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/strategy.py#L1533)，不推断 Tier 1 或指标续算天然可用。
 
@@ -337,8 +338,9 @@ flowchart TD
 
     E["MCP 通用分派扩展<br/>3 组 6 项任务"]
 
-    C --> F["SDM-05 核心 MCP"]
-    D --> F
+    C --> K["SDM-04A 真实契约对齐"]
+    D --> K
+    K --> F["SDM-05 核心 MCP"]
     E --> F
 
     F --> G["describe_schema"]
@@ -350,7 +352,7 @@ flowchart TD
     style H fill:#dcfce7
 ```
 
-**SDM-05 开工条件**　按[前置依赖清单](../../openspec/changes/vs-sdm-05-tier2-mcp/proposal.md#dependencies)核对三份归档证据。03 提供审核后的本体、映射与部署版本，04 提供单模型执行器及行集基准，通用分派扩展提供记录型 SQL 客户端的分派和隔离证据。三项齐备后，05 接入真实 SQL Serve，按[核心 MCP 交付判据](./coa-sdm-core-mcp.md#implementation-plan)完成验收。
+**SDM-05 开工条件**　按[前置依赖清单](../../openspec/changes/vs-sdm-05-tier2-mcp/proposal.md#dependencies)核对 04A 与 MCP 通用分派扩展两项归档证据。04A 贯通 02 的发现快照、03 的审核候选和 04 的单模型执行，通用分派提供第二目标及隔离证据。两项齐备后，05 可先在隔离环境联调 SQL Serve，再按[核心 MCP 交付判据](./coa-sdm-core-mcp.md#implementation-plan)完成验收。
 
 **后续切片**　SDM-06 在 05 验收归档后实施，单独验证同源多模型 JOIN。首版交付到 05，AWS 基线独立推进。
 
@@ -363,7 +365,8 @@ flowchart TD
 | [VS-SDM-02 · SDM 元数据发现](../../openspec/changes/archive/2026-12-26-vs-sdm-02-model-discovery/proposal.md) | 01 | 读回 S00017H 的 40 个公开列和零外键 |
 | [VS-SDM-03 · 目录审核与本体绑定](../../openspec/changes/archive/2026-12-26-vs-sdm-03-ontology-binding/proposal.md) | 02 | 验证两份材料对应两个主体并绑定发布版本 |
 | [VS-SDM-04 · 单模型查询执行](../../openspec/changes/archive/2026-12-26-vs-sdm-04-query-executor/proposal.md) | 02 | 单表查询与 API 完整行集一致，跨页错误整体失败 |
-| [VS-SDM-05 · 核心 MCP](../../openspec/changes/vs-sdm-05-tier2-mcp/proposal.md) | 03、04、MCP 通用分派扩展 | 经原生 `/mcp` 验收 `describe_schema` 词表发现与 `query · nl_to_sql` 明细、分类计数 |
+| [VS-SDM-04A · 真实契约对齐](../../openspec/changes/vs-sdm-04a-real-contract-alignment/proposal.md) | 03、04 | 贯通发现快照、审核候选和执行绑定，回环验证同 Hub 跨页并记录真实环境阻塞 |
+| [VS-SDM-05 · 核心 MCP](../../openspec/changes/vs-sdm-05-tier2-mcp/proposal.md) | 04A、MCP 通用分派扩展 | 经原生 `/mcp` 验收 `describe_schema` 词表发现与 `query · nl_to_sql` 明细、分类计数 |
 | [VS-SDM-06 · 同源多模型联邦查询](../../openspec/changes/vs-sdm-06-model-federation/proposal.md) | 05 | 用两个获准模型验证一对多 JOIN、撤权与资源清理 |
 
 02 验收归档后，03 与 04 可并行实施。各变更独立记录进度。归档后按变更名在 `openspec/changes/archive/` 查阅验收记录，长期行为以 `openspec/specs/` 对应能力为准。
@@ -376,6 +379,6 @@ flowchart TD
 | 数据正确性 | 0、1、500、501、1000 行和重复值、空值、整页末尾、未知类型、分页异常均有预期。核对完整多重集、聚合、最终截断与实际访问列 |
 | 兼容性 | 相同输入核对原生 Schema、授权动作、响应和错误结构，回归 JDBC、已有图查询及关闭扩展的原生启动 |
 | 失败与安全 | 未授权、绑定不符或目标计划越权时零业务读取。中途撤权、502、重试和取消无部分交付，无凭据或原始业务行写入清单 |
-| 真实验证 | 历史 502 不作为通用分派或 05 的开工前置。05 交付前使用有效服务端凭据复测真实 S00017H，记录模型及目录版本、计划、授权范围、结果计数和耗时。缺少同权限真实对照结果时保持待验收 |
+| 真实验证 | 历史 502 仅作失败证据，04A 记录真实环境阻塞。05 在开放真实查询前使用有效服务端凭据复测真实 S00017H 并完成同权限 API 对照，记录模型及目录版本、计划、授权范围、结果计数和耗时。缺少同权限真实对照结果时保持真实查询关闭，在线验收仍待完成 |
 
 回退按消费方向逆序关闭联合查询和 SQL 路由，先撤回激活资格，再停用执行、扫描和管理端点。保留已审核资产、部署版本、权限依据及作业记录。只在旧模型契约与授权范围仍匹配时恢复旧绑定。若 SDM 按 code 只能返回最新版，先由 SDM 恢复对应版本，否则继续停止服务。
