@@ -36,16 +36,41 @@ class DynamoDBDAO(DatastoreDAO):
         Optional botocore client configuration. Background callers retain the
         shared async profile when omitted; synchronous request paths can supply
         the fail-fast profile explicitly.
+    endpoint_url:
+        Optional explicit endpoint. Assemblies that must not rewrite process
+        env bind their controlled endpoint here instead of relying on the
+        ambient AWS endpoint environment.
+    aws_access_key_id:
+        Optional explicit credential paired with ``aws_secret_access_key``;
+        both must be set together to pin the resource's credentials.
+    aws_secret_access_key:
+        Optional explicit credential paired with ``aws_access_key_id``.
     """
 
-    def __init__(self, table_name: str, *, region: str, config: Config | None = None) -> None:
+    def __init__(
+        self,
+        table_name: str,
+        *,
+        region: str,
+        config: Config | None = None,
+        endpoint_url: str | None = None,
+        aws_access_key_id: str | None = None,
+        aws_secret_access_key: str | None = None,
+    ) -> None:
         """Bind the DAO to a DynamoDB table resource."""
+        if (aws_access_key_id is None) != (aws_secret_access_key is None):
+            raise ValueError("aws_access_key_id and aws_secret_access_key must be set together")
         self._table_name = table_name
-        self._resource = boto3.resource(
-            "dynamodb",
-            region_name=region,
-            config=config if config is not None else async_boto_config(),
-        )
+        resource_kwargs: dict[str, Any] = {
+            "region_name": region,
+            "config": config if config is not None else async_boto_config(),
+        }
+        if endpoint_url is not None:
+            resource_kwargs["endpoint_url"] = endpoint_url
+        if aws_access_key_id is not None:
+            resource_kwargs["aws_access_key_id"] = aws_access_key_id
+            resource_kwargs["aws_secret_access_key"] = aws_secret_access_key
+        self._resource = boto3.resource("dynamodb", **resource_kwargs)
         self._table = self._resource.Table(table_name)
 
     def get(
