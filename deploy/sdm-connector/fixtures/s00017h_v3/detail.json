@@ -1,0 +1,17 @@
+{
+  "viewId": "S00017H",
+  "code": "S00017H",
+  "publishedVersion": "v3",
+  "checksum": "sha256:7f3c1a09d2b64e0581f4c9de2a76b3015c8d94e7a0b2f6d35e81c4a79b6f02d1",
+  "status": "PUBLISHED",
+  "modelId": "MDL-100017",
+  "logicalTable": "item_material_requirement",
+  "modelDescription": "事项材料要求：按已发布服务协议公开的事项与材料要求记录（去敏契约样本）",
+  "granularity": "一行一条事项材料要求记录",
+  "hub": {
+    "field": "id",
+    "label": "事项材料要求主键",
+    "evidence": "platform-declared"
+  },
+  "publishedAt": "2026-11-03T08:00:00Z"
+}

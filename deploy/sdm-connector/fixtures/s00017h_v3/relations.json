@@ -1,0 +1,11 @@
+{
+  "viewId": "S00017H",
+  "code": "S00017H",
+  "publishedVersion": "v3",
+  "relations": {
+    "hub": {"field": "id", "label": "事项材料要求主键", "evidence": "platform-declared", "status": "DECLARED"},
+    "outbound": [],
+    "inbound": [],
+    "evidence": []
+  }
+}

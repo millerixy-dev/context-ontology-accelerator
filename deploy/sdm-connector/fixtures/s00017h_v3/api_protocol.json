@@ -1,0 +1,14 @@
+{
+  "viewId": "S00017H",
+  "code": "S00017H",
+  "publishedVersion": "v3",
+  "checksum": "sha256:7f3c1a09d2b64e0581f4c9de2a76b3015c8d94e7a0b2f6d35e81c4a79b6f02d1",
+  "status": "PUBLISHED",
+  "apiProtocol": {
+    "queryPath": "/api/v1/semantic/item_material_requirement/query",
+    "defaultPageSize": 100,
+    "maxPageSize": 500,
+    "sortRequired": true,
+    "pageEndSemantics": "page-returned-rows"
+  }
+}

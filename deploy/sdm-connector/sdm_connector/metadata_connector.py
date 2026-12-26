@@ -1,0 +1,474 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""SdmMetadataConnector — the SDM contract to native ``DiscoveredMetadata`` adapter (VS-SDM-02).
+
+One whitelisted model code maps to one logical table. For each model the
+adapter reads the published contract (protocol + detail + exposed outputs +
+inputs + relations, DAG optional), verifies the three identity-bearing
+documents agree (view id, code, published version, checksum — a disagreement
+is a mixed-version conflict and refuses the scan), and assembles the native
+``Table``/``Column`` objects the unmodified discovery handler already knows
+how to write and merge.
+
+Discovery semantics pinned by the change:
+
+* only the metadata API is called — the client surface has no query path, so
+  zero business rows are read and zero query-credential resolutions happen;
+* ``outputs`` is the authoritative public column list (ordinal, role, declared
+  type); a field the platform does not expose stays out of the table and is
+  recorded as hidden in the version manifest — hidden fields never invent
+  columns;
+* required-but-unbound inputs block the model from registering as an ordinary
+  view; fixed inputs are recorded in the manifest, not as columns;
+* relations contribute PrimaryKey/ForeignKey ONLY from verified constraints.
+  A declared-but-unverified hub stays a candidate in the manifest, and an
+  explicit empty relation array is data (zero declared foreign keys), never a
+  failure — while a relations READ FAILURE refuses the whole model so an
+  incomplete result can never overwrite approved keys with empty ones;
+* the DAG is lineage evidence only: absent, unreachable, or carrying upstream
+  type changes, it changes nothing in the discovered structure.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from coa_common.domain_models import (
+    BusinessMetadata,
+    Column,
+    DiscoveredMetadata,
+    EnrichmentSource,
+    ForeignKey,
+    PrimaryKey,
+    Table,
+    TechnicalMetadata,
+)
+from coa_sources.database.connectors.custom_connector import _compute_hash
+from coa_sources.database.connectors.filters import compile_filter, unmatched_regex_warning
+
+from sdm_connector.api_client import SdmApiClient, SdmContractError
+from sdm_connector.version_manifest import VersionManifest
+
+logger = logging.getLogger("sdm_connector.metadata_connector")
+
+_METRIC_ROLE = "metric"
+
+_PK_COLUMNS_FIELD = "columns"
+
+
+class SdmMetadataConnector:
+    """Turn one trusted binding's whitelisted models into native discovery objects."""
+
+    def __init__(self, client: SdmApiClient, manifest: VersionManifest, *, database: str) -> None:
+        """Bind the metadata API client, the version manifest and the declared database."""
+        self._client = client
+        self._manifest = manifest
+        self._database = database
+
+    def discover_models(
+        self,
+        *,
+        model_codes: list[str],
+        namespace_id: str,
+        source_id: str,
+        table_filter: str,
+        table_exclude_filter: str,
+    ) -> DiscoveredMetadata:
+        """Discover every whitelisted model the table filters leave in scope.
+
+        Args:
+            model_codes: the trusted binding's model whitelist. Empty means the
+                deployer declared no model scope, which refuses the scan: a
+                connector without a declared model scope must not discover
+                whatever the platform happens to publish.
+            namespace_id: identity recorded in the manifest and on every table.
+            source_id: the unprefixed source id for the manifest and tables.
+            table_filter: the source record's include filter, applied to the
+                mapped logical table names with the native glob semantics.
+            table_exclude_filter: the source record's exclude filter.
+
+        Returns:
+            Native metadata for the in-scope models (an empty table list when
+            the filters exclude everything, with the native regex-warning
+            semantics preserved).
+
+        Raises:
+            SdmContractError: any contract verification failure. Nothing is
+                written to the manifest and no partial metadata is returned.
+        """
+        if not model_codes:
+            raise SdmContractError(
+                "registry",
+                "connector has no models declared in the trusted registry; refusing to discover",
+            )
+
+        include_re = compile_filter(table_filter, "tableFilter")
+        exclude_re = compile_filter(table_exclude_filter, "tableExcludeFilter")
+        tables: list[Table] = []
+        mapped_names: list[str] = []
+        for code in model_codes:
+            table = self._discover_model(code, namespace_id=namespace_id, source_id=source_id)
+            mapped_names.append(table.name)
+            if include_re is not None and not include_re.match(table.name):
+                logger.info("sdm_model_out_of_include_filter code=%s table=%s", code, table.name)
+                continue
+            if exclude_re is not None and exclude_re.match(table.name):
+                logger.info("sdm_model_excluded_by_filter code=%s table=%s", code, table.name)
+                continue
+            tables.append(table)
+
+        filter_warnings = [
+            warning
+            for warning in (
+                unmatched_regex_warning(table_filter, "tableFilter", mapped_names),
+                unmatched_regex_warning(table_exclude_filter, "tableExcludeFilter", mapped_names),
+            )
+            if warning
+        ]
+        tables.sort(key=lambda t: t.name)
+        return DiscoveredMetadata(tables=tables, filter_warnings=filter_warnings)
+
+    def _discover_model(self, code: str, *, namespace_id: str, source_id: str) -> Table:
+        """Read one model's published contract, verify it, and build its table."""
+        protocol = _as_dict(self._client.api_protocol(code), "api-protocol", code)
+        detail = _as_dict(self._client.detail(code), "detail", code)
+        _verify_identity(code, protocol, detail)
+
+        outputs = _as_dict(self._client.outputs(code), "outputs", code)
+        fields = _output_fields(code, outputs)
+        inputs = _as_dict(self._client.inputs(code), "inputs", code)
+        fixed_inputs, unbound_required = _split_inputs(code, inputs)
+        if unbound_required:
+            names = ", ".join(sorted(unbound_required))
+            raise SdmContractError(
+                "inputs",
+                f"model {code} has required input parameters that are not bound ({names}); "
+                "an unbound required parameter blocks registration as an ordinary view",
+            )
+
+        relations = _as_dict(self._client.relations(code), "relations", code)
+        _verify_relations_version(code, protocol, relations)
+        primary_key, foreign_keys, declared_unverified = _verified_constraints(code, relations)
+
+        dag = self._client.dag(code)
+        upstream = _dag_upstream_summary(dag)
+
+        hidden = [field["name"] for field in fields if not field.get("exposed", False)]
+        exposed = [field for field in fields if field.get("exposed", False)]
+        if not exposed:
+            raise SdmContractError("outputs", f"model {code} exposes no public fields; refusing an empty discovery")
+
+        columns = [_build_column(field) for field in exposed]
+        table = Table(
+            name=str(detail["logicalTable"]),
+            database=self._database,
+            data_source_id=f"DS#{source_id}",
+            namespace_id=namespace_id,
+            business_metadata=BusinessMetadata(
+                description=str(detail.get("modelDescription", "")),
+                enrichment_source=EnrichmentSource.DETERMINISTIC,
+                confidence=1.0,
+            ),
+            # An empty PrimaryKey, not a guessed one: the declared hub stays a
+            # candidate until SDM-03 verifies it, and discovery never infers
+            # row-key uniqueness.
+            primary_key=primary_key or PrimaryKey(),
+            foreign_keys=foreign_keys,
+            columns=columns,
+            technical_metadata=TechnicalMetadata(column_count=len(columns)),
+            technical_metadata_hash=_compute_hash(columns),
+        )
+        self._manifest.record(
+            {
+                "namespaceId": namespace_id,
+                "sourceId": source_id,
+                "modelId": str(detail.get("modelId", "")),
+                "code": code,
+                "publishedVersion": str(protocol["publishedVersion"]),
+                "checksum": str(protocol.get("checksum", "")),
+                "table": table.name,
+                "granularity": str(detail.get("granularity", "")),
+                "hubField": str((detail.get("hub") or {}).get("field", "")),
+                "columns": [
+                    {
+                        "ordinal": field["ordinal"],
+                        "name": field["name"],
+                        "dataType": field["dataType"],
+                        "role": field["role"],
+                    }
+                    for field in exposed
+                ],
+                "hiddenFields": hidden,
+                "fixedInputs": fixed_inputs,
+                "primaryKeyEvidence": _pk_evidence(primary_key, relations),
+                "declaredUnverifiedKeys": declared_unverified,
+                "foreignKeys": [
+                    {"column": fk.column, "targetTable": fk.target_table, "targetColumn": fk.target_column}
+                    for fk in foreign_keys
+                ],
+                "upstream": upstream,
+            }
+        )
+        logger.info(
+            "sdm_model_discovered code=%s table=%s version=%s columns=%d hidden=%d foreign_keys=%d dag=%s",
+            code,
+            table.name,
+            protocol["publishedVersion"],
+            len(columns),
+            len(hidden),
+            len(foreign_keys),
+            upstream is not None,
+        )
+        return table
+
+
+def _as_dict(payload: object, stage: str, code: str) -> dict[str, Any]:
+    """Assert a metadata document is a JSON object."""
+    if not isinstance(payload, dict):
+        raise SdmContractError(stage, f"model {code}: {stage} response is not a JSON object")
+    return payload
+
+
+def _require(payload: dict[str, Any], key: str, stage: str, code: str) -> Any:
+    """Read a required document field, refusing its absence."""
+    if key not in payload or payload[key] in (None, ""):
+        raise SdmContractError(stage, f"model {code}: {stage} response is missing '{key}'")
+    return payload[key]
+
+
+def _verify_identity(code: str, protocol: dict[str, Any], detail: dict[str, Any]) -> None:
+    """The two identity-bearing documents must describe the same published contract.
+
+    View id, code, published version and checksum are compared across
+    ``api-protocol`` and ``detail``: any disagreement is a mixed-version
+    conflict and refuses the model rather than scanning one half of it.
+    """
+    for key in ("viewId", "code", "publishedVersion", "checksum"):
+        left = _require(protocol, key, "api-protocol", code)
+        right = _require(detail, key, "detail", code)
+        if str(left) != str(right):
+            raise SdmContractError(
+                "identity",
+                f"model {code}: {key} disagrees between api-protocol ({left!r}) and detail ({right!r}); "
+                "refusing a mixed-version scan",
+            )
+    if str(protocol["code"]) != code:
+        raise SdmContractError(
+            "identity",
+            f"model {code}: the published contract carries code {protocol['code']!r}; the registry whitelist "
+            "and the published contract must name the same model",
+        )
+    logical_table = _require(detail, "logicalTable", "detail", code)
+    if not str(logical_table).strip():
+        raise SdmContractError("detail", f"model {code}: logicalTable is empty")
+
+
+def _verify_relations_version(code: str, protocol: dict[str, Any], relations: dict[str, Any]) -> None:
+    """The relations document must carry the same published version.
+
+    The relation summary is the third identity-bearing read; a version that
+    lags or leads the protocol's is a mixed-version conflict.
+    """
+    version = _require(relations, "publishedVersion", "relations", code)
+    if str(version) != str(protocol["publishedVersion"]):
+        raise SdmContractError(
+            "relations",
+            f"model {code}: relations report publishedVersion {version!r} but api-protocol reports "
+            f"{protocol['publishedVersion']!r}; refusing a mixed-version scan",
+        )
+
+
+def _output_fields(code: str, outputs: dict[str, Any]) -> list[dict[str, Any]]:
+    """Validate and return the public field list, in published ordinal order.
+
+    Ordinals must be contiguous from 1 and unique (they define the logical
+    table's column order, which the steward reviews and SDM-04 replays);
+    roles must be ``attribute`` or ``metric``.
+    """
+    fields = outputs.get("fields")
+    if not isinstance(fields, list) or not fields:
+        raise SdmContractError("outputs", f"model {code}: outputs response carries no fields")
+    seen_ordinals: set[int] = set()
+    for field in fields:
+        if not isinstance(field, dict):
+            raise SdmContractError("outputs", f"model {code}: outputs entry is not an object")
+        for key in ("ordinal", "name", "role", "dataType"):
+            _require(field, key, "outputs", code)
+        ordinal = field["ordinal"]
+        if not isinstance(ordinal, int) or ordinal < 1:
+            raise SdmContractError("outputs", f"model {code}: ordinal {ordinal!r} is not a positive integer")
+        if ordinal in seen_ordinals:
+            raise SdmContractError("outputs", f"model {code}: duplicate ordinal {ordinal}")
+        seen_ordinals.add(ordinal)
+        if field["role"] not in ("attribute", "metric"):
+            raise SdmContractError(
+                "outputs", f"model {code}: field {field['name']!r} has unknown role {field['role']!r}"
+            )
+        if not str(field["dataType"]).strip():
+            raise SdmContractError("outputs", f"model {code}: field {field['name']!r} carries no declared type")
+    missing = sorted(set(range(1, max(seen_ordinals) + 1)) - seen_ordinals)
+    if missing:
+        raise SdmContractError("outputs", f"model {code}: ordinal gap at {missing}; public fields must be contiguous")
+    return sorted(fields, key=lambda field: field["ordinal"])
+
+
+def _split_inputs(code: str, inputs: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Split the input list into (fixed inputs, unbound required names).
+
+    An explicit empty list is data — a model without inputs, like S00017H v3 —
+    and never a failure. A required input with no bound value blocks the model
+    from registering as an ordinary view.
+    """
+    entries = inputs.get("inputs", [])
+    if not isinstance(entries, list):
+        raise SdmContractError("inputs", f"model {code}: inputs response is not a list")
+    fixed: list[dict[str, Any]] = []
+    unbound: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict) or "name" not in entry:
+            raise SdmContractError("inputs", f"model {code}: inputs entry is malformed")
+        required = bool(entry.get("required", False))
+        bound = entry.get("fixed") not in (None, "")
+        if required and not bound:
+            unbound.append(str(entry["name"]))
+        if bound:
+            fixed.append({"name": str(entry["name"]), "fixed": str(entry["fixed"]), "required": required})
+    return fixed, unbound
+
+
+def _verified_constraints(
+    code: str, relations: dict[str, Any]
+) -> tuple[PrimaryKey, list[ForeignKey], list[dict[str, Any]]]:
+    """Only VERIFIED constraints become keys; everything else stays a candidate.
+
+    Returns ``(primary_key, foreign_keys, declared_unverified)``. An explicit
+    empty ``outbound``/``inbound``/``evidence`` array is zero declared keys —
+    recorded as such, never treated as a read failure. A ``DECLARED`` hub or
+    constraint is carried to the manifest as a candidate for SDM-03 to verify;
+    it does NOT reach the native Table as a key, because discovery must not
+    write unverified keys over approved ones.
+    """
+    body = relations.get("relations")
+    if not isinstance(body, dict):
+        raise SdmContractError("relations", f"model {code}: relations response carries no relations object")
+
+    declared_unverified: list[dict[str, Any]] = []
+    hub = body.get("hub")
+    if isinstance(hub, dict) and hub.get("field"):
+        declared_unverified.append(
+            {
+                "kind": "hub",
+                "field": str(hub["field"]),
+                "evidence": str(hub.get("evidence", "")),
+                "status": str(hub.get("status", "")),
+            }
+        )
+
+    primary_key = PrimaryKey()
+    pk_entry = _find_verified(body, "primaryKey", code)
+    columns = (pk_entry or {}).get(_PK_COLUMNS_FIELD)
+    if isinstance(columns, list) and columns:
+        primary_key = PrimaryKey(
+            columns=[str(c) for c in columns],
+            source=EnrichmentSource.DETERMINISTIC,
+            confidence=1.0,
+        )
+
+    foreign_keys: list[ForeignKey] = []
+    for direction in ("outbound", "inbound"):
+        entries = body.get(direction, [])
+        if entries is None:
+            entries = []
+        if not isinstance(entries, list):
+            raise SdmContractError("relations", f"model {code}: relations '{direction}' is not a list")
+        for entry in entries:
+            if not isinstance(entry, dict) or "column" not in entry:
+                raise SdmContractError("relations", f"model {code}: {direction} entry is malformed")
+            if str(entry.get("status", "")) != "VERIFIED":
+                declared_unverified.append(
+                    {
+                        "kind": direction,
+                        "column": str(entry.get("column", "")),
+                        "targetTable": str(entry.get("targetTable", "")),
+                        "targetColumn": str(entry.get("targetColumn", "")),
+                        "status": str(entry.get("status", "")),
+                    }
+                )
+                continue
+            foreign_keys.append(
+                ForeignKey(
+                    column=str(entry.get("column", "")),
+                    target_table=str(entry.get("targetTable", "")),
+                    target_column=str(entry.get("targetColumn", "")),
+                    source=EnrichmentSource.DETERMINISTIC,
+                    confidence=1.0,
+                )
+            )
+    return primary_key, foreign_keys, declared_unverified
+
+
+def _find_verified(body: dict[str, Any], key: str, code: str) -> dict[str, Any] | None:
+    """The verified ``primaryKey`` constraint entry, if the document carries one."""
+    entry = body.get(key)
+    if entry is None:
+        return None
+    if not isinstance(entry, dict):
+        raise SdmContractError("relations", f"model {code}: relations '{key}' is malformed")
+    if str(entry.get("status", "")) != "VERIFIED":
+        return None
+    return entry
+
+
+def _pk_evidence(primary_key: PrimaryKey, relations: dict[str, Any]) -> str:
+    """The manifest's key-evidence note for this model."""
+    if primary_key.columns:
+        return "verified-constraint"
+    hub = (relations.get("relations") or {}).get("hub")
+    if isinstance(hub, dict) and hub.get("field"):
+        return "declared-hub-candidate"
+    return "none"
+
+
+def _dag_upstream_summary(dag: object | None) -> dict[str, Any] | None:
+    """A minimal upstream summary from the optional DAG, or ``None``.
+
+    Upstream source-type changes do not affect discovery of the same published
+    contract, so the summary is recorded for traceability only and never
+    contributes columns or keys.
+    """
+    if not isinstance(dag, dict):
+        return None
+    upstream = dag.get("upstream")
+    if not isinstance(upstream, list):
+        return {"raw": False}
+    return {
+        "raw": False,
+        "nodes": [
+            {"name": str(node.get("name", "")), "sourceType": str(node.get("sourceType", ""))}
+            for node in upstream
+            if isinstance(node, dict)
+        ],
+    }
+
+
+def _build_column(field: dict[str, Any]) -> Column:
+    """One public field to a native ``Column``, in published ordinal order."""
+    description = str(field.get("description", ""))
+    return Column(
+        name=str(field["name"]),
+        data_type=str(field["dataType"]),
+        # The SDM contract declares no nullability; absent must keep meaning
+        # nullable, matching how the native connectors treat untagged columns.
+        nullable=True,
+        business_metadata=(
+            BusinessMetadata(
+                description=description,
+                enrichment_source=EnrichmentSource.DETERMINISTIC,
+                confidence=1.0,
+            )
+            if description
+            else BusinessMetadata()
+        ),
+    )
