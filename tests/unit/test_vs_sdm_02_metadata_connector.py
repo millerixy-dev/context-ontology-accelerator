@@ -19,9 +19,6 @@ credential resolutions (a counting resolver spies on every resolution).
 from __future__ import annotations
 
 import copy
-import json
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -36,119 +33,26 @@ _FIXTURE_DIR = _SDM_DIR / "fixtures" / "s00017h_v3"
 if not (_SDM_DIR / "sdm_connector").exists() or not _FIXTURE_DIR.exists():
     pytest.skip("deploy/sdm-connector/ is absent from this checkout", allow_module_level=True)
 
-import sys
+# isort: off
 
-if str(_SDM_DIR) not in sys.path:
-    sys.path.insert(0, str(_SDM_DIR))
+from vs_sdm_02_harness import (  # noqa: E402
+    ARN,
+    CODE,
+    DATABASE,
+    METADATA_REF,
+    METADATA_VALUE,
+    NS,
+    SRC,
+    CountingResolver,
+    FixtureServer,
+)
 
 from sdm_connector.api_client import SdmApiClient, SdmContractError  # noqa: E402
-from sdm_connector.credentials import SdmCredentialResolver  # noqa: E402
 from sdm_connector.metadata_connector import SdmMetadataConnector  # noqa: E402
 from sdm_connector.registry import ConnectorBinding  # noqa: E402
 from sdm_connector.version_manifest import VersionManifest  # noqa: E402
 
-NS = "11111111-1111-4111-8111-111111111111"
-SRC = "12345678-1234-4123-8123-123456789abc"
-CODE = "S00017H"
-METADATA_REF = "sdm-metadata"
-METADATA_VALUE = "meta-credential-abcdef"
-DATABASE = "sdm_gz"
-
-
-class FixtureHTTPServer(ThreadingHTTPServer):
-    """ThreadingHTTPServer with the fixture harness's mutable attributes."""
-
-    routes: dict[str, tuple[int, dict[str, Any]]]
-    requests: list[dict[str, str]]
-    lock: threading.Lock
-
-
-class _Handler(BaseHTTPRequestHandler):
-    """Serve a mutable route table and record every request it receives."""
-
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - stdlib signature
-        pass
-
-    def do_GET(self) -> None:  # noqa: N802 - stdlib name
-        server: FixtureHTTPServer = self.server  # type: ignore[assignment]
-        routes, requests, lock = server.routes, server.requests, server.lock
-        with lock:
-            requests.append({"path": self.path, "authorization": self.headers.get("Authorization", "")})
-        entry = routes.get(self.path.split("?")[0])
-        with lock:
-            if entry is None:
-                status, body = 404, {"message": "not found"}
-            else:
-                status, body = entry
-        payload = json.dumps(body).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
-
-
-class FixtureServer:
-    """Loopback SDM metadata API over the desensitized fixture documents."""
-
-    def __init__(self) -> None:
-        self.lock = threading.Lock()
-        self.requests: list[dict[str, str]] = []
-        self.routes: dict[str, tuple[int, dict[str, Any]]] = {}
-        self.httpd = FixtureHTTPServer(("127.0.0.1", 0), _Handler)
-        self.httpd.routes, self.httpd.requests, self.httpd.lock = self.routes, self.requests, self.lock
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-        self.thread.start()
-
-    @property
-    def endpoint(self) -> str:
-        host, port = self.httpd.server_address[:2]
-        if isinstance(host, bytes):  # an IPv6 bind can address by bytes
-            host = host.decode()
-        return f"http://{host}:{port}"
-
-    def serve(self, stage: str, body: dict[str, Any], *, status: int = 200, view_id: str = CODE) -> None:
-        """Bind one metadata stage's response (``dag`` included, it is a route)."""
-        paths = {
-            "api-protocol": f"/v1/console/views/{view_id}/api-protocol",
-            "detail": f"/v1/console/views/{view_id}/detail",
-            "outputs": f"/v1/console/views/{view_id}/outputs",
-            "inputs": f"/v1/console/views/{view_id}/inputs",
-            "relations": f"/v1/console/views/{view_id}/relations",
-            "dag": f"/v1/console/views/{view_id}/dag",
-        }
-        self.routes[paths[stage]] = (status, body)
-
-    def serve_canonical(self) -> None:
-        """Serve all five contract documents from the fixture directory."""
-        for stage, name in (
-            ("api-protocol", "api_protocol"),
-            ("detail", "detail"),
-            ("outputs", "outputs"),
-            ("inputs", "inputs"),
-            ("relations", "relations"),
-        ):
-            self.serve(stage, json.loads((_FIXTURE_DIR / f"{name}.json").read_text(encoding="utf-8")))
-
-    def served_paths(self) -> list[dict[str, str]]:
-        with self.lock:
-            return list(self.requests)
-
-    def close(self) -> None:
-        self.httpd.shutdown()
-        self.httpd.server_close()
-
-
-class CountingResolver(SdmCredentialResolver):
-    """Resolver spy: every resolution is counted per reference."""
-
-    def __init__(self, environ: dict[str, str]) -> None:
-        super().__init__(environ=environ)
-        self.resolutions: list[str] = []
-
-    def resolve(self, ref: str) -> str:
-        self.resolutions.append(ref)
-        return super().resolve(ref)
+# isort: on
 
 
 @pytest.fixture()
@@ -169,7 +73,7 @@ def _binding(
 ) -> ConnectorBinding:
     return ConnectorBinding(
         name="sdm-gz",
-        arn="arn:aws:lambda:us-east-1:000000000000:function:sdm-gz",
+        arn=ARN,
         region="us-east-1",
         endpoint=server.endpoint,
         database=DATABASE,
@@ -205,7 +109,7 @@ def _discover(
 
 
 def _fixture(name: str) -> dict[str, Any]:
-    return json.loads((_FIXTURE_DIR / f"{name}.json").read_text(encoding="utf-8"))
+    return FixtureServer.fixture(name)
 
 
 def test_discovery_matches_the_api_column_by_column(server: Any, resolver: CountingResolver, tmp_path: Path) -> None:
