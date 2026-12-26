@@ -23,6 +23,7 @@ from vs_sdm_04_harness import (
     AGGREGATE_SQL,
     DETAIL_COLUMNS,
     DETAIL_SQL,
+    EXPECTED_SORT,
     GROUP_COLUMN,
     NS,
     SRC,
@@ -58,7 +59,7 @@ async def test_page_end_follows_returned_rows(row_count: int, expected_requests:
     query_requests = server.business_requests()
     assert len(query_requests) == expected_requests
     for request in query_requests:
-        assert request["params"]["sort"] == "id:asc"
+        assert request["params"]["sort"] == EXPECTED_SORT
         assert request["params"]["batch"] == "batch-2026-12-26"
     server.close()
 

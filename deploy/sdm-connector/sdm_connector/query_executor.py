@@ -150,6 +150,8 @@ class ApprovedPlan:
     ``statement`` is the exact text the engine runs: parameters bound, the
     catalog-qualified table rewritten to the bare logical name the DataFusion
     session registers, and the whole thing rendered in the engine dialect.
+    ``order_keys`` is the approved composite total order — the verified key
+    the binding recorded, never the Hub declaration alone.
     """
 
     statement: str
@@ -159,7 +161,7 @@ class ApprovedPlan:
     checksum: str
     query_path: str
     sort: str
-    sort_column: str
+    order_keys: tuple[str, ...]
     page_size: int
     snapshot_basis: str
     referenced_columns: frozenset[str]
@@ -189,12 +191,15 @@ class SingleModelPolicy:
     """Default plan policy: exactly one logical model, no external access.
 
     Built by the assembly from the deployment's trusted binding, the discovery
-    manifest entry and a live api-protocol reader. Approval parses the caller
-    SQL (the native generator speaks Trino), binds parameters, renders the
-    engine dialect and re-audits the transformed plan — the approved statement
-    is only allowed to touch the one bound logical table with the caller's
-    authorized columns. EP6 (federated plans) widens access by replacing this
-    policy; the executor never learns whether federation is enabled.
+    manifest entry, the recorded binding candidate and a live api-protocol
+    reader. Approval first binds the request to the approval chain — the
+    candidate must cite this manifest entry's discovery snapshot, carry the
+    approved composite key inside the published contract, and be the ACTIVE
+    release the activation reader reports — then parses the caller SQL (the
+    native generator speaks Trino), binds parameters, renders the engine
+    dialect and re-audits the transformed plan. EP6 (federated plans) widens
+    access by replacing this policy; the executor never learns whether
+    federation is enabled.
     """
 
     def __init__(
@@ -203,11 +208,15 @@ class SingleModelPolicy:
         binding: ConnectorBinding,
         manifest_entry: Mapping[str, Any],
         protocol_reader: Callable[[], Any],
+        binding_candidate: Mapping[str, Any] | None,
+        activation_reader: Callable[[], str | None],
     ) -> None:
-        """Bind the trusted binding, the manifest entry and the live protocol read."""
+        """Bind the trusted binding, the manifest entry, the approval and the active-release read."""
         self._binding = binding
         self._manifest = manifest_entry
         self._protocol_reader = protocol_reader
+        self._candidate = binding_candidate
+        self._activation_reader = activation_reader
 
     def approve(
         self,
@@ -216,14 +225,16 @@ class SingleModelPolicy:
         max_rows: int,
         context: TrustedQueryContext,
     ) -> ApprovedPlan:
-        """Verify identity, scope and the transformed plan, then freeze the plan.
+        """Verify approval, identity, scope and the transformed plan, then freeze the plan.
 
         Raises:
-            SdmExecutionRefused: identity, scope, protocol, statement or
-                transform checks failed. Zero business reads have happened.
+            SdmExecutionRefused: approval, identity, scope, protocol, statement
+                or transform checks failed. Zero business reads have happened.
         """
+        self._check_approval()
         self._check_scope(context)
         protocol = self._check_live_protocol()
+        order_keys = self._order_keys(context)
         tree, columns = self._parse_and_audit(statement, params, context)
         final_statement, final_columns = self._finalize(tree, columns)
         return ApprovedPlan(
@@ -233,13 +244,79 @@ class SingleModelPolicy:
             published_version=str(self._manifest["publishedVersion"]),
             checksum=str(self._manifest.get("checksum", "")),
             query_path=str(protocol["apiProtocol"]["queryPath"]),
-            sort=f"{self._sort_column(context)}:asc",
-            sort_column=self._sort_column(context),
+            sort=",".join(f"{column}:asc" for column in order_keys),
+            order_keys=order_keys,
             page_size=int(protocol["apiProtocol"]["maxPageSize"]),
             snapshot_basis=context.snapshot_basis,
             referenced_columns=final_columns,
             max_rows=max_rows,
         )
+
+    def _check_approval(self) -> None:
+        """The recorded binding candidate must cite this exact contract, actively.
+
+        A missing candidate, a cross-domain or cross-source record, a version
+        drift, a missing or stale discovery-snapshot reference, a key outside
+        the published contract, or a release that is not the currently active
+        one all refuse before any business read.
+        """
+        candidate = self._candidate
+        if not candidate:
+            raise SdmExecutionRefused(
+                "no-approved-binding",
+                "no approved binding candidate references this model's discovery snapshot",
+            )
+        for key in ("namespaceId", "sourceId", "code"):
+            if str(candidate.get(key, "")) != str(self._manifest.get(key, "")):
+                raise SdmExecutionRefused(
+                    "approval-source-mismatch",
+                    f"the recorded binding candidate and the discovery manifest disagree on {key}",
+                )
+        if str(candidate.get("modelVersion", "")) != str(self._manifest["publishedVersion"]):
+            raise SdmExecutionRefused(
+                "approval-version-mismatch",
+                "the recorded binding candidate was verified against a different model version",
+            )
+        digest = str(self._manifest.get("contractDigest", ""))
+        if not digest or not str(candidate.get("discoveryDigest", "")):
+            raise SdmExecutionRefused(
+                "missing-approval-reference",
+                "the approval chain does not cite an immutable discovery snapshot",
+            )
+        if str(candidate["discoveryDigest"]) != digest:
+            raise SdmExecutionRefused(
+                "approval-reference-drift",
+                "the recorded approval cites a different discovery snapshot; rescan and re-review",
+            )
+        key_columns = tuple(str(column) for column in candidate.get("primaryKey") or ())
+        if not key_columns:
+            raise SdmExecutionRefused(
+                "no-approved-order-key",
+                "the recorded binding candidate carries no approved key columns",
+            )
+        public = self._public_columns()
+        if any(column not in public for column in key_columns):
+            raise SdmExecutionRefused(
+                "approval-key-out-of-contract",
+                "the approved key reaches columns outside the published contract",
+            )
+        active = self._read_active_release()
+        if active != str(candidate.get("release", "")):
+            raise SdmExecutionRefused(
+                "not-activated",
+                "the approved candidate release is not the deployment's active release",
+            )
+
+    def _read_active_release(self) -> str | None:
+        """The deployment's current active release, as the assembly reports it."""
+        try:
+            return self._activation_reader()
+        except SdmExecutionRefused:
+            raise
+        except Exception as exc:  # noqa: BLE001 — any read failure is a refusal
+            raise SdmExecutionRefused(
+                "activation-unreadable", f"the active release could not be read: {_brief(exc)}"
+            ) from exc
 
     def _check_scope(self, context: TrustedQueryContext) -> None:
         """The context's subject, source, grant and credential must line up."""
@@ -285,7 +362,7 @@ class SingleModelPolicy:
         if not isinstance(protocol, dict):
             raise SdmExecutionRefused("protocol-unreadable", "the live api-protocol is not a JSON object")
         for key, expected in (
-            ("viewId", self._manifest["code"]),
+            ("viewId", self._manifest.get("viewId", self._manifest["code"])),
             ("code", self._manifest["code"]),
             ("publishedVersion", self._manifest["publishedVersion"]),
             ("checksum", self._manifest.get("checksum", "")),
@@ -468,19 +545,29 @@ class SingleModelPolicy:
         self._check_functions(final_tree)
         return final_statement, columns
 
-    def _sort_column(self, context: TrustedQueryContext) -> str:
-        """The declared hub key backs the stable total order for pagination."""
-        sort_column = str(self._manifest.get("hubField", ""))
-        if not sort_column:
+    def _order_keys(self, context: TrustedQueryContext) -> tuple[str, ...]:
+        """The approved composite key backs the verified total order for paging.
+
+        The order is the recorded candidate's approved key — never the Hub
+        declaration alone — and every key column must sit inside the query
+        credential's scope, or the page order cannot be verified for this
+        request. The caller's grant is covered transitively: the scope check
+        already refuses a credential reaching beyond the grant, so any key
+        inside the scope is inside the grant.
+        """
+        order_keys = tuple(str(column) for column in (self._candidate or {}).get("primaryKey") or ())
+        if not order_keys:
             raise SdmExecutionRefused(
-                "no-order-key", "the manifest records no declared hub key; a stable total order cannot be established"
+                "no-approved-order-key",
+                "the approval records no key columns; a stable total order cannot be established",
             )
-        if sort_column not in context.credential_scope_columns:
+        outside_scope = [column for column in order_keys if column not in context.credential_scope_columns]
+        if outside_scope:
             raise SdmExecutionRefused(
                 "order-key-out-of-scope",
-                "the declared hub key is outside the query credential's scope; the page order cannot be verified",
+                "the approved key is outside the query credential's scope; the page order cannot be verified",
             )
-        return sort_column
+        return order_keys
 
     def _public_columns(self) -> frozenset[str]:
         """The manifest's public column names."""
@@ -602,14 +689,16 @@ class SdmQueryExecutor:
         """Read the full authorized rowset page by page under the plan's order.
 
         Every page re-checks the approved version, batch echo, page echo,
-        column shape and the strictly ascending order key — any break fails
+        column shape and the strictly ascending approved order tuple — rows
+        that share a Hub value but differ in the next key column stay in
+        place, on one page and across page boundaries alike. Any break fails
         the whole query. Page end follows the published
         ``page-returned-rows`` semantics: a short page terminates the read.
         """
         reader = self._page_reader_factory(self._context.query_bearer)
         collected: list[dict[str, Any]] = []
         row_keys: set[str] | None = None
-        last_key: Any = None
+        last_key: tuple[Any, ...] | None = None
         page = 1
         while True:
             self._check_deadline(deadline)
@@ -646,17 +735,20 @@ class SdmQueryExecutor:
                     raise SdmExecutionFailed(
                         "missing-columns", f"page {page} lacks approved columns: {', '.join(sorted(missing))}"
                     )
-                page_keys = []
-                for row in rows:
-                    if plan.sort_column not in row or row[plan.sort_column] is None:
-                        raise SdmExecutionFailed("order-key-null", f"page {page} carries a missing or null order key")
-                    page_keys.append(row[plan.sort_column])
-                if last_key is not None and page_keys[0] <= last_key:
+                page_keys = [_order_tuple(row, plan.order_keys, page) for row in rows]
+                try:
+                    if last_key is not None and page_keys[0] <= last_key:
+                        raise SdmExecutionFailed(
+                            "duplicate-page", f"page {page} repeats or reorders the approved order key"
+                        )
+                    if any(later <= earlier for earlier, later in zip(page_keys, page_keys[1:], strict=False)):
+                        raise SdmExecutionFailed(
+                            "duplicate-page", f"page {page} is not in the approved order key order"
+                        )
+                except TypeError as exc:
                     raise SdmExecutionFailed(
-                        "duplicate-page", f"page {page} repeats or reorders the approved order key"
-                    )
-                if any(later <= earlier for earlier, later in zip(page_keys, page_keys[1:], strict=False)):
-                    raise SdmExecutionFailed("duplicate-page", f"page {page} is not in the approved order key order")
+                        "order-key-type", f"page {page} carries order-key values that cannot be compared"
+                    ) from exc
                 last_key = page_keys[-1]
             self._context.budget.record_read(count)
             if self._context.budget.rows_read > self._max_full_rows:
@@ -701,6 +793,16 @@ class SdmQueryExecutor:
         """Abort once the effective deadline has passed."""
         if time.monotonic() > deadline:
             raise SdmExecutionFailed("timeout", "the execution deadline passed before the query completed")
+
+
+def _order_tuple(row: Mapping[str, Any], order_keys: tuple[str, ...], page: int) -> tuple[Any, ...]:
+    """The comparable order tuple one row contributes, or a whole-query failure."""
+    values: list[Any] = []
+    for column in order_keys:
+        if column not in row or row[column] is None:
+            raise SdmExecutionFailed("order-key-null", f"page {page} carries a missing or null order key")
+        values.append(row[column])
+    return tuple(values)
 
 
 def _literal_for(name: str, value: Any) -> Any:

@@ -21,6 +21,7 @@ from coa_serve.clients.base import QueryExecutor, QueryResult
 
 # The harness puts deploy/sdm-connector on sys.path before sdm_connector imports.
 from vs_sdm_04_harness import (
+    ACTIVE_RELEASE,
     CODE,
     DATABASE,
     DETAIL_SQL,
@@ -32,6 +33,7 @@ from vs_sdm_04_harness import (
     SRC,
     TABLE,
     QueryFixtureServer,
+    build_binding_candidate,
     build_manifest_entry,
     build_rowset,
     make_context,
@@ -172,6 +174,8 @@ async def test_transformed_plan_drift_refuses_with_zero_business_requests() -> N
         binding=build_binding(server.endpoint),
         manifest_entry=build_manifest_entry(server.endpoint),
         protocol_reader=lambda: {"apiProtocol": {}},
+        binding_candidate=build_binding_candidate(build_manifest_entry(server.endpoint)),
+        activation_reader=lambda: ACTIVE_RELEASE,
     )
     tree = sqlglot.parse_one("SELECT id FROM item_material_requirement", read="postgres")
     with pytest.raises(SdmExecutionRefused) as excused:
@@ -186,8 +190,8 @@ async def test_two_subjects_get_their_own_grants_over_the_same_sql() -> None:
     """The same SQL text gives each subject exactly its own authorized columns."""
     server = QueryFixtureServer()
     server.httpd.rows = build_rowset(501)
-    narrow = make_context(server.endpoint, authorized=("id", "materials_name"))
-    broad = make_context(server.endpoint, authorized=("id", "materials_name", "copy_cnt"))
+    narrow = make_context(server.endpoint, authorized=("id", "materials_id", "materials_name"))
+    broad = make_context(server.endpoint, authorized=("id", "materials_id", "materials_name", "copy_cnt"))
     sql = f"SELECT materials_name, copy_cnt FROM {DATABASE}.{TABLE}"
     refused = make_executor(server, narrow)
     allowed = make_executor(server, broad)
@@ -215,8 +219,8 @@ async def test_each_subject_sends_only_its_own_query_credential() -> None:
         subject="user-two",
         namespace_id=NS,
         source_id=SRC,
-        authorized_columns=frozenset({"id", "materials_name"}),
-        credential_scope_columns=frozenset({"id", "materials_name"}),
+        authorized_columns=frozenset({"id", "materials_id", "materials_name"}),
+        credential_scope_columns=frozenset({"id", "materials_id", "materials_name"}),
         query_bearer=other_bearer,
         snapshot_basis="batch-2026-12-26",
         authorization_probe=lambda: None,
@@ -226,6 +230,8 @@ async def test_each_subject_sends_only_its_own_query_credential() -> None:
         binding=build_binding(server.endpoint),
         manifest_entry=build_manifest_entry(server.endpoint),
         protocol_reader=make_protocol_reader(server),
+        binding_candidate=build_binding_candidate(build_manifest_entry(server.endpoint)),
+        activation_reader=lambda: ACTIVE_RELEASE,
     )
     captured: list[str] = []
 
@@ -323,7 +329,12 @@ async def test_scope_and_basis_gaps_refuse() -> None:
 async def test_health_check_never_raises() -> None:
     """Health reports the live protocol, a broken reader and the closed state."""
     from sdm_connector.query_executor import SdmQueryExecutor, SingleModelPolicy
-    from vs_sdm_04_harness import build_binding, make_page_reader_factory, make_protocol_reader
+    from vs_sdm_04_harness import (
+        build_binding,
+        build_binding_candidate,
+        make_page_reader_factory,
+        make_protocol_reader,
+    )
 
     server = QueryFixtureServer()
     broken = SdmQueryExecutor(
@@ -332,6 +343,8 @@ async def test_health_check_never_raises() -> None:
             binding=build_binding(server.endpoint),
             manifest_entry=build_manifest_entry(server.endpoint),
             protocol_reader=make_protocol_reader(server),
+            binding_candidate=build_binding_candidate(build_manifest_entry(server.endpoint)),
+            activation_reader=lambda: ACTIVE_RELEASE,
         ),
         page_reader_factory=make_page_reader_factory(server),
         session_factory=lambda: None,
@@ -344,6 +357,8 @@ async def test_health_check_never_raises() -> None:
             binding=build_binding(server.endpoint),
             manifest_entry=build_manifest_entry(server.endpoint),
             protocol_reader=make_protocol_reader(server),
+            binding_candidate=build_binding_candidate(build_manifest_entry(server.endpoint)),
+            activation_reader=lambda: ACTIVE_RELEASE,
         ),
         page_reader_factory=make_page_reader_factory(server),
         session_factory=lambda: None,

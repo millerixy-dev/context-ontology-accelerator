@@ -52,6 +52,7 @@ from sdm_connector.query_executor import (
     TrustedQueryContext,
 )
 from sdm_connector.sql_engine import LocalSqlEngine
+from sdm_connector.version_manifest import contract_digest
 
 NS = "11111111-1111-4111-8111-111111111111"
 SRC = "12345678-1234-4123-8123-123456789abc"
@@ -70,6 +71,10 @@ QUERY_BEARER = f"Bearer {QUERY_VALUE}"
 
 DETAIL_COLUMNS = ("materials_name", "copy_cnt", "material_necessity")
 GROUP_COLUMN = "materials_type"
+ORDER_KEYS = ("id", "materials_id")
+ACTIVE_RELEASE = "S00017H-v3"
+EXPECTED_SORT = "id:asc,materials_id:asc"
+_UNSET = object()
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -126,7 +131,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif mode == "type_anomaly" and fault:
             served = [dict(row, copy_cnt="2") for row in server.page_rows(page)]
         elif mode == "missing_columns" and fault:
-            served = [{k: v for k, v in row.items() if k != server.sort_column} for row in server.page_rows(page)]
+            served = [{k: v for k, v in row.items() if k != server.order_columns[0]} for row in server.page_rows(page)]
         elif mode == "extra_columns" and fault:
             served = [dict(row, secret_column="x") for row in server.page_rows(page)]
         else:
@@ -174,8 +179,9 @@ class _QueryHTTPServer(ThreadingHTTPServer):
         self.fault_from_page = 2
         self.slow_seconds = 0.0
         self.batch = "batch-2026-12-26"
-        self.expected_sort = "id:asc"
-        self.sort_column = "id"
+        self.expected_sort = EXPECTED_SORT
+        self.sort_column = ORDER_KEYS[0]
+        self.order_columns = ORDER_KEYS
         self.version = "v3"
         self.drift_version = "v2"
         self.drift_batch = "batch-other-snapshot"
@@ -268,10 +274,11 @@ def build_manifest_entry(endpoint: str) -> dict[str, Any]:
     detail = json.loads((_FIXTURE_DIR / "detail.json").read_text(encoding="utf-8"))
     protocol = json.loads((_FIXTURE_DIR / "api_protocol.json").read_text(encoding="utf-8"))
     fields = [field for field in outputs["fields"] if field.get("exposed", False)]
-    return {
+    entry = {
         "namespaceId": NS,
         "sourceId": SRC,
         "modelId": str(detail["modelId"]),
+        "viewId": CODE,
         "code": CODE,
         "publishedVersion": str(protocol["publishedVersion"]),
         "checksum": str(protocol["checksum"]),
@@ -282,6 +289,27 @@ def build_manifest_entry(endpoint: str) -> dict[str, Any]:
             {"ordinal": field["ordinal"], "name": field["name"], "dataType": field["dataType"], "role": field["role"]}
             for field in fields
         ],
+    }
+    entry["contractDigest"] = contract_digest(entry)
+    return entry
+
+
+def build_binding_candidate(manifest_entry: dict[str, Any], *, release: str = ACTIVE_RELEASE) -> dict[str, Any]:
+    """The recorded binding candidate the approval chain hands the policy.
+
+    ``primaryKey`` is the verified composite key (task 1.3 evidence), cited
+    against the manifest entry's discovery digest; ``release`` is what the
+    activation reader must report before any business read.
+    """
+    return {
+        "namespaceId": manifest_entry["namespaceId"],
+        "sourceId": manifest_entry["sourceId"],
+        "code": manifest_entry["code"],
+        "modelVersion": manifest_entry["publishedVersion"],
+        "tableId": f"{DATABASE}.{TABLE}",
+        "discoveryDigest": manifest_entry["contractDigest"],
+        "primaryKey": list(ORDER_KEYS),
+        "release": release,
     }
 
 
@@ -324,12 +352,16 @@ class RevocationProbe:
 def make_context(
     endpoint: str,
     *,
-    authorized: tuple[str, ...] = ("id", *DETAIL_COLUMNS, GROUP_COLUMN),
+    authorized: tuple[str, ...] = ("id", "materials_id", *DETAIL_COLUMNS, GROUP_COLUMN),
     scope: tuple[str, ...] | None = None,
     budget: RequestBudget | None = None,
     probe: RevocationProbe | None = None,
 ) -> TrustedQueryContext:
-    """A trusted context for the fixed test subject over the loopback server."""
+    """A trusted context for the fixed test subject over the loopback server.
+
+    The default grant covers the approved order key columns: the pagination
+    protocol reads them to verify the composite total order.
+    """
     scope = scope or authorized
     return TrustedQueryContext(
         subject="user-sdm-04",
@@ -378,15 +410,28 @@ def make_executor(
     context: TrustedQueryContext,
     *,
     manifest_entry: dict[str, Any] | None = None,
+    binding_candidate: Any = _UNSET,
+    activation_reader: Any | None = None,
     max_full_rows: int = 50_000,
     resolutions: list[str] | None = None,
 ) -> Any:
-    """Wire the real executor: policy, page reader, DataFusion session factory."""
+    """Wire the real executor: approval, page reader, DataFusion session factory.
+
+    The default approval chain cites the manifest entry's discovery digest
+    with the composite key and reports ``ACTIVE_RELEASE`` as the active
+    release; tests override either to exercise refusal paths.
+    """
     entry = manifest_entry or build_manifest_entry(server.endpoint)
+    candidate = build_binding_candidate(entry) if binding_candidate is _UNSET else binding_candidate
+    if activation_reader is None:
+        release = candidate["release"] if candidate else ACTIVE_RELEASE
+        activation_reader = lambda: release  # noqa: E731 — the active pointer is a fixed value here
     policy = SingleModelPolicy(
         binding=build_binding(server.endpoint),
         manifest_entry=entry,
         protocol_reader=make_protocol_reader(server, resolutions),
+        binding_candidate=candidate,
+        activation_reader=activation_reader,
     )
     return SdmQueryExecutor(
         context=context,

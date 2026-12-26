@@ -21,6 +21,7 @@ import pytest
 
 # The harness puts deploy/sdm-connector on sys.path before sdm_connector imports.
 from vs_sdm_04_harness import (
+    ACTIVE_RELEASE,
     AGGREGATE_SQL,
     DETAIL_SQL,
     METADATA_VALUE,
@@ -30,6 +31,7 @@ from vs_sdm_04_harness import (
     SRC,
     QueryFixtureServer,
     build_binding,
+    build_binding_candidate,
     build_manifest_entry,
     build_rowset,
     make_context,
@@ -282,8 +284,8 @@ async def test_each_request_gets_its_own_query_credential_header() -> None:
             subject=subject,
             namespace_id=NS,
             source_id=SRC,
-            authorized_columns=frozenset({"id", "materials_name"}),
-            credential_scope_columns=frozenset({"id", "materials_name"}),
+            authorized_columns=frozenset({"id", "materials_id", "materials_name"}),
+            credential_scope_columns=frozenset({"id", "materials_id", "materials_name"}),
             query_bearer=bearer,
             snapshot_basis="batch-2026-12-26",
             authorization_probe=lambda: None,
@@ -295,6 +297,8 @@ async def test_each_request_gets_its_own_query_credential_header() -> None:
                 binding=build_binding(server.endpoint),
                 manifest_entry=build_manifest_entry(server.endpoint),
                 protocol_reader=make_protocol_reader(server),
+                binding_candidate=build_binding_candidate(build_manifest_entry(server.endpoint)),
+                activation_reader=lambda: ACTIVE_RELEASE,
             ),
             page_reader_factory=lambda value: SdmQueryClient(server.endpoint, bearer=value, timeout=10.0),
             session_factory=LocalSqlEngine,

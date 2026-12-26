@@ -181,7 +181,7 @@ async def test_page_format_and_json_payload_through_the_executor() -> None:
     """DATE and JSON-string payload columns survive the full execution path."""
     server = QueryFixtureServer()
     server.httpd.rows = build_rowset(501)
-    context = make_context(server.endpoint, authorized=("id", "page_format", "remark"))
+    context = make_context(server.endpoint, authorized=("id", "materials_id", "page_format", "remark"))
     executor = make_executor(server, context)
     result = await executor.execute(
         "SELECT id, page_format, remark FROM sdm_gz.item_material_requirement WHERE id = 99",
