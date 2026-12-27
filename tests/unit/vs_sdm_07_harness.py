@@ -482,6 +482,9 @@ def write_named_serve_config(
     execution_backend: str | None = None,
     sql_query_path: str | None = None,
     scope_columns: Mapping[str, tuple[str, ...]] | None = None,
+    release_evidence_path: str | None = None,
+    acceptance_subject: str | None = None,
+    acceptance_candidate_version: str | None = None,
 ) -> Path:
     """The serve configuration file over the named-code trust files."""
     config: dict[str, Any] = {
@@ -506,6 +509,12 @@ def write_named_serve_config(
         scope_paths = write_scope_files(tmp_path, scope_columns)
         config["subjectScopePath"] = str(scope_paths["subjectScopes"])
         config["credentialScopePath"] = str(scope_paths["credentialScopes"])
+    if release_evidence_path is not None:
+        config["releaseEvidencePath"] = release_evidence_path
+    if acceptance_subject is not None:
+        config["acceptanceSubject"] = acceptance_subject
+    if acceptance_candidate_version is not None:
+        config["acceptanceCandidateVersion"] = acceptance_candidate_version
     config_path = tmp_path / "serve-config.json"
     config_path.write_text(json.dumps(config), encoding="utf-8")
     return config_path

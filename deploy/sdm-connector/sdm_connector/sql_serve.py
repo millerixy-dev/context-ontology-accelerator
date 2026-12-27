@@ -130,6 +130,7 @@ from .readiness import (
     resolve_source_binding,
 )
 from .registry import ConnectorBinding, ConnectorRegistry
+from .release_evidence import ReleaseEvidenceGate, ReleaseEvidenceStore, ReleaseEvidenceUnavailable
 from .runtime_contract import RuntimeContractResolver
 from .scope_resolution import (
     CredentialScopeStore,
@@ -701,7 +702,8 @@ class SqlServeApp(LocalQueryServeApp):
 
     Admission (token, namespace, Cedar, audit, transport errors) is entirely
     the native pipeline. The dispatch override adds the SQL payload gate, the
-    readiness verify, the trusted source injection and the pre-delivery
+    readiness verify, the release-evidence gate (EP9.2), the controlled
+    acceptance binding, the trusted source injection and the pre-delivery
     recheck; everything between follows the native dispatch shape.
     """
 
@@ -716,6 +718,9 @@ class SqlServeApp(LocalQueryServeApp):
         approved_table: str,
         model_codes: tuple[str, ...] | None = None,
         approved_tables: tuple[str, ...] | None = None,
+        release_gate: ReleaseEvidenceGate | None = None,
+        acceptance_subject: str = "",
+        acceptance_candidate_version: str = "",
     ) -> None:
         """Pin the trust sources the dispatch override rechecks per request."""
         super().__init__(deps, allowed_hosts=allowed_hosts)
@@ -725,6 +730,9 @@ class SqlServeApp(LocalQueryServeApp):
         self._approved_table = approved_table
         self._model_codes = model_codes or (model_code,)
         self._approved_tables = approved_tables or (approved_table,)
+        self._release_gate = release_gate
+        self._acceptance_subject = acceptance_subject
+        self._acceptance_candidate_version = acceptance_candidate_version
 
     async def _authenticate(self, loop: Any, scope: dict) -> Any:
         """Run the native admission, then stash the validated bearer for the probe."""
@@ -760,6 +768,16 @@ class SqlServeApp(LocalQueryServeApp):
             ) from None
         options["dataSourceId"] = self._source_id
 
+        if self._acceptance_subject and self._user_id(identity) != self._acceptance_subject:
+            # EP9.2 — the acceptance entry is bound to one subject at assembly
+            # time; no tool parameter selects an acceptance identity.
+            logger.warning("sdm_sql_acceptance_refused", extra={"reason": "acceptance-subject"})
+            raise _DispatchError(
+                _STAGE_DISPATCH,
+                "AccessDeniedError",
+                AccessDeniedError("The acceptance entry is bound to another subject.").to_dict(request_id),
+            ) from None
+
         namespace = payload["namespace"]
         records: dict[str, dict[str, Any]] = {}
         try:
@@ -772,6 +790,18 @@ class SqlServeApp(LocalQueryServeApp):
                 "not_ready",
                 DataSourceUnavailableError("The data source is not ready for queries.").to_dict(request_id),
             ) from None
+        if self._acceptance_candidate_version:
+            for code in self._model_codes:
+                if str(records[code].get("publishedVersion", "")) != self._acceptance_candidate_version:
+                    logger.warning("sdm_sql_acceptance_refused", extra={"reason": "acceptance-version"})
+                    raise _DispatchError(
+                        _STAGE_DISPATCH,
+                        "AccessDeniedError",
+                        AccessDeniedError("The acceptance entry is bound to another model version.").to_dict(
+                            request_id
+                        ),
+                    ) from None
+        self._verify_release_evidence(namespace, records, request_id, "sdm_sql_release_refused")
         stashed = _REQUEST_TRUST.get()
         _REQUEST_TRUST.set(
             RequestTrust(
@@ -829,7 +859,7 @@ class SqlServeApp(LocalQueryServeApp):
         # must still verify — one drifted model stops the whole delivery.
         try:
             for code in self._model_codes:
-                self._coordinator.verify(namespace, self._source_id, code)
+                records[code] = self._coordinator.verify(namespace, self._source_id, code)
         except ReadinessUnavailable as error:
             logger.warning("sdm_sql_delivery_refused", extra={"reason": error.reason})
             raise _DispatchError(
@@ -837,7 +867,30 @@ class SqlServeApp(LocalQueryServeApp):
                 "not_ready",
                 DataSourceUnavailableError("The data source is no longer ready for queries.").to_dict(request_id),
             ) from None
+        self._verify_release_evidence(namespace, records, request_id, "sdm_sql_release_delivery_refused")
         return response.model_dump(by_alias=True, exclude_none=True, mode="json")
+
+    def _verify_release_evidence(
+        self, namespace: str, records: Mapping[str, dict[str, Any]], request_id: str, warning: str
+    ) -> None:
+        """The EP9.2 gate: real-comparison evidence must still cover every model.
+
+        The store re-reads its file per call, so a withdrawal lands on the
+        next check without a restart; missing, superseded, expired or
+        out-of-scope evidence closes the query with the controlled denial.
+        """
+        if self._release_gate is None:
+            return
+        try:
+            for code in self._model_codes:
+                self._release_gate.verify(namespace, self._source_id, code, records[code])
+        except ReleaseEvidenceUnavailable as error:
+            logger.warning(warning, extra={"reason": error.reason})
+            raise _DispatchError(
+                _STAGE_DISPATCH,
+                "AccessDeniedError",
+                AccessDeniedError("The binding has no valid release evidence.").to_dict(request_id),
+            ) from None
 
 
 # -- assembly and entry ---------------------------------------------------------
@@ -863,7 +916,12 @@ class SqlServeConfig:
     ``subject_scope_path`` and ``credential_scope_path`` name the two
     independent scope evidence stores (EP8.1); either without the other
     refuses at startup, both absent keeps the serve startable while every
-    target query refuses its scope evidence.
+    target query refuses its scope evidence. ``release_evidence_path`` names
+    the real-comparison evidence store (EP9.2); when set, every model's
+    normal query additionally needs valid release evidence beyond readiness.
+    ``acceptance_subject`` and ``acceptance_candidate_version`` bind the
+    controlled acceptance entry to one subject and one candidate version
+    (EP9.2); either without the other refuses at startup.
     """
 
     namespace_id: str
@@ -880,6 +938,9 @@ class SqlServeConfig:
     sql_query_path: str = ""
     subject_scope_path: str = ""
     credential_scope_path: str = ""
+    release_evidence_path: str = ""
+    acceptance_subject: str = ""
+    acceptance_candidate_version: str = ""
 
 
 def load_sql_serve_config(path: Path) -> SqlServeConfig:
@@ -944,6 +1005,15 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
     credential_scope_path = str(raw.get("credentialScopePath", ""))
     if credential_scope_path and not credential_scope_path.strip():
         raise SqlServeConfigError("serve config field 'credentialScopePath' must name a credential scope store file")
+    release_evidence_path = str(raw.get("releaseEvidencePath", ""))
+    if release_evidence_path and not release_evidence_path.strip():
+        raise SqlServeConfigError("serve config field 'releaseEvidencePath' must name a release evidence store file")
+    acceptance_subject = str(raw.get("acceptanceSubject", ""))
+    acceptance_candidate_version = str(raw.get("acceptanceCandidateVersion", ""))
+    if bool(acceptance_subject.strip()) != bool(acceptance_candidate_version.strip()):
+        raise SqlServeConfigError(
+            "serve config fields 'acceptanceSubject' and 'acceptanceCandidateVersion' must be configured together"
+        )
     raw_models = raw.get("federationModels", [])
     if not isinstance(raw_models, list):
         raise SqlServeConfigError("serve config field 'federationModels' must be a list of model codes")
@@ -964,6 +1034,9 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
         sql_query_path=sql_query_path.strip(),
         subject_scope_path=subject_scope_path.strip(),
         credential_scope_path=credential_scope_path.strip(),
+        release_evidence_path=release_evidence_path.strip(),
+        acceptance_subject=acceptance_subject.strip(),
+        acceptance_candidate_version=acceptance_candidate_version.strip(),
         **values,
     )
 
@@ -1208,6 +1281,13 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
             subject_provider=SubjectScopeStore(Path(config.subject_scope_path)),
             credential_provider=CredentialScopeStore(Path(config.credential_scope_path)),
         )
+    # EP9.2 — the release gate composes beyond the readiness re-check when the
+    # deployment names an evidence store: without valid real-comparison
+    # evidence the binding's normal queries stay closed. Loopback stacks that
+    # name no store keep the existing semantics.
+    release_gate: ReleaseEvidenceGate | None = None
+    if config.release_evidence_path:
+        release_gate = ReleaseEvidenceGate(ReleaseEvidenceStore(Path(config.release_evidence_path)))
     strategy = SdmSqlStrategy(
         sql_generator=SQLGenerator(
             llm_client=_client_from_factory_env("SDM_SQL_LLM_FACTORY"),
@@ -1262,6 +1342,9 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         approved_table=str(entry["table"]),
         model_codes=(config.model_code, *config.federation_models) if companion_models else None,
         approved_tables=tuple(approved_tables) if companion_models else None,
+        release_gate=release_gate,
+        acceptance_subject=config.acceptance_subject,
+        acceptance_candidate_version=config.acceptance_candidate_version,
     )
 
 
