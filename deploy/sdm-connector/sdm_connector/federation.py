@@ -36,6 +36,7 @@ from sdm_connector.query_executor import (
     _check_allowed_functions,
 )
 from sdm_connector.registry import ConnectorBinding
+from sdm_connector.scope_resolution import ModelScopeEvidence
 
 
 @dataclass(frozen=True)
@@ -180,13 +181,15 @@ class FederatedPlanPolicy:
         approved_of: Mapping[str, frozenset[str]],
         candidate_readers: Mapping[str, Callable[[], Any]],
         binding: ConnectorBinding,
+        scopes_of: Mapping[str, ModelScopeEvidence],
     ) -> None:
-        """Bind the participants, their approved columns and their approval evidence."""
+        """Bind the participants, their approved columns, their approval evidence and their scope evidence."""
         self._primary = primary
         self._participants = (primary, *companions)
         self._approved_of = dict(approved_of)
         self._candidate_readers = dict(candidate_readers)
         self._binding = binding
+        self._scopes_of = dict(scopes_of)
 
     def approve(
         self,
@@ -296,7 +299,25 @@ class FederatedPlanPolicy:
             code = participant.code
             if not self._approved_of.get(code):
                 raise SdmExecutionRefused("no-authorized-columns", f"model '{code}' carries no approved columns")
+            scope = self._scopes_of.get(code)
+            if scope is None:
+                raise SdmExecutionRefused(
+                    "scope-evidence-missing", f"model '{code}' carries no resolved scope evidence for this request"
+                )
+            public = frozenset(str(column["name"]) for column in participant.manifest_entry.get("columns", []))
+            if not scope.credential_scope_columns <= public:
+                raise SdmExecutionRefused(
+                    "credential-scope-out-of-contract",
+                    f"model '{code}'s query credential reaches columns outside the published contract",
+                )
             activations[code] = participant.policy.verify_activation(context)
+            keys = activations[code][1]
+            if any(key not in scope.credential_scope_columns for key in keys):
+                raise SdmExecutionRefused(
+                    "order-key-out-of-scope",
+                    f"model '{code}'s approved key is outside its query credential's scope; "
+                    "the page order cannot be verified",
+                )
             table = str(participant.manifest_entry["table"]).lower()
             if table in participants_by_table:
                 raise SdmExecutionRefused(
@@ -325,10 +346,15 @@ class FederatedPlanPolicy:
         tree: Any,
         participants_by_table: Mapping[str, str],
     ) -> dict[str, frozenset[str]]:
-        """Every referenced column must sit inside its own model's approved columns.
+        """Every referenced column must sit inside its own model's proven scopes.
 
-        Returns the referenced column set per participant code. A bare star
-        reads beyond any per-model contract in a joined plan and is refused.
+        The per-model grant is the approval projection intersected with that
+        model's subject grant and published contract; the credential check
+        then requires the source to actually return every referenced column.
+        One evidence record per model — a column name shared by two models
+        authorizes nothing across them. Returns the referenced column set per
+        participant code. A bare star reads beyond any per-model contract in a
+        joined plan and is refused.
         """
         from sqlglot import exp
 
@@ -337,7 +363,10 @@ class FederatedPlanPolicy:
             code: frozenset(str(column["name"]) for column in manifest.get("columns", []))
             for code, manifest in manifests.items()
         }
-        grant = {code: self._approved_of[code] & public[code] for code in manifests}
+        grant = {
+            code: self._approved_of[code] & public[code] & self._scopes_of[code].authorized_columns
+            for code in manifests
+        }
         output_aliases = {alias.alias for alias in tree.find_all(exp.Alias)}
         if any(star.find_ancestor(exp.AggFunc) is None for star in tree.find_all(exp.Star)):
             raise SdmExecutionRefused(
@@ -371,6 +400,12 @@ class FederatedPlanPolicy:
             if column.name not in grant[code]:
                 raise SdmExecutionRefused(
                     "column-not-authorized", f"column '{column.name}' is not in the caller's grant"
+                )
+            if column.name not in self._scopes_of[code].credential_scope_columns:
+                raise SdmExecutionRefused(
+                    "column-outside-credential-scope",
+                    f"column '{column.name}' is outside model '{code}'s query credential's scope; "
+                    "the source cannot return it",
                 )
             referenced[code].add(column.name)
         return {code: frozenset(columns) for code, columns in referenced.items()}

@@ -98,12 +98,16 @@ from vs_sdm_05_harness import (  # noqa: E402
     SNAPSHOT_BASIS,
     STRUCTURAL_FINGERPRINT,
     SUBJECT_TEMPLATE,
+    TEST_SUBJECT,
     ControlledProbe,
     StubCedar,
     StubIdentityProvider,
     StubSqlWriter,
     StubValidator,
     build_candidate,
+    fixture_credential,
+    fixture_grant,
+    fixture_scope_resolver,
 )
 
 pytestmark = pytest.mark.unit
@@ -438,6 +442,16 @@ class FederationServeStack:
         self.resolutions: list[str] = []
         self.audit: list[dict[str, Any]] = audit if audit is not None else []
         self.probes: list[ControlledProbe] = []
+        # EP8.1 — one independent evidence record per participant model; the
+        # fixture grants the test subject each model's whole approved set.
+        self.subject_grants: dict[tuple[str, str, str], dict[str, Any]] = {
+            (TEST_SUBJECT, NS, CODE): fixture_grant(APPROVED_COLUMNS),
+            (TEST_SUBJECT, NS, COMPANION_CODE): fixture_grant(COMPANION_APPROVED),
+        }
+        self.credential_scopes: dict[tuple[str, str], dict[str, Any]] = {
+            (NS, CODE): fixture_credential(APPROVED_COLUMNS),
+            (NS, COMPANION_CODE): fixture_credential(COMPANION_APPROVED),
+        }
         self.reader = StubRowReader(
             rowsets or default_rowsets(),
             fail_on=fail_on,
@@ -488,6 +502,7 @@ class FederationServeStack:
             max_full_rows=max_full_rows,
             federation=federation_arg,
             backend_factory=backend_factory,
+            scope_resolver=fixture_scope_resolver(self.subject_grants, self.credential_scopes),
         )
         orchestrator = Orchestrator(
             metric_resolver=DeferredDependency("metric_resolver"),

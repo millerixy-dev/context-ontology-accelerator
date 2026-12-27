@@ -41,11 +41,14 @@ result.
 
 Identity never travels through the payload: the adapter reads the verified
 user from the rebuilt profile, the trusted source from the injected options,
-and the approved columns from the fingerprint of the readiness record the
-dispatch verified moments before. Per-request state crosses the
-orchestrator/tier boundary (which passes only query, namespace and a shared
-context) through a context variable set by the app itself — the native
-machinery is untouched, and closing this entry restores the Cypher baseline.
+and the request's column scopes from independent scope evidence (EP8.1) — the
+subject grant, the source credential scope and the approval projection of the
+readiness record the dispatch verified moments before, resolved per request
+by :class:`~sdm_connector.scope_resolution.ScopeResolver`. Per-request state
+crosses the orchestrator/tier boundary (which passes only query, namespace
+and a shared context) through a context variable set by the app itself — the
+native machinery is untouched, and closing this entry restores the Cypher
+baseline.
 """
 
 from __future__ import annotations
@@ -128,6 +131,7 @@ from .readiness import (
 )
 from .registry import ConnectorBinding, ConnectorRegistry
 from .runtime_contract import RuntimeContractResolver
+from .scope_resolution import CredentialScopeStore, ModelScopeEvidence, ScopeResolver, SubjectScopeStore
 from .sql_engine import LocalSqlEngine
 from .version_manifest import VersionManifest
 
@@ -431,6 +435,7 @@ class SdmSqlStrategy:
         federation: FederatedAssembly | None = None,
         query_credential_provider: QueryCredentialProvider | None = None,
         backend_factory: Callable[[], Any] | None = None,
+        scope_resolver: ScopeResolver | None = None,
     ) -> None:
         """Bind the trusted assembly inputs; nothing here touches the network."""
         self._sql_generator = sql_generator
@@ -451,6 +456,7 @@ class SdmSqlStrategy:
         self._federation = federation
         self._query_credential_provider = query_credential_provider
         self._backend_factory = backend_factory
+        self._scope_resolver = scope_resolver
 
     async def resolve(self, query: str, namespace: str, context: Any) -> Any:
         """Assemble the request executor and run the native strategy over it."""
@@ -483,8 +489,16 @@ class SdmSqlStrategy:
                 logger.warning("sdm_sql_credential_unavailable", extra={"ref": self._binding.query_credential_ref})
                 raise DataSourceUnavailableError("The query credential is not configured.") from None
 
+        # EP8.1 — the request's scopes come from independent evidence, never
+        # from copying the approval projection into both fields. A missing
+        # provider set, missing/expired evidence, an unprovable row-policy
+        # equivalence or an over-broad credential refuses here, before any
+        # executor — and therefore before any business read — exists.
+        scopes = self._scope_evidence(user_id, namespace, records)
+
         if self._federation is None:
-            approved = frozenset(str(column) for column in trust.record["fingerprint"]["approvedColumns"])
+            scope = scopes[str(trust.record["code"])]
+            authorized, credential_scope = scope.authorized_columns, scope.credential_scope_columns
             policy: SingleModelPolicy | FederatedPlanPolicy = SingleModelPolicy(
                 binding=self._binding,
                 manifest_entry=self._manifest,
@@ -493,15 +507,15 @@ class SdmSqlStrategy:
                 activation_reader=self._activation_reader,
             )
         else:
-            policy, approved = self._federated_policy(records)
+            policy, authorized, credential_scope = self._federated_policy(records, scopes)
 
         executor = SdmQueryExecutor(
             context=TrustedQueryContext(
                 subject=user_id,
                 namespace_id=namespace,
                 source_id=data_source_id,
-                authorized_columns=approved,
-                credential_scope_columns=approved,
+                authorized_columns=authorized,
+                credential_scope_columns=credential_scope,
                 query_bearer=query_bearer,
                 snapshot_basis=self._snapshot_basis,
                 authorization_probe=self._probe_factory(trust.bearer_header, namespace),
@@ -530,15 +544,44 @@ class SdmSqlStrategy:
             raise mapped
         return result
 
-    def _federated_policy(self, records: Mapping[str, dict[str, Any]]) -> tuple[FederatedPlanPolicy, frozenset[str]]:
+    def _scope_evidence(
+        self, user_id: str, namespace: str, records: Mapping[str, dict[str, Any]]
+    ) -> dict[str, ModelScopeEvidence]:
+        """The per-model scope evidence the request context carries (EP8.1).
+
+        The approval projection comes from the readiness fingerprints the
+        dispatch verified; the subject grants and credential scopes come from
+        the resolver's independent providers. Every refusal maps onto the
+        controlled 403 the serve boundary delivers — the client body never
+        carries the precise reason (CWE-209).
+        """
+        if self._scope_resolver is None:
+            logger.warning("sdm_sql_scope_refused", extra={"reason": "scope-evidence-missing"})
+            raise AccessDeniedError("scope-evidence-missing")
+        approvals = {
+            code: frozenset(str(column) for column in record["fingerprint"]["approvedColumns"])
+            for code, record in records.items()
+        }
+        try:
+            return self._scope_resolver.resolve(user_id, namespace, approvals)
+        except SdmExecutionRefused as error:
+            logger.warning("sdm_sql_scope_refused", extra={"reason": error.reason})
+            raise AccessDeniedError(error.reason) from None
+
+    def _federated_policy(
+        self,
+        records: Mapping[str, dict[str, Any]],
+        scopes: Mapping[str, ModelScopeEvidence],
+    ) -> tuple[FederatedPlanPolicy, frozenset[str], frozenset[str]]:
         """The federated plan policy over every verified participant record.
 
         Each participant's SingleModelPolicy re-runs its own approval chain,
         live protocol and order-key checks; the join structure, its approved
-        relation and the per-model column grants are the federated policy's
-        checks. The request context carries the union grant — the credential
-        cannot reach beyond it, and every column is still checked against its
-        own model's approved columns before any read.
+        relation and the per-model scope evidence are the federated policy's
+        checks. The request context carries the union of the per-model proven
+        scopes — it feeds only the shared context checks, while every
+        per-model authorization uses that model's own evidence record; the
+        bare-name union never authorizes a column across models.
         """
         assert self._federation is not None
         primary_code = str(self._manifest["code"])
@@ -574,7 +617,8 @@ class SdmSqlStrategy:
             primary_code: self._federation.primary_candidate_reader,
             **{model.code: model.candidate_reader for model in self._federation.companions},
         }
-        union = frozenset().union(*approved_of.values())
+        union_authorized = frozenset().union(*(scopes[code].authorized_columns for code in approved_of))
+        union_credential = frozenset().union(*(scopes[code].credential_scope_columns for code in approved_of))
         return (
             FederatedPlanPolicy(
                 primary=primary,
@@ -582,8 +626,10 @@ class SdmSqlStrategy:
                 approved_of=approved_of,
                 candidate_readers=candidate_readers,
                 binding=self._binding,
+                scopes_of=scopes,
             ),
-            union,
+            union_authorized,
+            union_credential,
         )
 
     def _budget_seconds(self, context: Any) -> float:
@@ -760,6 +806,10 @@ class SqlServeConfig:
     ``api_key`` resolves an ``X-API-Key`` per request — never via the bearer
     field. ``execution_backend`` names the registered ExecutionBackend the
     deployment binds (EP11.3); empty keeps the legacy single-backend path.
+    ``subject_scope_path`` and ``credential_scope_path`` name the two
+    independent scope evidence stores (EP8.1); either without the other
+    refuses at startup, both absent keeps the serve startable while every
+    target query refuses its scope evidence.
     """
 
     namespace_id: str
@@ -773,6 +823,8 @@ class SqlServeConfig:
     federation_models: tuple[str, ...] = ()
     query_auth_mode: str = BEARER_AUTH_MODE
     execution_backend: str = ""
+    subject_scope_path: str = ""
+    credential_scope_path: str = ""
 
 
 def load_sql_serve_config(path: Path) -> SqlServeConfig:
@@ -811,6 +863,12 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
     execution_backend = str(raw.get("executionBackend", ""))
     if execution_backend and not execution_backend.strip():
         raise SqlServeConfigError("serve config field 'executionBackend' must name a registered execution backend")
+    subject_scope_path = str(raw.get("subjectScopePath", ""))
+    if subject_scope_path and not subject_scope_path.strip():
+        raise SqlServeConfigError("serve config field 'subjectScopePath' must name a subject scope store file")
+    credential_scope_path = str(raw.get("credentialScopePath", ""))
+    if credential_scope_path and not credential_scope_path.strip():
+        raise SqlServeConfigError("serve config field 'credentialScopePath' must name a credential scope store file")
     raw_models = raw.get("federationModels", [])
     if not isinstance(raw_models, list):
         raise SqlServeConfigError("serve config field 'federationModels' must be a list of model codes")
@@ -828,6 +886,8 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
         federation_models=tuple(federation_models),
         query_auth_mode=auth_mode,
         execution_backend=execution_backend.strip(),
+        subject_scope_path=subject_scope_path.strip(),
+        credential_scope_path=credential_scope_path.strip(),
         **values,
     )
 
@@ -1037,6 +1097,19 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         raise SqlServeConfigError(
             f"serve config field 'executionBackend' names no registered backend: {error}"
         ) from None
+    # EP8.1 — the two scope evidence stores are independent sources; both or
+    # neither. A half-configured deployment would refuse every query at
+    # resolution time, so the misconfiguration surfaces at startup instead.
+    scope_resolver: ScopeResolver | None = None
+    if config.subject_scope_path or config.credential_scope_path:
+        if not config.subject_scope_path or not config.credential_scope_path:
+            raise SqlServeConfigError(
+                "serve config fields 'subjectScopePath' and 'credentialScopePath' must be configured together"
+            )
+        scope_resolver = ScopeResolver(
+            subject_provider=SubjectScopeStore(Path(config.subject_scope_path)),
+            credential_provider=CredentialScopeStore(Path(config.credential_scope_path)),
+        )
     strategy = SdmSqlStrategy(
         sql_generator=SQLGenerator(
             llm_client=_client_from_factory_env("SDM_SQL_LLM_FACTORY"),
@@ -1054,6 +1127,7 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         activation_reader=read_active_release,
         query_credential_provider=query_credentials,
         backend_factory=backend_factory,
+        scope_resolver=scope_resolver,
         federation=(
             FederatedAssembly(
                 primary_candidate_reader=lambda: binding_manifest.candidate(

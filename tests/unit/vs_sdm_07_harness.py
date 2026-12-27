@@ -27,7 +27,7 @@ import copy
 import json
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -52,6 +52,9 @@ from vs_sdm_04_harness import (  # noqa: E402
     SRC,
     build_rowset,
 )
+from vs_sdm_05_harness import SCOPE_POLICY_REF, SCOPE_VALID_UNTIL  # noqa: E402
+
+REPLAY_SUBJECT = "user-sdm-07"
 
 NAMED_VIEW_ID = "S00017H"
 NAMED_CODE = "item_material_requirement"
@@ -433,6 +436,43 @@ def write_named_trust_files(
     }
 
 
+def write_scope_files(
+    tmp_path: Path,
+    codes_columns: Mapping[str, tuple[str, ...]],
+) -> dict[str, Path]:
+    """The two independent scope evidence stores (EP8.1) over the replay subject.
+
+    Both stores grant every listed model the same columns to the replay
+    subject and its credential, with the shared row-policy reference — the
+    shape a working deployment declares; suites that narrow a scope write
+    their own files instead.
+    """
+    subject_store: dict[str, Any] = {NS: {}}
+    credential_store: dict[str, Any] = {NS: {}}
+    for code, columns in codes_columns.items():
+        subject_store[NS][code] = {
+            REPLAY_SUBJECT: {
+                "readableColumns": list(columns),
+                "rowPolicyRef": SCOPE_POLICY_REF,
+                "source": "replay-subject-store",
+                "authorizationVersion": "v1",
+                "validUntil": SCOPE_VALID_UNTIL,
+            }
+        }
+        credential_store[NS][code] = {
+            "reachableColumns": list(columns),
+            "rowPolicyRef": SCOPE_POLICY_REF,
+            "source": "replay-credential-store",
+            "credentialVersion": "v1",
+            "validUntil": SCOPE_VALID_UNTIL,
+        }
+    subject_path = tmp_path / "subject-scope-store.json"
+    credential_path = tmp_path / "credential-scope-store.json"
+    subject_path.write_text(json.dumps(subject_store), encoding="utf-8")
+    credential_path.write_text(json.dumps(credential_store), encoding="utf-8")
+    return {"subjectScopes": subject_path, "credentialScopes": credential_path}
+
+
 def write_named_serve_config(
     tmp_path: Path,
     paths: dict[str, Path],
@@ -440,6 +480,7 @@ def write_named_serve_config(
     query_auth_mode: str | None = None,
     federation_models: tuple[str, ...] = (),
     execution_backend: str | None = None,
+    scope_columns: Mapping[str, tuple[str, ...]] | None = None,
 ) -> Path:
     """The serve configuration file over the named-code trust files."""
     config: dict[str, Any] = {
@@ -458,6 +499,10 @@ def write_named_serve_config(
         config["federationModels"] = list(federation_models)
     if execution_backend is not None:
         config["executionBackend"] = execution_backend
+    if scope_columns is not None:
+        scope_paths = write_scope_files(tmp_path, scope_columns)
+        config["subjectScopePath"] = str(scope_paths["subjectScopes"])
+        config["credentialScopePath"] = str(scope_paths["credentialScopes"])
     config_path = tmp_path / "serve-config.json"
     config_path.write_text(json.dumps(config), encoding="utf-8")
     return config_path
@@ -538,7 +583,7 @@ def stub_replay_admission(monkeypatch: Any) -> None:
     class ReplayIdentityProvider:
         def resolve(self, token: Any) -> Any:
             return SimpleNamespace(
-                principal=SimpleNamespace(user_id="user-sdm-07"),
+                principal=SimpleNamespace(user_id=REPLAY_SUBJECT),
                 allows_namespace=lambda namespace: namespace == NS,
             )
 

@@ -128,12 +128,15 @@ class TrustedQueryContext:
 
     The assembly resolves every member from the authenticated principal, the
     source record and the deployment's credential store — never from request
-    payload. ``authorized_columns`` is what the caller may read;
-    ``credential_scope_columns`` is what the subject-scoped query credential
-    restricts the SDM service to *before* rows are returned. Approval requires
-    ``credential_scope_columns ⊆ authorized_columns``: the credential must not
-    reach beyond the grant, so fetched rows are already limited to the
-    authorized columns and no post-filtering of wider data happens.
+    payload. ``authorized_columns`` is the subject grant intersected with the
+    approval projection — the widest set a plan may reference;
+    ``credential_scope_columns`` is what the source-side query credential can
+    actually return. Both come from independent scope evidence (EP8.1), and
+    the resolver proves ``credential_scope_columns ⊆ authorized_columns``
+    before the request runs: the credential cannot reach beyond the grant, so
+    fetched rows are already limited to the authorized columns and no
+    post-filtering of wider data happens. Every referenced column must sit
+    inside BOTH scopes (EP8.2).
     """
 
     subject: str
@@ -611,6 +614,11 @@ class SingleModelPolicy:
                 continue  # an ORDER BY reference to the statement's own output alias
             if name not in authorized:
                 raise SdmExecutionRefused("column-not-authorized", f"column '{name}' is not in the caller's grant")
+            if name not in context.credential_scope_columns:
+                raise SdmExecutionRefused(
+                    "column-outside-credential-scope",
+                    f"column '{name}' is outside the query credential's scope; the source cannot return it",
+                )
             referenced.add(name)
         if star is not None:
             if not (authorized == context.credential_scope_columns == self._public_columns()):

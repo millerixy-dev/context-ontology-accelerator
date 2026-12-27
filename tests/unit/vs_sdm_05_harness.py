@@ -66,6 +66,11 @@ from sdm_connector.readiness import (  # noqa: E402
     ReadinessRecordStore,
 )
 from sdm_connector.registry import ConnectorRegistry  # noqa: E402
+from sdm_connector.scope_resolution import (  # noqa: E402
+    ScopeEvidenceUnavailable,
+    ScopeResolver,
+    SubjectGrant,
+)
 from sdm_connector.sql_engine import LocalSqlEngine  # noqa: E402
 from sdm_connector.sql_serve import SdmSqlStrategy, SqlServeApp  # noqa: E402
 from sdm_connector.version_manifest import VersionManifest  # noqa: E402
@@ -231,6 +236,106 @@ class StubSqlWriter:
         )
 
 
+# -- scope evidence stubs (EP8.1 providers, dict-backed and per-test mutable) --
+
+
+SCOPE_POLICY_REF = "fixture-row-policy"
+SCOPE_VALID_UNTIL = 4102444800.0  # 2100-01-01 — far beyond any replay
+
+
+def fixture_grant(
+    columns: tuple[str, ...],
+    *,
+    policy: str = SCOPE_POLICY_REF,
+    version: str = "v1",
+    valid_until: float | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    """One subject grant record a stub provider serves; tests mutate the dict."""
+    return {
+        "readableColumns": list(columns),
+        "rowPolicyRef": policy,
+        "source": "fixture-subject-store",
+        "authorizationVersion": version,
+        "validUntil": SCOPE_VALID_UNTIL if valid_until is None else valid_until,
+        **extra,
+    }
+
+
+def fixture_credential(
+    columns: tuple[str, ...],
+    *,
+    policy: str = SCOPE_POLICY_REF,
+    version: str = "v1",
+    valid_until: float | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    """One credential scope record a stub provider serves; tests mutate the dict."""
+    return {
+        "reachableColumns": list(columns),
+        "rowPolicyRef": policy,
+        "source": "fixture-credential-store",
+        "credentialVersion": version,
+        "validUntil": SCOPE_VALID_UNTIL if valid_until is None else valid_until,
+        **extra,
+    }
+
+
+class StubSubjectScopeProvider:
+    """Dict-backed subject grants, re-read per request and mutable per test."""
+
+    def __init__(self, grants: dict[tuple[str, str, str], dict[str, Any]]) -> None:
+        self.grants = grants
+
+    def subject_grant(self, subject: str, namespace_id: str, model_code: str) -> SubjectGrant:
+        """The grant for one lookup key, or the unavailable signal."""
+        record = self.grants.get((subject, namespace_id, model_code))
+        if record is None:
+            raise ScopeEvidenceUnavailable(f"no fixture grant for subject {subject!r} on model {model_code!r}")
+        return SubjectGrant(
+            model_code=model_code,
+            readable_columns=frozenset(record["readableColumns"]),
+            row_policy_ref=str(record.get("rowPolicyRef", "")),
+            source=str(record.get("source", "")),
+            authorization_version=str(record.get("authorizationVersion", "")),
+            valid_until=float(record.get("validUntil", SCOPE_VALID_UNTIL)),
+        )
+
+
+class StubCredentialScopeProvider:
+    """Dict-backed credential scopes, re-read per request and mutable per test."""
+
+    def __init__(self, scopes: dict[tuple[str, str], dict[str, Any]]) -> None:
+        self.scopes = scopes
+
+    def credential_scope(self, namespace_id: str, model_code: str) -> Any:
+        """The scope for one lookup key, or the unavailable signal."""
+        from sdm_connector.scope_resolution import CredentialScope
+
+        record = self.scopes.get((namespace_id, model_code))
+        if record is None:
+            raise ScopeEvidenceUnavailable(f"no fixture credential scope for model {model_code!r}")
+        return CredentialScope(
+            model_code=model_code,
+            reachable_columns=frozenset(record["reachableColumns"]),
+            row_policy_ref=str(record.get("rowPolicyRef", "")),
+            source=str(record.get("source", "")),
+            credential_version=str(record.get("credentialVersion", "")),
+            valid_until=float(record.get("validUntil", SCOPE_VALID_UNTIL)),
+        )
+
+
+def fixture_scope_resolver(
+    subject_grants: dict[tuple[str, str, str], dict[str, Any]],
+    credential_scopes: dict[tuple[str, str], dict[str, Any]],
+) -> ScopeResolver:
+    """A resolver over two mutable dict-backed providers."""
+    return ScopeResolver(
+        subject_provider=StubSubjectScopeProvider(subject_grants),
+        credential_provider=StubCredentialScopeProvider(credential_scopes),
+    )
+
+
 # -- trust state (real file-backed stores, stubbed row + branch) ---------------
 
 
@@ -343,6 +448,15 @@ class ServeStack:
         self.resolutions: list[str] = []
         self.audit: list[dict[str, Any]] = audit if audit is not None else []
         self.probes: list[ControlledProbe] = []
+        # EP8.1 — the fixture grants the test subject the whole approved set,
+        # so existing replays behave exactly as before; a suite narrows a
+        # record in these dicts to prove the refusal paths.
+        self.subject_grants: dict[tuple[str, str, str], dict[str, Any]] = {
+            (TEST_SUBJECT, NS, CODE): fixture_grant(APPROVED_COLUMNS),
+        }
+        self.credential_scopes: dict[tuple[str, str], dict[str, Any]] = {
+            (NS, CODE): fixture_credential(APPROVED_COLUMNS),
+        }
         strategy = SdmSqlStrategy(
             sql_generator=self.writer,
             # The firewall's Cedar *policy* layer is the NullCedarAuthorizer seam
@@ -360,6 +474,7 @@ class ServeStack:
             session_factory=LocalSqlEngine,
             max_full_rows=50_000,
             backend_factory=backend_factory,
+            scope_resolver=fixture_scope_resolver(self.subject_grants, self.credential_scopes),
         )
         orchestrator = Orchestrator(
             metric_resolver=DeferredDependency("metric_resolver"),

@@ -34,6 +34,7 @@ import pytest
 from vs_sdm_04_harness import ARN, DATABASE, DETAIL_COLUMNS, DETAIL_SQL, GROUP_COLUMN, NS, SRC
 from vs_sdm_05_harness import SERVE_ORIGIN, SERVE_PORT, SNAPSHOT_BASIS, TEST_TOKEN_VALUE, StubSqlWriter
 from vs_sdm_06_harness import (
+    COMPANION_APPROVED,
     COMPANION_CHECKSUM,
     COMPANION_CODE,
     COMPANION_QUERY_PATH,
@@ -102,7 +103,15 @@ def write_federated_files(server: ContractRecordingServer, tmp_path: Path) -> tu
     paths = write_named_trust_files(
         tmp_path, server.endpoint, entry, approved=DETAIL_GRANT, companion_entry=companion_entry
     )
-    return write_named_serve_config(tmp_path, paths, federation_models=(COMPANION_CODE,)), paths
+    return (
+        write_named_serve_config(
+            tmp_path,
+            paths,
+            federation_models=(COMPANION_CODE,),
+            scope_columns={NAMED_CODE: DETAIL_GRANT, COMPANION_CODE: COMPANION_APPROVED},
+        ),
+        paths,
+    )
 
 
 def activate_models(paths: dict[str, Path], codes: tuple[str, ...]) -> None:
@@ -231,7 +240,9 @@ class TestSingleTableApiKeyReplay:
         server = ContractRecordingServer(row_count=2)
         entry = build_named_entry(server.endpoint)
         paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
-        config_path = write_named_serve_config(tmp_path, paths, query_auth_mode="api_key")
+        config_path = write_named_serve_config(
+            tmp_path, paths, query_auth_mode="api_key", scope_columns={NAMED_CODE: DETAIL_GRANT}
+        )
         args = build_parser().parse_args(["--config", str(config_path), "--port", str(SERVE_PORT)])
         stub_replay_admission(monkeypatch)
         try:

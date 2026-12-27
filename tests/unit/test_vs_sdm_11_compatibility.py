@@ -129,6 +129,7 @@ def replay_args(tmp_path: Path, **config_kwargs: Any) -> Any:
     server = ContractRecordingServer(row_count=2, route_console_for={NAMED_VIEW_ID: named_protocol_doc()})
     entry = build_named_entry(server.endpoint)
     paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
+    config_kwargs.setdefault("scope_columns", {NAMED_CODE: DETAIL_GRANT})
     config_path = write_named_serve_config(tmp_path, paths, **config_kwargs)
     args = build_parser().parse_args(["--config", str(config_path), "--port", str(SERVE_PORT)])
     return server, paths, args
