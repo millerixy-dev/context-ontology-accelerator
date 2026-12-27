@@ -45,6 +45,11 @@ comparison rules:
    ``column-outside-credential-scope``).
 7. Federation keeps one evidence record per model; a column name shared by
    two models authorizes nothing across models.
+8. Re-verification (EP8.3) — the request pins its evidence
+   (:class:`RequestScopePin`); every probe stage re-reads both providers and
+   refuses on withdrawal, expiry, version drift or narrowing below what the
+   plan was approved to read (``scope-evidence-drift`` /
+   ``scope-evidence-narrowed``).
 
 Providers are re-read per request — a grant withdrawn between requests is
 visible to the next one, and no authorization result is reused across
@@ -140,6 +145,28 @@ class ModelScopeEvidence:
     credential_version: str
 
 
+@dataclass(frozen=True)
+class RequestScopePin:
+    """The scope facts one request was approved under (EP8.3).
+
+    Taken once when the strategy builds the request context; every probe
+    stage re-proves the pin against freshly re-read evidence. The fields pin
+    the design's request-level record: subject, authorization version,
+    credential reference and version, row-policy reference and the derived
+    scopes the approved plan was allowed to touch.
+    """
+
+    subject: str
+    namespace_id: str
+    model_code: str
+    credential_ref: str
+    authorized_columns: frozenset[str]
+    credential_scope_columns: frozenset[str]
+    authorization_version: str
+    credential_version: str
+    row_policy_ref: str
+
+
 @runtime_checkable
 class SubjectScopeProvider(Protocol):
     """Reads one subject's granted scope from the deployment's trusted records."""
@@ -214,6 +241,52 @@ class ScopeResolver:
                 credential_version=scope.credential_version,
             )
         return evidence
+
+    def verify_pins(self, pins: Mapping[str, RequestScopePin]) -> None:
+        """Re-prove every pinned participant's scope evidence (EP8.3).
+
+        Each probe stage — before the first read, between pages and before
+        delivery — re-reads both providers and compares them against the pin
+        taken when the request was approved. A withdrawn, expired, version
+        switched or narrowed record, or a row policy that stopped matching,
+        refuses; a plan approved under one pin cannot keep running under
+        weaker evidence.
+        """
+        for model_code, pin in sorted(pins.items()):
+            grant = self._subject_evidence(pin.subject, pin.namespace_id, model_code)
+            scope = self._credential_evidence(pin.namespace_id, model_code)
+            self._check_validity(grant, "subject grant", grant.authorization_version)
+            self._check_validity(scope, "credential scope", scope.credential_version)
+            if grant.authorization_version != pin.authorization_version:
+                raise SdmExecutionRefused(
+                    "scope-evidence-drift",
+                    f"the subject grant for model {model_code!r} moved from version "
+                    f"{pin.authorization_version!r} to {grant.authorization_version!r} mid-request",
+                )
+            if scope.credential_version != pin.credential_version:
+                raise SdmExecutionRefused(
+                    "scope-evidence-drift",
+                    f"the credential scope for model {model_code!r} moved from version "
+                    f"{pin.credential_version!r} to {scope.credential_version!r} mid-request",
+                )
+            if grant.row_policy_ref != pin.row_policy_ref or scope.row_policy_ref != pin.row_policy_ref:
+                raise SdmExecutionRefused(
+                    "row-policy-unproven",
+                    f"the row policy backing model {model_code!r} no longer matches the request's pin",
+                )
+            outside_grant = pin.authorized_columns - grant.readable_columns
+            if outside_grant:
+                raise SdmExecutionRefused(
+                    "scope-evidence-narrowed",
+                    f"the re-read subject grant no longer covers {sorted(outside_grant)} on model {model_code!r}",
+                )
+            outside_credential = pin.credential_scope_columns - scope.reachable_columns
+            if outside_credential:
+                raise SdmExecutionRefused(
+                    "scope-evidence-narrowed",
+                    f"the re-read credential scope no longer returns {sorted(outside_credential)} "
+                    f"on model {model_code!r}",
+                )
 
     def _subject_evidence(self, subject: str, namespace_id: str, model_code: str) -> SubjectGrant:
         """One subject grant, or the controlled missing-evidence refusal."""

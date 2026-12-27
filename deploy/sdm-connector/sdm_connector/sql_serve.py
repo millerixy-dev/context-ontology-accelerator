@@ -131,7 +131,13 @@ from .readiness import (
 )
 from .registry import ConnectorBinding, ConnectorRegistry
 from .runtime_contract import RuntimeContractResolver
-from .scope_resolution import CredentialScopeStore, ModelScopeEvidence, ScopeResolver, SubjectScopeStore
+from .scope_resolution import (
+    CredentialScopeStore,
+    ModelScopeEvidence,
+    RequestScopePin,
+    ScopeResolver,
+    SubjectScopeStore,
+)
 from .sql_engine import LocalSqlEngine
 from .version_manifest import VersionManifest
 
@@ -494,7 +500,7 @@ class SdmSqlStrategy:
         # provider set, missing/expired evidence, an unprovable row-policy
         # equivalence or an over-broad credential refuses here, before any
         # executor — and therefore before any business read — exists.
-        scopes = self._scope_evidence(user_id, namespace, records)
+        scopes, resolver = self._scope_evidence(user_id, namespace, records)
 
         if self._federation is None:
             scope = scopes[str(trust.record["code"])]
@@ -518,7 +524,7 @@ class SdmSqlStrategy:
                 credential_scope_columns=credential_scope,
                 query_bearer=query_bearer,
                 snapshot_basis=self._snapshot_basis,
-                authorization_probe=self._probe_factory(trust.bearer_header, namespace),
+                authorization_probe=self._request_probe(user_id, trust.bearer_header, namespace, resolver, scopes),
                 budget=RequestBudget(wall_clock_seconds=self._budget_seconds(context)),
             ),
             policy=policy,
@@ -546,7 +552,7 @@ class SdmSqlStrategy:
 
     def _scope_evidence(
         self, user_id: str, namespace: str, records: Mapping[str, dict[str, Any]]
-    ) -> dict[str, ModelScopeEvidence]:
+    ) -> tuple[dict[str, ModelScopeEvidence], ScopeResolver]:
         """The per-model scope evidence the request context carries (EP8.1).
 
         The approval projection comes from the readiness fingerprints the
@@ -555,7 +561,8 @@ class SdmSqlStrategy:
         controlled 403 the serve boundary delivers — the client body never
         carries the precise reason (CWE-209).
         """
-        if self._scope_resolver is None:
+        resolver = self._scope_resolver
+        if resolver is None:
             logger.warning("sdm_sql_scope_refused", extra={"reason": "scope-evidence-missing"})
             raise AccessDeniedError("scope-evidence-missing")
         approvals = {
@@ -563,10 +570,49 @@ class SdmSqlStrategy:
             for code, record in records.items()
         }
         try:
-            return self._scope_resolver.resolve(user_id, namespace, approvals)
+            return resolver.resolve(user_id, namespace, approvals), resolver
         except SdmExecutionRefused as error:
             logger.warning("sdm_sql_scope_refused", extra={"reason": error.reason})
             raise AccessDeniedError(error.reason) from None
+
+    def _request_probe(
+        self,
+        user_id: str,
+        bearer_header: str,
+        namespace: str,
+        resolver: ScopeResolver,
+        scopes: Mapping[str, ModelScopeEvidence],
+    ) -> Callable[[], None]:
+        """The EP8.3 probe: the deployment's admission re-check plus the scope pin.
+
+        The composed probe keeps the existing admission re-verification and,
+        at every stage the executor probes (first read, each page turn,
+        before delivery), re-proves the request's scope pin against freshly
+        re-read evidence. A withdrawal, expiry, version switch or narrowing
+        below what the plan was approved to read terminates the request with
+        the native revocation mapping.
+        """
+        admission = self._probe_factory(bearer_header, namespace)
+        pins = {
+            code: RequestScopePin(
+                subject=user_id,
+                namespace_id=namespace,
+                model_code=scope.model_code,
+                credential_ref=self._binding.query_credential_ref,
+                authorized_columns=scope.authorized_columns,
+                credential_scope_columns=scope.credential_scope_columns,
+                authorization_version=scope.subject_version,
+                credential_version=scope.credential_version,
+                row_policy_ref=scope.row_policy_ref,
+            )
+            for code, scope in scopes.items()
+        }
+
+        def probe() -> None:
+            admission()
+            resolver.verify_pins(pins)
+
+        return probe
 
     def _federated_policy(
         self,
