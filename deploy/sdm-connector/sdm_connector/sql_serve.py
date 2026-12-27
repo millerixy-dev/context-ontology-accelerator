@@ -103,7 +103,13 @@ from .api_client import SdmApiClient
 from .binding_manifest import BindingManifest
 from .credentials import CredentialResolutionError, SdmCredentialResolver
 from .federation import FederatedParticipant, FederatedPlanPolicy
-from .query_client import SdmQueryClient
+from .query_credentials import (
+    AUTH_MODES,
+    BEARER_AUTH_MODE,
+    QueryClientFactory,
+    QueryCredentialProvider,
+    select_query_credential_provider,
+)
 from .query_executor import (
     DEFAULT_MAX_FULL_ROWS,
     RequestBudget,
@@ -339,6 +345,11 @@ def _mapped_failure(failure: BaseException) -> ServeError:
         return AccessDeniedError(str(reason) or None)
     if isinstance(failure, SdmExecutionFailed) and reason == "revoked":
         return AccessDeniedError("revoked")
+    if isinstance(failure, SdmExecutionFailed) and reason in (
+        "query-credential-unavailable",
+        "query-credential-conflict",
+    ):
+        return DataSourceUnavailableError("The query credential is not configured.")
     return DataSourceUnavailableError("The query could not be completed.")
 
 
@@ -417,6 +428,7 @@ class SdmSqlStrategy:
         max_full_rows: int = DEFAULT_MAX_FULL_ROWS,
         budget_fallback_s: float = DEFAULT_BUDGET_FALLBACK_S,
         federation: FederatedAssembly | None = None,
+        query_credential_provider: QueryCredentialProvider | None = None,
     ) -> None:
         """Bind the trusted assembly inputs; nothing here touches the network."""
         self._sql_generator = sql_generator
@@ -435,6 +447,7 @@ class SdmSqlStrategy:
         self._max_full_rows = max_full_rows
         self._budget_fallback_s = budget_fallback_s
         self._federation = federation
+        self._query_credential_provider = query_credential_provider
 
     async def resolve(self, query: str, namespace: str, context: Any) -> Any:
         """Assemble the request executor and run the native strategy over it."""
@@ -450,11 +463,22 @@ class SdmSqlStrategy:
         # the active release all come from the readiness record, never from
         # assembly-time copies or request payload.
         records = trust.records if trust.records is not None else {str(trust.record["code"]): trust.record}
-        try:
-            query_bearer = self._credentials.bearer_for(self._binding.query_credential_ref)
-        except CredentialResolutionError:
-            logger.warning("sdm_sql_credential_unavailable", extra={"ref": self._binding.query_credential_ref})
-            raise DataSourceUnavailableError("The query credential is not configured.") from None
+        query_bearer = ""
+        if self._query_credential_provider is None or self._query_credential_provider.kind == BEARER_AUTH_MODE:
+            # Bearer compat entry: the admission-time resolution rides in the
+            # context and the page-reader factory cross-checks it against the
+            # read-time resolution before the first page. An API-key
+            # deployment resolves nothing here — its credential never enters
+            # the bearer field.
+            try:
+                query_bearer = (
+                    self._query_credential_provider.resolve()
+                    if self._query_credential_provider is not None
+                    else self._credentials.bearer_for(self._binding.query_credential_ref)
+                )
+            except CredentialResolutionError:
+                logger.warning("sdm_sql_credential_unavailable", extra={"ref": self._binding.query_credential_ref})
+                raise DataSourceUnavailableError("The query credential is not configured.") from None
 
         if self._federation is None:
             approved = frozenset(str(column) for column in trust.record["fingerprint"]["approvedColumns"])
@@ -727,7 +751,10 @@ class SqlServeConfig:
 
     ``federation_models`` lists the companion codes (EP6) the deployment
     enables for same-source multi-model JOIN plans; empty keeps the
-    single-model serve.
+    single-model serve. ``query_auth_mode`` selects the outbound query
+    credential kind (EP7.3): ``bearer`` keeps the legacy compat entry, and
+    ``api_key`` resolves an ``X-API-Key`` per request — never via the bearer
+    field.
     """
 
     namespace_id: str
@@ -739,6 +766,7 @@ class SqlServeConfig:
     readiness_store_path: str
     snapshot_basis: str
     federation_models: tuple[str, ...] = ()
+    query_auth_mode: str = BEARER_AUTH_MODE
 
 
 def load_sql_serve_config(path: Path) -> SqlServeConfig:
@@ -769,6 +797,11 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
     snapshot = str(raw.get("snapshotBasis", ""))
     if not snapshot.strip():
         raise SqlServeConfigError("serve config field 'snapshotBasis' must name the deployed snapshot basis")
+    auth_mode = str(raw.get("queryAuthMode", BEARER_AUTH_MODE))
+    if auth_mode not in AUTH_MODES:
+        raise SqlServeConfigError(
+            f"serve config field 'queryAuthMode' must be one of {', '.join(AUTH_MODES)}, got {auth_mode!r}"
+        )
     raw_models = raw.get("federationModels", [])
     if not isinstance(raw_models, list):
         raise SqlServeConfigError("serve config field 'federationModels' must be a list of model codes")
@@ -781,7 +814,9 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
         if item in federation_models:
             raise SqlServeConfigError("serve config field 'federationModels' must not repeat a model code")
         federation_models.append(item)
-    return SqlServeConfig(snapshot_basis=snapshot.strip(), federation_models=tuple(federation_models), **values)
+    return SqlServeConfig(
+        snapshot_basis=snapshot.strip(), federation_models=tuple(federation_models), query_auth_mode=auth_mode, **values
+    )
 
 
 def sources_reader_from_env() -> Callable[[str, str], dict[str, Any] | None]:
@@ -978,6 +1013,9 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
                 candidate_reader=read_companion_candidate,
             )
         )
+    query_credentials = select_query_credential_provider(
+        config.query_auth_mode, resolver=resolver, ref=binding.query_credential_ref
+    )
     strategy = SdmSqlStrategy(
         sql_generator=SQLGenerator(
             llm_client=_client_from_factory_env("SDM_SQL_LLM_FACTORY"),
@@ -990,9 +1028,10 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         protocol_reader=runtime_contracts.protocol_reader(config.model_code),
         credential_resolver=resolver,
         snapshot_basis=config.snapshot_basis,
-        page_reader_factory=lambda bearer: SdmQueryClient(binding.endpoint, bearer=bearer),
+        page_reader_factory=QueryClientFactory(endpoint=binding.endpoint, provider=query_credentials),
         probe_factory=_admission_probe_factory(validator, identity_provider_factory, requested_clients),
         activation_reader=read_active_release,
+        query_credential_provider=query_credentials,
         federation=(
             FederatedAssembly(
                 primary_candidate_reader=lambda: binding_manifest.candidate(

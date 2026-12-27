@@ -27,6 +27,7 @@ import copy
 import json
 import sys
 import threading
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -41,9 +42,11 @@ if str(_SDM_DIR) not in sys.path:
 
 # The 04 harness puts deploy/sdm-connector on sys.path and carries the shared
 # same-name fixture builders this module reuses.
-from sdm_connector.version_manifest import contract_digest  # noqa: E402
+from sdm_connector.version_manifest import VersionManifest, contract_digest  # noqa: E402
 from vs_sdm_04_harness import (  # noqa: E402
+    ARN,
     DATABASE,
+    METADATA_REF,
     NS,
     ORDER_KEYS,
     SRC,
@@ -142,7 +145,7 @@ class _RecordingHandler(BaseHTTPRequestHandler):
                     "api_key": self.headers.get("X-API-Key", ""),
                 }
             )
-        fault = server.fault_for_path(split.path)
+        fault = server.fault_for_request(split.path, params)
         if fault is not None:
             self._send(fault, {"message": "injected fault"})
             return
@@ -176,15 +179,18 @@ class _RecordingHandler(BaseHTTPRequestHandler):
             self._send(400, {"message": "batch must be the declared snapshot basis"})
             return
         start = (page - 1) * page_size
+        transform = spec.get("row_transform")
+        page_rows = rows[start : start + page_size]
+        served = transform(page_rows, page) if transform is not None else page_rows
         self._send(
             200,
             {
                 "version": spec["version"],
                 "checksum": spec["checksum"],
                 "batch": spec["batch"],
-                "page": page,
+                "page": spec.get("echo_page", page),
                 "pageSize": page_size,
-                "rows": rows[start : start + page_size],
+                "rows": served,
             },
         )
 
@@ -215,7 +221,7 @@ class _RecordingHTTPServer(ThreadingHTTPServer):
         routes: dict[str, tuple[int, dict[str, Any]]],
         rows_by_path: dict[str, list[dict[str, Any]]],
         query_specs: dict[str, dict[str, Any]],
-        fault_statuses: dict[str, int],
+        fault_statuses: dict[str, int | Callable[[dict[str, str]], int | None]],
     ) -> None:
         self.lock = threading.Lock()
         self.requests = []
@@ -226,9 +232,19 @@ class _RecordingHTTPServer(ThreadingHTTPServer):
         self.fault_statuses = dict(fault_statuses)
         super().__init__(("127.0.0.1", 0), _RecordingHandler)
 
-    def fault_for_path(self, path: str) -> int | None:
-        """The injected status for ``path``, or ``None``."""
-        return self.fault_statuses.get(path)
+    def fault_for_request(self, path: str, params: dict[str, str]) -> int | None:
+        """The injected status for this request, or ``None``.
+
+        A plain int faults every request to the path; a callable receives the
+        request's query params and returns the status to inject (or ``None``
+        to answer normally) — the page-aware fault modes use that.
+        """
+        fault = self.fault_statuses.get(path)
+        if fault is None:
+            return None
+        if callable(fault):
+            return fault(params)
+        return fault
 
 
 class ContractRecordingServer:
@@ -240,21 +256,28 @@ class ContractRecordingServer:
         row_count: int = 501,
         route_console_for: dict[str, dict[str, Any]] | None = None,
         query_specs: dict[str, dict[str, Any]] | None = None,
-        fault_statuses: dict[str, int] | None = None,
+        fault_statuses: dict[str, int | Callable[[dict[str, str]], int | None]] | None = None,
     ) -> None:
         """Serve named-code console documents plus paged model queries.
 
         ``query_specs`` maps each approved query path to its read contract —
         ``rows`` (the snapshot), ``sort``, ``batch``, ``version``, ``checksum``
-        and ``max_page_size``. Unspecified paths keep the named-code sample's
-        contract.
+        and ``max_page_size`` — plus optional fault aids: ``echo_page`` answers
+        every request with a fixed page number (the page-echo drift probe) and
+        ``row_transform`` rewrites the served rows as ``(rows, page) -> rows``
+        (the type-anomaly and full-key duplicate probes). Unspecified paths
+        keep the named-code sample's contract. ``fault_statuses`` maps a path
+        to a status injected before any normal answer — a plain int faults
+        every request to the path, a callable receives the request's query
+        params (e.g. ``lambda params: 502 if params.get("page") == "2" else
+        None`` for a page-2-only fault).
         """
         named_rows = build_rowset(row_count)
         console = route_console_for or {NAMED_VIEW_ID: named_protocol_doc()}
         routes: dict[str, tuple[int, dict[str, Any]]] = {
             f"/v1/console/views/{view_id}/api-protocol": (200, doc) for view_id, doc in console.items()
         }
-        specs = dict(query_specs or {})
+        specs = {path: dict(spec) for path, spec in (query_specs or {}).items()}
         if NAMED_QUERY_PATH not in specs:
             specs[NAMED_QUERY_PATH] = {
                 "rows": named_rows,
@@ -299,3 +322,167 @@ class ContractRecordingServer:
     def close(self) -> None:
         self.httpd.shutdown()
         self.httpd.server_close()
+
+
+def make_named_executor(
+    server: ContractRecordingServer,
+    context: Any,
+    *,
+    versions: VersionManifest,
+    page_reader_factory: Any | None = None,
+) -> Any:
+    """The real executor over the named-code contract and the recording origin.
+
+    ``page_reader_factory`` defaults to a plain bearer client; the credential
+    suites pass :class:`~sdm_connector.query_credentials.QueryClientFactory`
+    so the outbound header is whatever the selected provider resolves.
+    """
+    from sdm_connector.api_client import SdmApiClient
+    from sdm_connector.query_client import SdmQueryClient
+    from sdm_connector.query_executor import SdmQueryExecutor, SingleModelPolicy
+    from sdm_connector.registry import ConnectorBinding
+    from sdm_connector.runtime_contract import RuntimeContractResolver
+    from sdm_connector.sql_engine import LocalSqlEngine
+
+    entry = versions.entry(NS, SRC, NAMED_CODE)
+    assert entry is not None
+    binding = ConnectorBinding(
+        name="sdm-gz",
+        arn=ARN,
+        region="us-east-1",
+        endpoint=server.endpoint,
+        database=DATABASE,
+        namespaces=(NS,),
+        metadata_credential_ref=METADATA_REF,
+        query_credential_ref=QUERY_REF,
+        models=(NAMED_CODE,),
+        tables=(entry["table"],),
+    )
+    client = SdmApiClient(server.endpoint, bearer=f"Bearer {METADATA_VALUE}")
+    resolver = RuntimeContractResolver(
+        version_manifest=versions, metadata_client=client, namespace_id=NS, source_id=SRC
+    )
+    policy = SingleModelPolicy(
+        binding=binding,
+        manifest_entry=entry,
+        protocol_reader=resolver.protocol_reader(NAMED_CODE),
+        binding_candidate=build_named_candidate(entry),
+        activation_reader=lambda: NAMED_ACTIVE_RELEASE,
+    )
+    return SdmQueryExecutor(
+        context=context,
+        policy=policy,
+        page_reader_factory=page_reader_factory
+        or (lambda bearer: SdmQueryClient(server.endpoint, bearer=bearer, timeout=10.0)),
+        session_factory=LocalSqlEngine,
+        max_full_rows=50_000,
+    )
+
+
+def write_named_trust_files(
+    tmp_path: Path, endpoint: str, entry: dict[str, Any], *, approved: tuple[str, ...]
+) -> dict[str, Path]:
+    """The registry, version manifest and binding manifest one startup needs."""
+    from sdm_connector.binding_manifest import BindingManifest
+    from vs_sdm_05_harness import build_candidate
+
+    registry_path = tmp_path / "sdm-connectors.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "connectors": {
+                    "sdm-gz": {
+                        "type": "sdm",
+                        "arn": ARN,
+                        "endpoint": endpoint,
+                        "database": DATABASE,
+                        "namespaces": [NS],
+                        "metadataCredentialRef": METADATA_REF,
+                        "queryCredentialRef": QUERY_REF,
+                        "models": [NAMED_VIEW_ID],
+                        "tables": [entry["table"]],
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    versions = VersionManifest(tmp_path / "version-manifest.json")
+    versions.record(entry)
+    bindings = BindingManifest(tmp_path / "binding-manifest.json")
+    bindings.record_candidate(build_candidate(entry, approved=approved))
+    return {
+        "registry": registry_path,
+        "versions": tmp_path / "version-manifest.json",
+        "bindings": tmp_path / "binding-manifest.json",
+        "readiness": tmp_path / "readiness.json",
+    }
+
+
+def write_named_serve_config(tmp_path: Path, paths: dict[str, Path], *, query_auth_mode: str | None = None) -> Path:
+    """The serve configuration file over the named-code trust files."""
+    config: dict[str, Any] = {
+        "namespaceId": NS,
+        "sourceId": SRC,
+        "modelCode": NAMED_CODE,
+        "registryPath": str(paths["registry"]),
+        "versionManifestPath": str(paths["versions"]),
+        "bindingManifestPath": str(paths["bindings"]),
+        "readinessStorePath": str(paths["readiness"]),
+        "snapshotBasis": "batch-2026-12-26",
+    }
+    if query_auth_mode is not None:
+        config["queryAuthMode"] = query_auth_mode
+    config_path = tmp_path / "serve-config.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    return config_path
+
+
+def admit_named_source_in_dynamo(table_name: str) -> None:
+    """Create the sources table under moto and admit the source as query-ready."""
+    import boto3
+    from sdm_connector.readiness import READY_FLAG_FIELD
+
+    dynamo = boto3.resource("dynamodb", region_name="us-east-1")
+    dynamo.create_table(
+        AttributeDefinitions=[
+            {"AttributeName": "PK", "AttributeType": "S"},
+            {"AttributeName": "SK", "AttributeType": "S"},
+        ],
+        KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
+        BillingMode="PAY_PER_REQUEST",
+        TableName=table_name,
+    )
+    dynamo.Table(table_name).put_item(
+        Item={
+            "PK": f"NS#{NS}",
+            "SK": f"SRC#{SRC}",
+            "datasourceId": SRC,
+            "configuration": json.dumps(
+                {
+                    "connectorFunctionArn": ARN,
+                    "databaseName": DATABASE,
+                    "tableFilter": "",
+                }
+            ),
+            READY_FLAG_FIELD: True,
+        }
+    )
+
+
+def stub_serve_admission(monkeypatch: Any) -> None:
+    """Replace HTTP admission with stubs; the serve suites exercise it natively."""
+    import sdm_connector.sql_serve as sql_serve_module
+
+    class StubValidator:
+        def validate(self, header: str) -> Any:
+            raise AssertionError("admission is exercised by the serve suites")
+
+    class StubIdentityProvider:
+        def resolve(self, token: Any) -> Any:
+            raise AssertionError("admission is exercised by the serve suites")
+
+    def build_identity(**kwargs: Any) -> tuple[Any, Any]:
+        return StubValidator(), StubIdentityProvider
+
+    monkeypatch.setattr(sql_serve_module, "build_http_identity", build_identity)

@@ -46,6 +46,7 @@ from vs_sdm_07_harness import (
     build_named_candidate,
     build_named_entry,
     drifted_protocol_doc,
+    make_named_executor,
     named_protocol_doc,
 )
 from sdm_connector.api_client import SdmApiClient
@@ -86,54 +87,6 @@ def make_named_resolver(
     return RuntimeContractResolver(
         version_manifest=versions, metadata_client=client, namespace_id=NS, source_id=SRC
     ), versions
-
-
-def make_named_executor(
-    server: ContractRecordingServer,
-    context: Any,
-    *,
-    versions: VersionManifest,
-    console_doc: dict[str, Any] | None = None,
-) -> SdmQueryExecutor:
-    """The real executor over the named-code contract and the recording origin."""
-    from sdm_connector.query_client import SdmQueryClient
-    from sdm_connector.query_executor import SingleModelPolicy
-    from sdm_connector.registry import ConnectorBinding
-    from sdm_connector.sql_engine import LocalSqlEngine
-    from vs_sdm_04_harness import ARN, DATABASE
-
-    entry = versions.entry(NS, SRC, NAMED_CODE)
-    assert entry is not None
-    binding = ConnectorBinding(
-        name="sdm-gz",
-        arn=ARN,
-        region="us-east-1",
-        endpoint=server.endpoint,
-        database=DATABASE,
-        namespaces=(NS,),
-        metadata_credential_ref=METADATA_REF,
-        query_credential_ref=QUERY_REF,
-        models=(NAMED_CODE,),
-        tables=(entry["table"],),
-    )
-    client = SdmApiClient(server.endpoint, bearer=f"Bearer {METADATA_VALUE}")
-    resolver = RuntimeContractResolver(
-        version_manifest=versions, metadata_client=client, namespace_id=NS, source_id=SRC
-    )
-    policy = SingleModelPolicy(
-        binding=binding,
-        manifest_entry=entry,
-        protocol_reader=resolver.protocol_reader(NAMED_CODE),
-        binding_candidate=build_named_candidate(entry),
-        activation_reader=lambda: NAMED_ACTIVE_RELEASE,
-    )
-    return SdmQueryExecutor(
-        context=context,
-        policy=policy,
-        page_reader_factory=lambda bearer: SdmQueryClient(server.endpoint, bearer=bearer, timeout=10.0),
-        session_factory=LocalSqlEngine,
-        max_full_rows=50_000,
-    )
 
 
 class TestNamedCodeSample:
@@ -329,110 +282,6 @@ class TestRuntimeAssembly:
         monkeypatch.delenv("AWS_ENDPOINT_URL_DYNAMODB", raising=False)
         monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
 
-    def _identity_stub(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import sdm_connector.sql_serve as sql_serve_module
-
-        class StubValidator:
-            def validate(self, header: str) -> Any:
-                raise AssertionError("admission is exercised by the serve suites")
-
-        class StubIdentityProvider:
-            def resolve(self, token: Any) -> Any:
-                raise AssertionError("admission is exercised by the serve suites")
-
-        def build_identity(**kwargs: Any) -> tuple[Any, Any]:
-            return StubValidator(), StubIdentityProvider
-
-        monkeypatch.setattr(sql_serve_module, "build_http_identity", build_identity)
-
-    def _write_trust_files(self, tmp_path: Path, endpoint: str, entry: dict[str, Any]) -> dict[str, Path]:
-        from sdm_connector.binding_manifest import BindingManifest
-        from vs_sdm_05_harness import build_candidate
-
-        registry_path = tmp_path / "sdm-connectors.json"
-        registry_path.write_text(
-            json.dumps(
-                {
-                    "connectors": {
-                        "sdm-gz": {
-                            "type": "sdm",
-                            "arn": "arn:aws:lambda:us-east-1:000000000000:function:sdm-gz",
-                            "endpoint": endpoint,
-                            "database": "sdm_gz",
-                            "namespaces": [NS],
-                            "metadataCredentialRef": METADATA_REF,
-                            "queryCredentialRef": QUERY_REF,
-                            "models": [NAMED_VIEW_ID],
-                            "tables": [entry["table"]],
-                        }
-                    }
-                }
-            ),
-            encoding="utf-8",
-        )
-        versions = VersionManifest(tmp_path / "version-manifest.json")
-        versions.record(entry)
-        bindings = BindingManifest(tmp_path / "binding-manifest.json")
-        bindings.record_candidate(build_candidate(entry, approved=DETAIL_GRANT))
-        return {
-            "registry": registry_path,
-            "versions": tmp_path / "version-manifest.json",
-            "bindings": tmp_path / "binding-manifest.json",
-            "readiness": tmp_path / "readiness.json",
-        }
-
-    def _write_config(self, tmp_path: Path, paths: dict[str, Path]) -> Path:
-        config_path = tmp_path / "serve-config.json"
-        config_path.write_text(
-            json.dumps(
-                {
-                    "namespaceId": NS,
-                    "sourceId": SRC,
-                    "modelCode": NAMED_CODE,
-                    "registryPath": str(paths["registry"]),
-                    "versionManifestPath": str(paths["versions"]),
-                    "bindingManifestPath": str(paths["bindings"]),
-                    "readinessStorePath": str(paths["readiness"]),
-                    "snapshotBasis": "batch-2026-12-26",
-                }
-            ),
-            encoding="utf-8",
-        )
-        return config_path
-
-    def _admit_source_in_dynamo(self, table_name: str) -> None:
-        """Create the sources table under moto and admit the source as query-ready."""
-        import boto3
-
-        from sdm_connector.readiness import READY_FLAG_FIELD
-
-        dynamo = boto3.resource("dynamodb", region_name="us-east-1")
-        dynamo.create_table(
-            AttributeDefinitions=[
-                {"AttributeName": "PK", "AttributeType": "S"},
-                {"AttributeName": "SK", "AttributeType": "S"},
-            ],
-            KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
-            BillingMode="PAY_PER_REQUEST",
-            TableName=table_name,
-        )
-        table = dynamo.Table(table_name)
-        table.put_item(
-            Item={
-                "PK": f"NS#{NS}",
-                "SK": f"SRC#{SRC}",
-                "datasourceId": SRC,
-                "configuration": json.dumps(
-                    {
-                        "connectorFunctionArn": "arn:aws:lambda:us-east-1:000000000000:function:sdm-gz",
-                        "databaseName": "sdm_gz",
-                        "tableFilter": "",
-                    }
-                ),
-                READY_FLAG_FIELD: True,
-            }
-        )
-
     def test_startup_resolves_the_named_code_contract(
         self,
         server: ContractRecordingServer,
@@ -443,16 +292,22 @@ class TestRuntimeAssembly:
         from moto import mock_aws
 
         from sdm_connector.sql_serve import build_parser, build_sql_serve_runtime
+        from vs_sdm_07_harness import (
+            admit_named_source_in_dynamo,
+            stub_serve_admission,
+            write_named_serve_config,
+            write_named_trust_files,
+        )
 
         entry = build_named_entry(server.endpoint)
-        paths = self._write_trust_files(tmp_path, server.endpoint, entry)
-        config_path = self._write_config(tmp_path, paths)
+        paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
+        config_path = write_named_serve_config(tmp_path, paths)
         args = build_parser().parse_args(["--config", str(config_path)])
-        self._identity_stub(monkeypatch)
+        stub_serve_admission(monkeypatch)
         monkeypatch.setenv("SOURCES_TABLE", "test-sdm-07-sources")
 
         with mock_aws():
-            self._admit_source_in_dynamo("test-sdm-07-sources")
+            admit_named_source_in_dynamo("test-sdm-07-sources")
             app = build_sql_serve_runtime(args)
         assert app._source_id == SRC
         strategy = app._deps.orchestrator._structured_query_tier._strategies[0]
@@ -471,17 +326,23 @@ class TestRuntimeAssembly:
         from moto import mock_aws
 
         from sdm_connector.sql_serve import SqlServeConfigError, build_parser, build_sql_serve_runtime
+        from vs_sdm_07_harness import (
+            admit_named_source_in_dynamo,
+            stub_serve_admission,
+            write_named_serve_config,
+            write_named_trust_files,
+        )
 
         entry = build_named_entry(server.endpoint)
         entry.pop("viewId")
-        paths = self._write_trust_files(tmp_path, server.endpoint, entry)
-        config_path = self._write_config(tmp_path, paths)
+        paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
+        config_path = write_named_serve_config(tmp_path, paths)
         args = build_parser().parse_args(["--config", str(config_path)])
-        self._identity_stub(monkeypatch)
+        stub_serve_admission(monkeypatch)
         monkeypatch.setenv("SOURCES_TABLE", "test-sdm-07-sources")
 
         with mock_aws():
-            self._admit_source_in_dynamo("test-sdm-07-sources")
+            admit_named_source_in_dynamo("test-sdm-07-sources")
             with pytest.raises(SqlServeConfigError) as error:
                 build_sql_serve_runtime(args)
         assert "runtime contract" in str(error.value)
