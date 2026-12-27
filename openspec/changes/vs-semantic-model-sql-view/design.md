@@ -182,7 +182,7 @@ flowchart TD
 
 | 设计与 UML | 直接前置 | 交接证据 |
 |---|---|---|
-| [SDM-07 · 运行契约与认证](../vs-sdm-07-runtime-contract/design.md) | 已归档基线 | 区分控制台与正式协议，核对版本、能力、快照和结果边界 |
+| [SDM-07 · 运行契约与认证](../archive/2026-12-27-vs-sdm-07-runtime-contract/design.md) | 已归档基线 | 区分控制台与正式协议，核对版本、能力、快照和结果边界 |
 | [SDM-11 · 执行后端 SPI](../vs-sdm-11-execution-backend-spi/design.md) | 已归档基线 | 保留 QueryExecutor，封装请求级 DataFusion 和共享执行约束 |
 | [SDM-08 · 授权范围与资格](../vs-sdm-08-authorization-scope/design.md) | 07 | 逐模型分别证明 SQL 运算和取行权限，核验策略及在途撤权 |
 | [SDM-12 · SQL 下推](../vs-sdm-12-sql-pushdown/design.md) | 07、08、11 | 注入下推实现，验证只读方言转换、一次提交和结果校验 |

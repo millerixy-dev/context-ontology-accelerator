@@ -20,7 +20,7 @@
   - `test_vs_sdm_07_query_pages.py` 6 例（任务 2.2）：同 Hub 跨页边界、整键重复、页次回显漂移、第二页类型异常与 502（均全查询取消零交付）、信封约定（核准参数 + 单一凭据头）。
   - `test_vs_sdm_07_sql_capability.py` 11 例（任务 3.1–3.2）：四种调用按回放证据区分（试算地址永不成为默认提交地址；physical passthrough 不证明逐模型权限；350279 行计数与 `jsonb_array_elements` 排除项入账）、SQL 提交门（缺证 `sql-capability-unverified`、版本/摘要漂移 `sql-capability-drift` 先于缺证检查）、契约只含凭据引用不含值。
   - `test_vs_sdm_07_integration.py` 3 例（任务 4.1）：经 `build_sql_serve_runtime` 实际装配联邦回放（INNER JOIN 两行重数保留、逐 viewId 协议读取、逐路径核准参数、共享凭据引用与版本边界）、api_key 单表回放（`X-API-Key` 出站、Authorization 为空）、停用扩展（空注册表启动即 `RegistryConfigError`，零上游请求）。
-- 既有回归：`COA_PUBLIC_MIRROR=1 uv run pytest tests/unit/ -q -k "vs_sdm or vs_native_mcp or vs_jdbc or vs_console"` **403 passed, 9 skipped**（本机 checkout 无 `.npmignore`，`test_published_docs.py` 按公开镜像约定跳过，与切片无关）。04/04A/05/06 及 MCP 路由、JDBC、控制台套件无 SDM-07 专用分支。
+- 既有回归：`COA_PUBLIC_MIRROR=1 uv run pytest tests/unit/ -q -k "vs_sdm or vs_native_mcp or vs_jdbc or vs_console"` **400 passed, 9 skipped**（两次复跑一致；本机 checkout 无 `.npmignore`，`test_published_docs.py` 按公开镜像约定跳过 9 例，与切片无关）。04/04A/05/06 及 MCP 路由、JDBC、控制台套件无 SDM-07 专用分支。
 - 原生回归（停用扩展口径）：`uv run pytest packages/context-manager/tests/unit/test_cypher_executor.py test_cypher_bound_executor.py test_cypher_authorization.py test_authz_invariants.py test_athena_executor.py test_composite_executor.py -q` **254 passed, 4 failed**。4 例失败均在 `test_cypher_bound_executor.py`（假驱动期望 `binding_mismatch`，实收 `driver_unavailable`），经 `git diff c2b0f3e..HEAD -- packages/` 为空证实为切片基线前已存在的原生失败，与本切片无关（切片未改 `coa_serve`）。域隔离（`test_authz_invariants`）、原生执行器与 Athena/组合执行器均绿。
 - 静态检查：`ruff check`、`ruff format`、pre-commit `mypy`（`--follow-imports=skip --ignore-missing-imports`）通过。
 

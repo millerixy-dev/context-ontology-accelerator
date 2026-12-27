@@ -8,7 +8,7 @@
 
 | 任务清单 | 直接前置 | 交付证据 |
 |---|---|---|
-| [SDM-07 · 运行契约与认证](../vs-sdm-07-runtime-contract/tasks.md) | 已归档基线 | 区分控制台与正式协议，核对版本、能力、快照和结果边界 |
+| [SDM-07 · 运行契约与认证](../archive/2026-12-27-vs-sdm-07-runtime-contract/tasks.md) | 已归档基线 | 区分控制台与正式协议，核对版本、能力、快照和结果边界 |
 | [SDM-11 · 执行后端 SPI](../vs-sdm-11-execution-backend-spi/tasks.md) | 已归档基线 | 保留 QueryExecutor，封装请求级 DataFusion 和共享执行约束 |
 | [SDM-08 · 授权范围与资格](../vs-sdm-08-authorization-scope/tasks.md) | 07 | 逐模型分别证明 SQL 运算和取行权限，核验策略及在途撤权 |
 | [SDM-12 · SQL 下推](../vs-sdm-12-sql-pushdown/tasks.md) | 07、08、11 | 注入下推实现，验证只读方言转换、一次提交和结果校验 |
@@ -42,6 +42,7 @@
 | [VS-SDM-04A · 真实契约对齐](../archive/2026-12-26-vs-sdm-04a-real-contract-alignment/tasks.md) | 回环契约已贯通，真实协议由 07、09 继续核验 |
 | [VS-SDM-05 · 核心 MCP](../archive/2026-12-27-vs-sdm-05-tier2-mcp/tasks.md) | 两工具回环通过，[任务 2.1](../archive/2026-12-27-vs-sdm-05-tier2-mcp/tasks.md#L15) 交给 09 |
 | [VS-SDM-06 · 同源多模型联邦查询](../archive/2026-12-27-vs-sdm-06-model-federation/tasks.md) | 合成联邦回归通过，[真实关联延期项](../archive/2026-12-27-vs-sdm-06-model-federation/acceptance.md#L34) 交给 10 |
+| [VS-SDM-07 · 运行契约与认证](../archive/2026-12-27-vs-sdm-07-runtime-contract/tasks.md) | 运行契约、凭据与能力台账回放通过，[正式 SQL 服务与真实行集核验](../archive/2026-12-27-vs-sdm-07-runtime-contract/acceptance.md#L41) 经 12/13 由 09 核验 |
 
 ## Workflow follow-up
 

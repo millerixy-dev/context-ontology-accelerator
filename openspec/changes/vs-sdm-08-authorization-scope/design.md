@@ -6,7 +6,7 @@
 
 ### 实施依赖
 
-[SDM-07](../vs-sdm-07-runtime-contract/design.md) 验收归档后实施。以运行契约中的模型、端点和凭据引用对齐授权，向 [SDM-12](../vs-sdm-12-sql-pushdown/design.md) 交付逐模型证明与复核探针。 [总体依赖图](../vs-semantic-model-sql-view/design.md#implementation-plan) · [本切片验收规格](specs/sdm-tier2-mcp/spec.md)
+[SDM-07](../archive/2026-12-27-vs-sdm-07-runtime-contract/design.md) 验收归档后实施。以运行契约中的模型、端点和凭据引用对齐授权，向 [SDM-12](../vs-sdm-12-sql-pushdown/design.md) 交付逐模型证明与复核探针。 [总体依赖图](../vs-semantic-model-sql-view/design.md#implementation-plan) · [本切片验收规格](specs/sdm-tier2-mcp/spec.md)
 
 ## Goals / Non-Goals
 
