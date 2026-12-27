@@ -6,7 +6,7 @@
 
 ### 实施依赖
 
-以已归档 04A、05、06 为基线，与 [SDM-11](../vs-sdm-11-execution-backend-spi/design.md) 并行。向 [SDM-08](../vs-sdm-08-authorization-scope/design.md) 交付服务与凭据引用，向 [SDM-12](../vs-sdm-12-sql-pushdown/design.md) 提供 SQL 能力和结果契约。 [总体依赖图](../vs-semantic-model-sql-view/design.md#implementation-plan) · [本切片验收规格](specs/sdm-query-execution/spec.md)
+以已归档 04A、05、06 为基线，与 [SDM-11](../2026-12-27-vs-sdm-11-execution-backend-spi/design.md) 并行。向 [SDM-08](../vs-sdm-08-authorization-scope/design.md) 交付服务与凭据引用，向 [SDM-12](../vs-sdm-12-sql-pushdown/design.md) 提供 SQL 能力和结果契约。 [总体依赖图](../vs-semantic-model-sql-view/design.md#implementation-plan) · [本切片验收规格](specs/sdm-query-execution/spec.md)
 
 ## Goals / Non-Goals
 
