@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -62,15 +63,30 @@ FIXTURE_DIR = REPO / "deploy/sdm-connector/fixtures/s00017h_v3"
 
 NS = "55555555-5555-4555-8555-555555555555"
 SRC = "sdm-real-gz"
+# The binding chain's catalog endpoint requires the UUID source-id form, so the
+# publish-chain replay scans under its own local row id (same real service,
+# same namespace, same connector registration — only the local key differs).
+BINDING_SRC = "44444444-4444-4444-8444-444444444444"
 ARN = "arn:aws:lambda:us-east-1:000000000000:function:sdm-gz-real"
 DATABASE = "sdm_gz"
 G_VIEW, G_CODE = "S00017G", "item_impl_detail"
 H_VIEW, H_CODE = "S00017H", "item_material_requirement"
 MODELS = (G_VIEW, H_VIEW)
 TABLES = (G_CODE, H_CODE)
+G_TABLE_ID = f"{DATABASE}.{G_CODE}"
+H_TABLE_ID = f"{DATABASE}.{H_CODE}"
 
 SOURCES_TABLE_NAME = os.environ["SOURCES_TABLE"]
 NAMESPACE_TABLE_NAME = os.environ["NAMESPACES_TABLE"]
+
+# The seed baseline the acceptance domain starts from: the published candidate
+# must be the ONLY model vocabulary the activation exposes beyond it.
+SEED_TURTLE = """
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<http://coa.local/sdm/> a owl:Ontology ; rdfs:label "sdm seed baseline" .
+<http://coa.local/sdm/SeedPlaceHolder> a owl:Class ; rdfs:label "SeedPlaceHolder" .
+"""
 
 
 def load_credentials() -> tuple[str, str]:
@@ -109,9 +125,66 @@ def fetch_raw(view_id: str, stage: str) -> dict[str, Any]:
 
 
 def write_evidence(name: str, payload: dict[str, Any]) -> None:
+    def plain(value: Any) -> Any:
+        # moto DynamoDB numerics deserialize as Decimal; evidence only ever
+        # carries counts, so integral Decimals are safe to record as ints.
+        if isinstance(value, Decimal):
+            return int(value) if value == value.to_integral_value() else float(value)
+        raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
-    (EVIDENCE_DIR / name).write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    (EVIDENCE_DIR / name).write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False, default=plain) + "\n", encoding="utf-8"
+    )
     print(f"[evidence] wrote {name}", flush=True)
+
+
+def load_query_credentials() -> tuple[str, str]:
+    endpoint = ""
+    bearer = ""
+    for line in CREDENTIALS.read_text(encoding="utf-8").splitlines():
+        if line.startswith("SDM_ENDPOINT="):
+            endpoint = line.split("=", 1)[1].strip().strip('"')
+        if line.startswith("SDM_QUERY_BEARER="):
+            bearer = line.split("=", 1)[1].strip().strip('"')
+    if not endpoint or not bearer:
+        raise AssertionError("credentials file is missing SDM_ENDPOINT or SDM_QUERY_BEARER")
+    return endpoint, bearer
+
+
+def fetch_real_rows(view_id: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """One authorized read of the model's complete result, straight from the
+    real execute endpoint (the independent row evidence EP9.1 requires).
+
+    The connector's own page client refuses the drifted success envelope, so
+    the acceptance runner reads the result independently — the read is complete
+    only when the declared row count matches the returned rows and the limit
+    was not hit. Values stay in-process: the evidence records counts and
+    column names, never business cells.
+    """
+    import urllib.request
+
+    endpoint, bearer = load_query_credentials()
+    request = urllib.request.Request(
+        f"{endpoint.rstrip('/')}/v1/console/views/{view_id}/execute",
+        data=json.dumps({"params": {}, "limit": 200}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Authorization": bearer},
+    )
+    with urllib.request.build_opener().open(request, timeout=60) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    assert isinstance(payload, dict)
+    raw_rows = payload.get("rows") or []
+    raw_columns = payload.get("columns") or []
+    columns: list[str] = []
+    for column in raw_columns:
+        name = column.get("name") if isinstance(column, dict) else column
+        assert isinstance(name, str)
+        columns.append(name)
+    row_count = payload.get("row_count")
+    assert row_count == len(raw_rows), "result read is not the complete row set"
+    assert len(raw_rows) < 200, "limit hit: the read is a truncated page, not the complete result"
+    rows = [dict(zip(columns, row, strict=True)) for row in raw_rows]
+    return rows, {"rowCount": row_count, "columnCount": len(columns), "complete": True}
 
 
 def contract_facts(view_id: str, code: str) -> dict[str, Any]:
@@ -371,8 +444,9 @@ class TestRealMetadataContract:
         write_evidence("metadata-envelope-drift.json", findings)
 
 
-@pytest.fixture()
-def real_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+def _build_real_stack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source_id: str, *, native_enrichment: bool = False
+) -> Any:
     """Moto backing stores plus the REAL SDM service over the real adapter."""
     import boto3
     from moto import mock_aws
@@ -443,8 +517,8 @@ def real_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         )
         source_row: dict[str, Any] = {
             "PK": f"NS#{NS}",
-            "SK": f"SRC#{SRC}",
-            "sourceId": SRC,
+            "SK": f"SRC#{source_id}",
+            "sourceId": source_id,
             "namespaceId": NS,
             "sourceType": "DATABASE",
             "sourceSubType": "CUSTOM_CONNECTOR",
@@ -452,7 +526,7 @@ def real_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
             "metadataEnrichmentEnabled": False,
             "tablesApproved": 0,
             "discoveredSchemas": [DATABASE],
-            "athenaDataCatalogName": derive_catalog_name(SRC),
+            "athenaDataCatalogName": derive_catalog_name(source_id),
             "configuration": {
                 "connectorFunctionArn": ARN,
                 "databaseName": DATABASE,
@@ -462,9 +536,9 @@ def real_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         resource.Table(SOURCES_TABLE_NAME).put_item(Item=source_row)
         resource.Table("vs-sdm09-scan-jobs").put_item(
             Item={
-                "PK": f"SRC#{SRC}",
+                "PK": f"SRC#{source_id}",
                 "SK": "SCANJOB#real-01",
-                "sourceId": SRC,
+                "sourceId": source_id,
                 "namespaceId": NS,
                 "namespaceLanguage": "zh",
                 "status": "IN_PROGRESS",
@@ -504,7 +578,11 @@ def real_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
             sources_table=SOURCES_TABLE_NAME,
             scan_jobs_table="vs-sdm09-scan-jobs",
             discovery=discovery_handler.handler,
-            enrichment=lambda **_kwargs: None,
+            # The native enrichment branch (enrichment=None imports the real
+            # module) is what moves the source to its PENDING_REVIEW terminal
+            # state — the state the review routes demand. Sources built for the
+            # binding chain need it; the plain scan replay keeps the no-op.
+            enrichment=None if native_enrichment else (lambda **_kwargs: None),
         )
         stack = SimpleNamespace(
             resource=resource,
@@ -522,6 +600,45 @@ def real_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
             CONNECTOR_REGISTRY.clear()
             CONNECTOR_REGISTRY.update(factory_snapshot)
             discovery_handler._ds_dao, discovery_handler._scan_dao, discovery_handler._ns_dao = handler_singletons
+
+
+@pytest.fixture()
+def real_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    yield from _build_real_stack(tmp_path, monkeypatch, SRC)
+
+
+@pytest.fixture()
+def real_binding_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    yield from _build_real_stack(tmp_path, monkeypatch, BINDING_SRC, native_enrichment=True)
+
+
+def _discovery_snapshot(manifest_path: str, code: str) -> dict[str, Any]:
+    """The immutable discovery snapshot under THIS script's namespace/source —
+    the harness helper reads its own fixture constants."""
+    from sdm_connector.version_manifest import VersionManifest
+
+    manifest = VersionManifest(manifest_path)
+    entry = manifest.entry(NS, BINDING_SRC, code)
+    assert entry is not None, code
+    snapshot = manifest.snapshot(NS, BINDING_SRC, code, str(entry["contractDigest"]))
+    assert snapshot is not None, code
+    return snapshot
+
+
+def _approve_table(stack: Any, source_id: str, table_id: str) -> dict[str, Any]:
+    """The steward's native review decision on one scanned table (PUT review
+    route), addressed with this script's namespace and source id."""
+    response = stack.sources_handler.handler(
+        harness._proxy_event(
+            harness.REVIEW_RESOURCE,
+            {"namespaceId": NS, "sourceId": source_id, "tableId": table_id},
+            "PUT",
+            {"decision": "APPROVED"},
+        ),
+        None,
+    )
+    assert response["statusCode"] == 200, response.get("body")
+    return json.loads(response["body"])
 
 
 class TestRealScanAndBinding:
@@ -594,5 +711,150 @@ class TestRealScanAndBinding:
                 "assetsCreated": len(assets),
                 "assetNames": asset_names,
                 "manifestEntries": entries,
+            },
+        )
+
+    def test_the_real_binding_chain_publishes_the_composite_hub_and_keeps_the_two_hub_identities_distinct(
+        self, real_binding_stack: Any, tmp_path: Path
+    ) -> None:
+        """任务 2.2 — the native review, key binding, induction and activation
+        chain over the real scanned catalog.
+
+        The real scan leaves both hub models pending review. The steward flow
+        then runs for real: the composite hub candidate (id, item_key) is
+        verified against an independent authorized read of the model's complete
+        result, staged through the native key editor, both tables approved
+        through the native review route, and the publish chain induces, deploys
+        and ACTIVATES the candidate. The two hub materials mint subjects by
+        different identity declarations — the staged composite key drives the
+        published template, the second hub (no key evidence of its own) keeps
+        the declared single-field template — and zero foreign keys are
+        fabricated anywhere. Values of real business rows stay in-process; the
+        evidence records counts, column names and template shapes only.
+        """
+        from rdflib import Graph
+
+        from coa_common import sql_ident
+        from sdm_connector.binding_candidate import extract_subject_template, mint_subjects
+        from sdm_connector.binding_evidence import AUTHORIZED_RESULT_SCAN, verify_keys
+        from sdm_connector.binding_manifest import BindingManifest
+        from sdm_connector.binding_workflow import BindingWorkflow, NativeSources
+        from sdm_connector.version_manifest import VersionManifest
+
+        stack = real_binding_stack
+        assert stack.worker.poll_and_dispatch() is True
+        job = stack.resource.Table("vs-sdm09-scan-jobs").get_item(
+            Key={"PK": f"SRC#{BINDING_SRC}", "SK": "SCANJOB#real-01"}
+        )["Item"]
+        assert job["status"] == "COMPLETED", job
+
+        manifest_path = os.environ["SDM_VERSION_MANIFEST"]
+        manifest = VersionManifest(manifest_path)
+        entry = manifest.entry(NS, BINDING_SRC, G_CODE)
+        assert entry is not None
+        assert entry["hubField"] == "id,item_key"
+        assert entry["foreignKeys"] == []
+        visible_columns = [column["name"] for column in entry["columns"]]
+
+        rows, read_meta = fetch_real_rows(G_VIEW)
+        evidence = verify_keys(
+            ("id", "item_key"),
+            rows,
+            visible_columns=visible_columns,
+            hub_field=entry["hubField"],
+            model_version=entry["publishedVersion"],
+            granularity=str(entry.get("granularity") or ""),
+            evidence_source=AUTHORIZED_RESULT_SCAN,
+        )
+        assert evidence.accepted, evidence.reasons
+
+        workflow = BindingWorkflow(NativeSources(stack.sources_handler.handler))
+        workflow.stage_composite_key(namespace_id=NS, source_id=BINDING_SRC, table_id=G_TABLE_ID, evidence=evidence)
+        _approve_table(stack, BINDING_SRC, G_TABLE_ID)
+        _approve_table(stack, BINDING_SRC, H_TABLE_ID)
+        source = stack.resource.Table(SOURCES_TABLE_NAME).get_item(Key={"PK": f"NS#{NS}", "SK": f"SRC#{BINDING_SRC}"})[
+            "Item"
+        ]
+        assert source["tablesApproved"] == 2
+
+        domain = harness.AcceptanceDomain(tmp_path / "acceptance")
+        domain.seed_active_release("baseline", SEED_TURTLE)
+        binding_manifest = BindingManifest(tmp_path / "binding-manifest.json")
+        candidate = workflow.publish_candidate(
+            namespace_id=NS,
+            source_id=BINDING_SRC,
+            code=G_CODE,
+            table_name=G_CODE,
+            evidence=evidence,
+            rows=rows,
+            ontology_prefix=harness.ONTOLOGY_PREFIX,
+            catalog_reader=harness.ApprovedCatalogReader(stack),
+            inducer=harness.InProcessInducer(),
+            deployer=domain,
+            manifest=binding_manifest,
+            snapshot=_discovery_snapshot(manifest_path, G_CODE),
+        )
+
+        r2rml_turtle = domain.artifacts.read_revision_file(
+            harness.ACCEPTANCE_DOMAIN, G_CODE, "v1", "r2rml-mappings.ttl"
+        )
+        assert r2rml_turtle is not None
+        r2rml = Graph()
+        r2rml.parse(data=r2rml_turtle, format="turtle")
+        composite_template = extract_subject_template(r2rml, table_name=G_CODE)
+        hub_only_template = extract_subject_template(r2rml, table_name=H_CODE)
+        expected_composite = f"{harness.ONTOLOGY_PREFIX}{G_CODE}/" + "/".join(
+            f"{{{sql_ident(column)}}}" for column in ("id", "item_key")
+        )
+        assert composite_template == expected_composite
+        assert hub_only_template == f'{harness.ONTOLOGY_PREFIX}{H_CODE}/{{"id"}}'
+        assert composite_template != hub_only_template
+        subjects = mint_subjects(composite_template, rows)
+        assert len(set(subjects)) == evidence.distinct_keys
+
+        recorded = binding_manifest.candidate(NS, BINDING_SRC, G_CODE)
+        assert recorded is not None
+        assert recorded["foreignKeys"] == []
+        assert recorded["primaryKey"] == ["id", "item_key"]
+        assert candidate.foreign_keys == ()
+
+        domain.activate(candidate.release, expected_seq=1)
+        payload = harness.describe_schema_schema(domain)
+        assert payload["ontologyVersion"] == candidate.release
+        assert domain.current_release() == candidate.release
+
+        write_evidence(
+            "binding-advance.json",
+            {
+                "sourceId": BINDING_SRC,
+                "models": list(MODELS),
+                "scanJobStatus": job["status"],
+                "approvedTables": [
+                    {"tableId": table_id, "decision": "APPROVED"} for table_id in (G_TABLE_ID, H_TABLE_ID)
+                ],
+                "tablesApproved": source["tablesApproved"],
+                "keyEvidence": {
+                    "candidateColumns": list(evidence.candidate_columns),
+                    "evidenceSource": AUTHORIZED_RESULT_SCAN,
+                    "rowCount": evidence.row_count,
+                    "distinctKeys": evidence.distinct_keys,
+                    "hubField": evidence.hub_field,
+                    "modelVersion": evidence.model_version,
+                    "completeResultRead": read_meta["complete"],
+                },
+                "subjectTemplates": {
+                    "item_impl_detail": composite_template,
+                    "item_material_requirement": hub_only_template,
+                },
+                "distinctSubjects": len(set(subjects)),
+                "foreignKeys": [],
+                "activation": {
+                    "release": candidate.release,
+                    "ontologyVersion": payload["ontologyVersion"],
+                    "classCount": len(payload["classes"]),
+                },
+                "artifactRevision": "v1",
+                "secondHubNote": "item_material_requirement stays on its declared single-field subject; "
+                "its own key evidence still requires a real result read (success-page 502)",
             },
         )

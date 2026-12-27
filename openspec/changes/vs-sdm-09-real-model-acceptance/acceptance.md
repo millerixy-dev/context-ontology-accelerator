@@ -2,7 +2,7 @@
 
 ## 验收范围
 
-本记录覆盖本地可交付范围：任务 1.1（同装配前置回放）与 1.2（受控验收入口与真实放行证据，EP9.2）；2026-12-27 起凭据到位后的真实环境验收（任务 2.1 元数据侧、2.2 目录回读、3.1 真实 OIDC 原生 /mcp、4.2 复测依据），见下文"真实环境验收"节与"信封适配后的扫描重放"节。任务 2.2 的原生审核及之后、3.2、4.1、4.3 的剩余部分受外部契约与上游缺陷阻塞，见文末"未验证范围与跟踪位置"。
+本记录覆盖本地可交付范围：任务 1.1（同装配前置回放）与 1.2（受控验收入口与真实放行证据，EP9.2）；2026-12-27 起凭据到位后的真实环境验收（任务 2.1 元数据侧、2.2 目录回读与原生审核/键绑定/归纳部署/激活、3.1 真实 OIDC 原生 /mcp、4.2 复测依据），见下文"真实环境验收"节、"信封适配后的扫描重放"节与"真实绑定链发布"节。任务 2.2 的闭环 serve、3.2、4.1、4.3 的剩余部分受上游查询页漂移缺陷阻塞，见文末"未验证范围与跟踪位置"。
 
 ## 已验证范围
 
@@ -35,7 +35,7 @@
 - 新套件：`COA_PUBLIC_MIRROR=1 uv run pytest tests/unit/test_vs_sdm_09_real_acceptance.py -q` → 23 passed。
 - 相邻回归：`test_vs_sdm_05_sql_serve / 06_failures / 07_credentials / 07_integration / 07_query_pages / 07_runtime_contract / 07_sql_capability / 11_compatibility / 11_datafusion_backend / 12_pushdown / 13_execution_routing` → 189 passed。
 - ruff（check + format）与 mypy（`--follow-imports=skip --ignore-missing-imports`，`release_evidence.py` + `sql_serve.py`）全部通过。
-- 真实验收脚本：`COA_PUBLIC_MIRROR=1 uv run pytest scripts/vs-sdm-09-real-acceptance.py -q` → 6 passed（2026-12-27，凭据有效期内；不改任何生产代码，仅消费环境凭据与 moto 本地后端）。信封适配合入后全绿复跑（51.63s）见"信封适配后的扫描重放"节。
+- 真实验收脚本：`COA_PUBLIC_MIRROR=1 uv run pytest scripts/vs-sdm-09-real-acceptance.py -q` → 7 passed（2026-12-27，凭据有效期内；不改任何生产代码，仅消费环境凭据与 moto 本地后端）。信封适配合入后全绿复跑（51.63s）见"信封适配后的扫描重放"节；绑定链用例加入后全绿复跑（60.40s）见"真实绑定链发布"节。
 
 ## 实施组件
 
@@ -58,8 +58,8 @@
 ### 任务 2.2 — 专用扫描真实执行到事实边界
 
 - 自托管登记 + 专用扫描作业（`SRC#` 键、`IN_PROGRESS` 行形、`register_local_connector`）经真实适配器完整执行：作业 `FAILED`、客户端安全错误为 `SDM contract check failed at stage 'api-protocol': model S00017G: api-protocol response is missing 'viewId'`、源行 `SCAN_FAILED`、**零资产创建、零虚构外键、零伪造目录**（证据 `scan-refusal.json`）。
+- 目录回读、键证据已完成（见下文"信封适配后的扫描重放"），原生审核、键绑定、归纳部署与激活已在真实绑定链上完成（见下文"真实绑定链发布"），仅剩闭环 serve 受查询页漂移阻塞。
 - 连接器对漂移的真实契约 fail-closed 得到真实验证：拒绝发生在任何目录写入之前，审计携带客户端安全文本。
-- 目录回读、键证据、原生审核、归纳部署、激活与闭环 serve 起初因此不可执行，阻塞在信封适配后续变更（`vs-sdm-envelope-adaptation`）；该变更实施后扫描重放已推进目录回读（见下文"信封适配后的扫描重放"），剩余环节继续按原生流程推进。
 
 ### 任务 4.2 复测依据（H 函数错误）
 
@@ -90,12 +90,22 @@ H 独立基准与下推证据需要真实 H 行集，上游 502 阻塞。
 - **信任链事实经同一读取边界产出**　版本清单两实体：G `publishedVersion=v4`、Hub 字段 `id,item_key`（复合声明键按序合并单槽，status `DECLARED`）；H `v3`、Hub `id`；两实体校验值均 `sha256:` 形态、`queryPath`/`maxPageSize=500`/`pageEndSemantics`/`sortRequired=true` 完整、`primaryKeyEvidence=declared-hub-candidate`、`foreignKeys=[]`（零虚构外键，线上未发布外键关系）。
 - **上游不稳定的正确分类**　真实服务间歇 502/TLS 握手中断（分钟级波动，单页失败率 ~10%）；传输层失败分类为 `SdmApiError(stage, 0)` → `TransientScanError`，扫描 worker 重试语义正确，未误判为契约拒绝。全绿运行在稳定窗口取得（稳定窗口以连续 8 次真实详情页读取 8/8 成功确认）。
 - **查询页漂移保持阻塞**　G 成功页仍缺 `version/checksum/batch/page/pageSize`（证据 `query-envelope-drift.json` 全绿运行重写）；查询路径仍为 fail-closed 拒绝，未因归一化放开。
-- **任务 2.2 剩余**　原生审核、归纳部署、激活与闭环 serve 按目录中两份待审资产继续推进。
+- **任务 2.2 剩余**　闭环 serve 受查询页漂移阻塞；原生审核、键绑定、归纳部署与激活已在真实绑定链上完成（见下节）。
+
+### 真实绑定链发布（2026-12-27，任务 2.2：原生审核→键绑定→归纳部署→激活）
+
+专用扫描推进目录待审后，新增用例 `TestRealScanAndBinding::test_the_real_binding_chain_publishes_the_composite_hub_and_keeps_the_two_hub_identities_distinct` 在同一真实扫描目录上按原生流程走完整条发布链（去敏证据 `binding-advance.json`）：
+
+- **原生审核**　两份待审资产（`item_impl_detail`/G、`item_material_requirement`/H）经真实原生评审路由逐表核准（`decision=APPROVED`，`tablesApproved=2`），复合键在审核前已暂存（steward 溯源）。
+- **键绑定（独立行键证明）**　G 的键证据取自获准身份对成功页的完整真实读取（`row_count == 行数` 且未触及 200 上限），以 `authorized-result-scan` 来源通过 `verify_keys`：候选列 `id`/`item_key` 均在核准可见列内、复合声明键 `id,item_key` 匹配、无重复键。业务行值不入证据，仅记行数与列名。
+- **归纳部署**　经真实 `build_catalog`（仅核准投影）与真实 `TableToOntologyStrategy` 归纳，R2RML 修订 v1：G 的复合主体模板 `{prefix}item_impl_detail/{"id"}/{"item_key"}`，H 保持声明单键模板 `{prefix}item_material_requirement/{"id"}`——两份 Hub 材料主体声明不同、模板不同；候选部署后不激活，激活切换后 `describe_schema` 报告候选版本 `item_impl_detail-v4`。
+- **零虚构外键**　真实服务未发布外键关系，候选外键为空并在清单中如实记录。为此修正 `binding_manifest.py` 的必填字段校验：显式空值是已验证事实（关系门核过的零外键），只有缺失（None）才是不可验证签名；单测 `test_an_explicitly_empty_relations_list_records_as_a_verified_zero_fk_candidate` 与 `test_a_candidate_missing_a_required_verification_field_still_refuses` 锁定该契约。
+- **未决**　H 的独立键证据仍需其自身真实行集（成功页 502），H 暂保持声明单键主体，不构成已验证键绑定。
 
 ## 未验证范围与跟踪位置（硬阻塞）
 
 - **任务 2.1 的成功页子项**　H 成功页上游 502 不可得；G 成功页存在但违反页面协议（漂移发现一）。元数据侧五页与历史对照已全部完成（见上节）。
-- **任务 2.2 的原生审核、归纳部署、激活与闭环 serve**　目录回读与键证据已完成（见"信封适配后的扫描重放"），按原生流程继续推进剩余环节。
+- **任务 2.2 的闭环 serve**　原生审核、键绑定、归纳部署与激活已完成（见"真实绑定链发布"）；闭环 serve 的真实行集交付受查询页漂移（上游缺陷）阻塞，G 成功页缺 `version/checksum/batch/page/pageSize`，连接器读取保持 fail-closed。
 - **任务 3.2/4.1**　H 独立基准与下推证据需要真实 H 行集，上游 502 阻塞。
 - **任务 4.2 的 DataFusion 隔离回放**　需要真实 H 行集，复测依据已记录（见上节）。
 - **任务 4.3 与交付 10**　严格校验与交付依赖 2.2 剩余环节完成；真实放行证据（EP9.3）未取得，serve 的关闭态拒绝语义已在任务 3.1 经真实 OIDC 链路复验。

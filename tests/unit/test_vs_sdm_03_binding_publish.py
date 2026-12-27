@@ -65,7 +65,7 @@ from coa_common import sql_ident  # noqa: E402
 from coa_ontology.inducer.strategies.base import to_camel, to_pascal  # noqa: E402
 from sdm_connector.binding_candidate import mint_subjects  # noqa: E402
 from sdm_connector.binding_evidence import SDM_KEY_ATTESTATION, BindingRefused, verify_keys  # noqa: E402
-from sdm_connector.binding_manifest import BindingManifest  # noqa: E402
+from sdm_connector.binding_manifest import BindingManifest, BindingManifestError  # noqa: E402
 from sdm_connector.binding_workflow import (  # noqa: E402
     BindingWorkflow,
     NativeSources,
@@ -345,3 +345,47 @@ def test_activation_switches_describe_schema_to_the_candidate_release(published:
 def test_publish_and_discovery_issue_no_sdm_reads(published: Any) -> None:
     harness.describe_schema_schema(published.domain)
     assert published.stack.server.served_paths() == published.reads_before_publish
+
+
+def _candidate_entry(**overrides: Any) -> dict[str, Any]:
+    entry = {
+        "namespaceId": NS,
+        "sourceId": SRC,
+        "code": CODE,
+        "modelVersion": MODEL_VERSION,
+        "tableId": TABLE_ID,
+        "primaryKey": ["id", "materials_id"],
+        "foreignKeys": [],
+        "proposalId": "proposal-zero-fk",
+        "structuralFingerprint": "0123456789abcdef",
+        "ontologyPrefix": ONTOLOGY_PREFIX,
+        "subjectTemplate": _expected_template(),
+        "approvedColumns": list(VISIBLE_COLUMNS),
+        "release": f"{CODE}-{MODEL_VERSION}",
+        "discoveryDigest": "d" * 64,
+    }
+    entry.update(overrides)
+    return entry
+
+
+def test_an_explicitly_empty_relations_list_records_as_a_verified_zero_fk_candidate(tmp_path: Any) -> None:
+    """The real contracts' relations gate can verify zero foreign keys.
+
+    An explicitly EMPTY value is a verified fact, not a gap: rejecting it would
+    force a fabricated FK onto every zero-relation model before it may be
+    recorded. Absence (the key left out, or held as None) stays the
+    unverifiable signature and still refuses.
+    """
+    manifest = BindingManifest(tmp_path / "binding-manifest.json")
+    stored = manifest.record_candidate(_candidate_entry())
+    assert stored["foreignKeys"] == []
+    round_tripped = manifest.candidate(NS, SRC, CODE)
+    assert round_tripped is not None
+    assert round_tripped["foreignKeys"] == []
+
+
+def test_a_candidate_missing_a_required_verification_field_still_refuses(tmp_path: Any) -> None:
+    manifest = BindingManifest(tmp_path / "binding-manifest.json")
+    for field in ("primaryKey", "foreignKeys", "proposalId", "release"):
+        with pytest.raises(BindingManifestError, match="missing required verification fields"):
+            manifest.record_candidate(_candidate_entry(**{field: None}))

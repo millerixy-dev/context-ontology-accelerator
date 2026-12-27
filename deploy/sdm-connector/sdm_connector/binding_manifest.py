@@ -77,7 +77,12 @@ class BindingManifest:
                 cannot be written fails the publish instead of degrading
                 silently.
         """
-        missing = [field for field in REQUIRED_CANDIDATE_FIELDS if not entry.get(field)]
+        # Absence is the unverifiable signature — the workflow constructs every
+        # field explicitly. An explicitly EMPTY value is a verified fact, not a
+        # gap: the real contracts' relations gate can verify zero foreign keys,
+        # and a truthiness check here would force a fabricated FK onto every
+        # zero-relation model before it may be recorded.
+        missing = [field for field in REQUIRED_CANDIDATE_FIELDS if entry.get(field) is None]
         if missing:
             raise BindingManifestError(
                 "candidate summary is missing required verification fields: " + ", ".join(missing)
