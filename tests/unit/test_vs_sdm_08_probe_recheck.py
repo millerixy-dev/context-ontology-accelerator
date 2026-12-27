@@ -93,6 +93,7 @@ def pin_of(evidence: ModelScopeEvidence, *, subject: str = SUBJECT_04, namespace
         authorization_version=evidence.subject_version,
         credential_version=evidence.credential_version,
         row_policy_ref=evidence.row_policy_ref,
+        detail_fetch_allowed=evidence.detail_fetch_allowed,
     )
 
 

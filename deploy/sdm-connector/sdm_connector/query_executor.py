@@ -122,6 +122,65 @@ class RequestBudget:
             raise SdmExecutionFailed("budget-exhausted", "the request's cumulative SDM read budget is exhausted")
 
 
+PROOF_PATH_COMPUTATION = "sql-computation"
+PROOF_PATH_DETAIL = "detail-fetch"
+
+
+@dataclass(frozen=True)
+class ModelScopeProof:
+    """One participant's scope qualification across execution paths (EP8.4).
+
+    Issued by the resolver from the request's evidence and carried by the
+    request context. A computation permission (running the approved SQL over
+    the registered rowsets) never implies permission to download detail rows:
+    the detail-fetch path additionally requires the participant's grant to
+    allow it.
+    """
+
+    model_code: str
+    allowed_columns: frozenset[str]
+    subject_version: str
+    credential_version: str
+    row_policy_ref: str
+    detail_fetch_allowed: bool
+
+
+def execution_path(tree: Any) -> str:
+    """Which path the parsed statement runs: in-engine computation or detail fetch.
+
+    Statements with aggregates, grouping or having compute over the registered
+    rowsets; every other statement delivers rows drawn from the source.
+    """
+    from sqlglot import exp
+
+    if tree.find(exp.AggFunc) is not None or tree.find(exp.Group) is not None or tree.find(exp.Having) is not None:
+        return PROOF_PATH_COMPUTATION
+    return PROOF_PATH_DETAIL
+
+
+def verify_scope_path(proofs: Mapping[str, ModelScopeProof], model_code: str, path: str) -> None:
+    """One participant must qualify for the executed path (EP8.4).
+
+    Contexts assembled without scope proofs keep the column-level checks only;
+    the serve always issues proofs. The detail-fetch path refuses unless the
+    participant's own evidence grants detail reads — a computation permission
+    is not one, and another model's permission says nothing about this model.
+    """
+    if not proofs:
+        return
+    proof = proofs.get(model_code)
+    if proof is None:
+        raise SdmExecutionRefused(
+            "scope-path-unproven",
+            f"model {model_code!r} carries no scope proof for the executed path",
+        )
+    if path == PROOF_PATH_DETAIL and not proof.detail_fetch_allowed:
+        raise SdmExecutionRefused(
+            "detail-fetch-unproven",
+            f"model {model_code!r} grants SQL computation only; its detail rows may not be fetched",
+        )
+
+
 @dataclass(frozen=True)
 class TrustedQueryContext:
     """The verified, immutable authorization context one user request runs under.
@@ -148,6 +207,7 @@ class TrustedQueryContext:
     snapshot_basis: str
     authorization_probe: Callable[[], None]
     budget: RequestBudget
+    scope_proofs: Mapping[str, ModelScopeProof] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -294,6 +354,7 @@ class SingleModelPolicy:
         approved = self._check_live_protocol()
         order_keys = self._order_keys(context)
         tree, columns = self._parse_and_audit(statement, params, context)
+        verify_scope_path(context.scope_proofs, str(self._manifest["code"]), execution_path(tree))
         # EP11.1 — the caller-side plan is frozen before engine-dialect rendering.
         from sdm_connector.execution_backend import freeze_logical_plan
 

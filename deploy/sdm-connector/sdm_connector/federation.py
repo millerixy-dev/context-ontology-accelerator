@@ -34,6 +34,8 @@ from sdm_connector.query_executor import (
     _bind_placeholders,
     _brief,
     _check_allowed_functions,
+    execution_path,
+    verify_scope_path,
 )
 from sdm_connector.registry import ConnectorBinding
 from sdm_connector.scope_resolution import ModelScopeEvidence
@@ -238,6 +240,9 @@ class FederatedPlanPolicy:
         from sqlglot import exp
 
         participants_by_table, activations = self._check_shared_scope(context)
+        path = execution_path(tree)
+        for participant in self._participants:
+            verify_scope_path(context.scope_proofs, participant.code, path)
         self._check_statement_tables(tree, participants_by_table)
         foreign_keys = {
             table: _declared_foreign_keys(self._candidate_readers[participant.code])

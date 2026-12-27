@@ -299,6 +299,7 @@ class StubSubjectScopeProvider:
             source=str(record.get("source", "")),
             authorization_version=str(record.get("authorizationVersion", "")),
             valid_until=float(record.get("validUntil", SCOPE_VALID_UNTIL)),
+            detail_read=bool(record.get("detailRead", True)),
         )
 
 

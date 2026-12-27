@@ -525,6 +525,10 @@ class SdmSqlStrategy:
                 query_bearer=query_bearer,
                 snapshot_basis=self._snapshot_basis,
                 authorization_probe=self._request_probe(user_id, trust.bearer_header, namespace, resolver, scopes),
+                # EP8.4 — per-model path proofs derived from the same resolved
+                # evidence: a grant that permits SQL computation only issues a
+                # proof whose detail path refuses before any plan executes.
+                scope_proofs=resolver.issue_proofs(scopes),
                 budget=RequestBudget(wall_clock_seconds=self._budget_seconds(context)),
             ),
             policy=policy,
@@ -604,6 +608,7 @@ class SdmSqlStrategy:
                 authorization_version=scope.subject_version,
                 credential_version=scope.credential_version,
                 row_policy_ref=scope.row_policy_ref,
+                detail_fetch_allowed=scope.detail_fetch_allowed,
             )
             for code, scope in scopes.items()
         }

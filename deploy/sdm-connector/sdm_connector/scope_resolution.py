@@ -50,6 +50,14 @@ comparison rules:
    refuses on withdrawal, expiry, version drift or narrowing below what the
    plan was approved to read (``scope-evidence-drift`` /
    ``scope-evidence-narrowed``).
+9. Path proofs (EP8.4) — every participant gets one
+   :class:`~sdm_connector.query_executor.ModelScopeProof` per model: its
+   proven columns and versions plus whether the grant permits detail rows
+   (``detailRead``). The plan's execution path is classified from the parsed
+   tree (aggregation/grouping/having = ``sql-computation``, everything else =
+   ``detail-fetch``) and each participant's proof must allow the path before
+   any business read; a grant that permits computation only never authorizes
+   fetching the model's detail rows (``detail-fetch-unproven``).
 
 Providers are re-read per request — a grant withdrawn between requests is
 visible to the next one, and no authorization result is reused across
@@ -70,7 +78,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from sdm_connector.query_executor import SdmExecutionRefused
+from sdm_connector.query_executor import ModelScopeProof, SdmExecutionRefused
 
 logger = logging.getLogger("sdm_connector.scope_resolution")
 
@@ -96,7 +104,11 @@ class SubjectGrant:
     this subject may read on the model; ``row_policy_ref`` cites the row-level
     policy those records grant; ``source`` and ``authorization_version`` name
     where the proof comes from and which revision of it; ``valid_until`` is
-    the epoch second after which the proof is stale.
+    the epoch second after which the proof is stale. ``detail_read`` decides
+    whether the subject may fetch the model's detail rows: grants recorded
+    without the field keep reading detail rows (existing deployments), while
+    ``detailRead: false`` restricts the subject to SQL computation over the
+    model's data.
     """
 
     model_code: str
@@ -105,6 +117,7 @@ class SubjectGrant:
     source: str
     authorization_version: str
     valid_until: float
+    detail_read: bool = True
 
 
 @dataclass(frozen=True)
@@ -143,6 +156,7 @@ class ModelScopeEvidence:
     subject_version: str
     credential_source: str
     credential_version: str
+    detail_fetch_allowed: bool
 
 
 @dataclass(frozen=True)
@@ -165,6 +179,7 @@ class RequestScopePin:
     authorization_version: str
     credential_version: str
     row_policy_ref: str
+    detail_fetch_allowed: bool
 
 
 @runtime_checkable
@@ -239,8 +254,30 @@ class ScopeResolver:
                 subject_version=grant.authorization_version,
                 credential_source=scope.source,
                 credential_version=scope.credential_version,
+                detail_fetch_allowed=grant.detail_read,
             )
         return evidence
+
+    def issue_proofs(self, evidence: Mapping[str, ModelScopeEvidence]) -> dict[str, ModelScopeProof]:
+        """One scope qualification per participant (EP8.4).
+
+        The proof travels with the request context; the executor consults it
+        before any remote request once the parsed statement fixes the path.
+        Detail-fetch eligibility rides the participant's own grant — SQL
+        computation over the model's data is the baseline a readable-column
+        grant proves, fetching its detail rows is not.
+        """
+        return {
+            code: ModelScopeProof(
+                model_code=item.model_code,
+                allowed_columns=item.authorized_columns & item.credential_scope_columns,
+                subject_version=item.subject_version,
+                credential_version=item.credential_version,
+                row_policy_ref=item.row_policy_ref,
+                detail_fetch_allowed=item.detail_fetch_allowed,
+            )
+            for code, item in evidence.items()
+        }
 
     def verify_pins(self, pins: Mapping[str, RequestScopePin]) -> None:
         """Re-prove every pinned participant's scope evidence (EP8.3).
@@ -286,6 +323,11 @@ class ScopeResolver:
                     "scope-evidence-narrowed",
                     f"the re-read credential scope no longer returns {sorted(outside_credential)} "
                     f"on model {model_code!r}",
+                )
+            if pin.detail_fetch_allowed and not grant.detail_read:
+                raise SdmExecutionRefused(
+                    "scope-evidence-narrowed",
+                    f"the re-read subject grant no longer permits detail rows on model {model_code!r}",
                 )
 
     def _subject_evidence(self, subject: str, namespace_id: str, model_code: str) -> SubjectGrant:
@@ -361,6 +403,11 @@ class SubjectScopeStore:
             raise ScopeEvidenceUnavailable(f"the recorded grant for subject {subject!r} carries no readable columns")
         if not isinstance(valid_until, (int, float)) or isinstance(valid_until, bool):
             raise ScopeEvidenceUnavailable(f"the recorded grant for subject {subject!r} carries no validity")
+        detail_read = records.get("detailRead", True)
+        if not isinstance(detail_read, bool):
+            raise ScopeEvidenceUnavailable(
+                f"the recorded grant for subject {subject!r} carries a non-boolean detailRead"
+            )
         return SubjectGrant(
             model_code=model_code,
             readable_columns=frozenset(columns),
@@ -368,6 +415,7 @@ class SubjectScopeStore:
             source=str(records.get("source", "")),
             authorization_version=str(records.get("authorizationVersion", "")),
             valid_until=float(valid_until),
+            detail_read=detail_read,
         )
 
     def _load(self) -> dict[str, Any]:
