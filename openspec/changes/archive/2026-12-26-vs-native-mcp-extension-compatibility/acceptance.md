@@ -3,7 +3,7 @@
 - 日期：2026-12-26
 - 分支：`feat/vs-native-mcp-extension-compatibility`（worktree `vs-mcp-dispatch`）
 - 提交与 tag：组1 `f171059`（`vs-mcpx-group1-2026-12-26`）、组2 `c061e7a`（`vs-mcpx-group2-2026-12-26`）、组3 本提交（`vs-mcpx-group3-2026-12-26`）
-- 证据边界：本机单测验收；按任务 3.2 约定无需真实 SDM 模型或 AWS 混合环境。MCP 侧全部为记录型客户端与桩证据；真实 Keycloak/Neo4j/Serve 链路沿用[已归档原生接入](../archive/2026-12-24-vs-native-mcp-local-query/acceptance.md)的主规格结论，真实 SQL 入口由 [SDM-05](./2026-12-27-vs-sdm-05-tier2-mcp/tasks.md) 验收
+- 证据边界：本机单测验收；按任务 3.2 约定无需真实 SDM 模型或 AWS 混合环境。MCP 侧全部为记录型客户端与桩证据；真实 Keycloak/Neo4j/Serve 链路沿用[已归档原生接入](../2026-12-24-vs-native-mcp-local-query/acceptance.md)的主规格结论，真实 SQL 入口由 [SDM-05](../2026-12-27-vs-sdm-05-tier2-mcp/tasks.md) 验收
 
 ## 单元回归
 

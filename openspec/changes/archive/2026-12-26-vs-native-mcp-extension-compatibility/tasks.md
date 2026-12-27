@@ -1,10 +1,10 @@
 # Tasks
 
-**实施依赖**　原生 MCP 首单接入已归档，可与 [SDM-01](../vs-sdm-01-connector-registry/tasks.md) 并行。三组任务验收归档后向 [SDM-05](./2026-12-27-vs-sdm-05-tier2-mcp/tasks.md) 交付注册接口、隔离与回归证据，无需等待真实 SDM 服务。见[实施依赖图](../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。
+**实施依赖**　原生 MCP 首单接入已归档，可与 [SDM-01](../2026-12-26-vs-sdm-01-connector-registry/tasks.md) 并行。三组任务验收归档后向 [SDM-05](../2026-12-27-vs-sdm-05-tier2-mcp/tasks.md) 交付注册接口、隔离与回归证据，无需等待真实 SDM 服务。见[实施依赖图](../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。
 
 ## 1. 原生入口与第二个查询目标（R1）
 
-- [x] 1.1 对照[已归档接入](../archive/2026-12-24-vs-native-mcp-local-query/acceptance.md)固定原生与旧装配基线。记录现有分派不足、受影响调用方和默认实现。启动时注入通用依赖选择器，保留原生校验、能力门与结果转换，迁移已有发现和显式 Cypher，禁止工具内新增部署分支。
+- [x] 1.1 对照[已归档接入](../2026-12-24-vs-native-mcp-local-query/acceptance.md)固定原生与旧装配基线。记录现有分派不足、受影响调用方和默认实现。启动时注入通用依赖选择器，保留原生校验、能力门与结果转换，迁移已有发现和显式 Cypher，禁止工具内新增部署分支。
 - [x] 1.2 仅用发现和记录型 SQL 客户端启动，不配置 Cypher 端点。经原生 /mcp 验证默认 15 项 Schema、域 A 命中、域 B 原生对照、true 与省略、false 与模式或层级冲突。核对执行载荷、预算、通知、审计关联号和错误信封。回归 Cypher 未声明字段及能力关闭时零转发。
 
 ## 2. 请求级身份和客户端隔离（R2、R3）

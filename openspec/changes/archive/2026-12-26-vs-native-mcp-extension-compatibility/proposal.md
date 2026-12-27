@@ -27,4 +27,4 @@
 
 ## Dependencies
 
-[原生 MCP 首单接入已归档](../archive/2026-12-24-vs-native-mcp-local-query/acceptance.md)。本变更可与 VS-SDM-01 至 04 独立推进，无需 SDM 模型、查询密钥或真实 AWS 服务。首版三组任务覆盖 R1–R4，验收归档后由 VS-SDM-05 消费通用接口。SDM 专属绑定、SQL Serve、执行器和真实问数归 05；真实 AWS 与自托管混合部署的全量环境联调不作为首版条件。
+[原生 MCP 首单接入已归档](../2026-12-24-vs-native-mcp-local-query/acceptance.md)。本变更可与 VS-SDM-01 至 04 独立推进，无需 SDM 模型、查询密钥或真实 AWS 服务。首版三组任务覆盖 R1–R4，验收归档后由 VS-SDM-05 消费通用接口。SDM 专属绑定、SQL Serve、执行器和真实问数归 05；真实 AWS 与自托管混合部署的全量环境联调不作为首版条件。

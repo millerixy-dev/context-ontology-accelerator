@@ -26,4 +26,4 @@ SQL Serve 当前用同一组审核列填充调用者和查询凭据的可见范�
 
 ## Dependencies
 
-[SDM-07](../archive/2026-12-27-vs-sdm-07-runtime-contract/design.md) 验收归档后实施。以运行契约中的模型、端点和凭据引用对齐授权，向 [SDM-12](../vs-sdm-12-sql-pushdown/design.md) 交付逐模型证明与复核探针。见[总体实施依赖](../vs-semantic-model-sql-view/design.md#implementation-plan)。
+[SDM-07](../2026-12-27-vs-sdm-07-runtime-contract/design.md) 验收归档后实施。以运行契约中的模型、端点和凭据引用对齐授权，向 [SDM-12](../../vs-sdm-12-sql-pushdown/design.md) 交付逐模型证明与复核探针。见[总体实施依赖](../../vs-semantic-model-sql-view/design.md#implementation-plan)。

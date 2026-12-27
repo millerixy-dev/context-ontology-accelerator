@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　[SDM-07](../archive/2026-12-27-vs-sdm-07-runtime-contract/design.md) 验收归档后实施。以运行契约中的模型、端点和凭据引用对齐授权，向 [SDM-12](../vs-sdm-12-sql-pushdown/design.md) 交付逐模型证明与复核探针。
+**实施依赖**　[SDM-07](../2026-12-27-vs-sdm-07-runtime-contract/design.md) 验收归档后实施。以运行契约中的模型、端点和凭据引用对齐授权，向 [SDM-12](../../vs-sdm-12-sql-pushdown/design.md) 交付逐模型证明与复核探针。
 
 ## 1. 独立范围证据
 
@@ -24,4 +24,4 @@
 
 ## Workflow follow-up
 
-- 按[总实施依赖](../vs-semantic-model-sql-view/design.md#implementation-plan)核对交接范围。验收后归档并复核 `sdm-tier2-mcp` 主规格及引用。（已归档，见 [acceptance.md](acceptance.md)）
+- 按[总实施依赖](../../vs-semantic-model-sql-view/design.md#implementation-plan)核对交接范围。验收后归档并复核 `sdm-tier2-mcp` 主规格及引用。（已归档，见 [acceptance.md](acceptance.md)）

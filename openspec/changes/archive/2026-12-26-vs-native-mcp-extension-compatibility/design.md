@@ -2,7 +2,7 @@
 
 ## Context
 
-[主规格](../../specs/native-mcp-local-query/spec.md)和[首单验收](../archive/2026-12-24-vs-native-mcp-local-query/acceptance.md)已覆盖原生工具列举、活动本体发现、显式 Cypher 首单及越权拒绝。评审发现三处缺口。
+[主规格](../../specs/native-mcp-local-query/spec.md)和[首单验收](../2026-12-24-vs-native-mcp-local-query/acceptance.md)已覆盖原生工具列举、活动本体发现、显式 Cypher 首单及越权拒绝。评审发现三处缺口。
 
 | 现有实现 | 对第二个后端的影响 |
 |---|---|

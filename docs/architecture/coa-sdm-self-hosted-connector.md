@@ -450,7 +450,7 @@ flowchart TD
 |---|---|---|
 | [SDM-07 · 运行契约与认证](../../openspec/changes/archive/2026-12-27-vs-sdm-07-runtime-contract/design.md) | 已归档基线 | 区分控制台与正式协议，核对版本、能力、快照和结果边界 |
 | [SDM-11 · 执行后端 SPI](../../openspec/changes/archive/2026-12-27-vs-sdm-11-execution-backend-spi/design.md) | 已归档基线 | 保留 QueryExecutor，封装请求级 DataFusion 和共享执行约束 |
-| [SDM-08 · 授权范围与资格](../../openspec/changes/vs-sdm-08-authorization-scope/design.md) | 07 | 逐模型分别证明 SQL 运算和取行权限，核验策略及在途撤权 |
+| [SDM-08 · 授权范围与资格](../../openspec/changes/archive/2026-12-27-vs-sdm-08-authorization-scope/design.md) | 已归档基线 | 逐模型分别证明 SQL 运算和取行权限，核验策略及在途撤权 |
 | [SDM-12 · SQL 下推](../../openspec/changes/vs-sdm-12-sql-pushdown/design.md) | 07、08、11 | 注入下推实现，验证只读方言转换、一次提交和结果校验 |
 | [SDM-13 · 部署级后端配置](../../openspec/changes/vs-sdm-13-execution-routing/design.md) | 12 | 验证默认 SDM、显式 DataFusion、升级配置与失败不换路 |
 | [SDM-09 · 真实单模型闭环](../../openspec/changes/vs-sdm-09-real-model-acceptance/design.md) | 13 | 承接 05 任务 2.1，真实双工具、明细和远端分组计数对照 |

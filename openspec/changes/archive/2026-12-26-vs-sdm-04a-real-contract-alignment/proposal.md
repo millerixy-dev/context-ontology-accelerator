@@ -28,4 +28,4 @@ VS-SDM-02、03、04 分别验证了发现、发布候选和单模型执行，但
 
 ## Dependencies
 
-以 [02 发现](../../../specs/sdm-model-discovery/spec.md)、[03 绑定](../../../specs/sdm-ontology-binding/spec.md)、[04 执行](../../../specs/sdm-query-execution/spec.md) 的主规格为基线。03 和 04 已归档，二者共同依赖 02。04A 完成回环贯通和回归、记录真实环境阻塞并归档后，连同已归档的 MCP 通用分派扩展作为 05 开工基线。[05](./2026-12-27-vs-sdm-05-tier2-mcp/proposal.md#dependencies) 负责激活、OIDC、Serve 和真实 MCP 验收，须在开放真实 S00017H 查询前核验上游契约和同权限数据基准。
+以 [02 发现](../../../specs/sdm-model-discovery/spec.md)、[03 绑定](../../../specs/sdm-ontology-binding/spec.md)、[04 执行](../../../specs/sdm-query-execution/spec.md) 的主规格为基线。03 和 04 已归档，二者共同依赖 02。04A 完成回环贯通和回归、记录真实环境阻塞并归档后，连同已归档的 MCP 通用分派扩展作为 05 开工基线。[05](../2026-12-27-vs-sdm-05-tier2-mcp/proposal.md#dependencies) 负责激活、OIDC、Serve 和真实 MCP 验收，须在开放真实 S00017H 查询前核验上游契约和同权限数据基准。

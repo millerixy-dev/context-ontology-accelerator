@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　以已归档 04A、05、06 为基线，与 [SDM-11](../2026-12-27-vs-sdm-11-execution-backend-spi/design.md) 并行。向 [SDM-08](../vs-sdm-08-authorization-scope/design.md) 交付服务与凭据引用，向 [SDM-12](../vs-sdm-12-sql-pushdown/design.md) 提供 SQL 能力和结果契约。
+**实施依赖**　以已归档 04A、05、06 为基线，与 [SDM-11](../2026-12-27-vs-sdm-11-execution-backend-spi/design.md) 并行。向 [SDM-08](../2026-12-27-vs-sdm-08-authorization-scope/design.md) 交付服务与凭据引用，向 [SDM-12](../../vs-sdm-12-sql-pushdown/design.md) 提供 SQL 能力和结果契约。
 
 ## 1. 资源标识和协议
 
@@ -24,4 +24,4 @@
 
 ## Workflow follow-up
 
-- 按[总实施依赖](../vs-semantic-model-sql-view/design.md#implementation-plan)核对交接范围。验收后归档并复核 `sdm-query-execution` 主规格及引用。
+- 按[总实施依赖](../../vs-semantic-model-sql-view/design.md#implementation-plan)核对交接范围。验收后归档并复核 `sdm-query-execution` 主规格及引用。

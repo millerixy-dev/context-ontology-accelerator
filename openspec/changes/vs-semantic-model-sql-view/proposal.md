@@ -9,7 +9,7 @@
 - 将一个已发布且固定输出的 SDM 模型映射为一张逻辑表。COA 只调用 SDM API。SDM 解释内部 PostgreSQL 方言 SQL，负责上游 DAG 和数据访问控制。
 - 保留原生 CUSTOM_CONNECTOR、目录审核、归纳、部署、MCP 和 Tier 2 契约。通过自托管入口装配新增实现，关闭扩展后原生默认行为保持不变。
 - 自托管 SQL Serve 启动时固定后端。默认由 SDM 计算，只有显式配置 executionBackend 为 datafusion 才启用补充计算。保留逐请求授权，禁止运行时换路。
-- [SDM-07](../archive/2026-12-27-vs-sdm-07-runtime-contract/design.md) 与 [SDM-11](../archive/2026-12-27-vs-sdm-11-execution-backend-spi/design.md) 并行，07 后实施 [SDM-08](../vs-sdm-08-authorization-scope/design.md)。三者汇合后进入 [SDM-12](../vs-sdm-12-sql-pushdown/design.md) 和 [SDM-13](../vs-sdm-13-execution-routing/design.md)，再由 [SDM-09](../vs-sdm-09-real-model-acceptance/design.md) 验收真实单模型，[SDM-10](../vs-sdm-10-federation-isolation/design.md) 验收真实关联。
+- [SDM-07](../archive/2026-12-27-vs-sdm-07-runtime-contract/design.md) 与 [SDM-11](../archive/2026-12-27-vs-sdm-11-execution-backend-spi/design.md) 并行，07 后实施 [SDM-08](../archive/2026-12-27-vs-sdm-08-authorization-scope/design.md)。三者汇合后进入 [SDM-12](../vs-sdm-12-sql-pushdown/design.md) 和 [SDM-13](../vs-sdm-13-execution-routing/design.md)，再由 [SDM-09](../vs-sdm-09-real-model-acceptance/design.md) 验收真实单模型，[SDM-10](../vs-sdm-10-federation-isolation/design.md) 验收真实关联。
 - 原生 AWS 方案仅用于解释接口来源和职责差异。取消其开发、部署、双环境对照测试及验收任务。
 
 ## Capabilities

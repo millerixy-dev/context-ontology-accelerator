@@ -2,7 +2,7 @@
 
 ## Context
 
-在[前次评审设计](../../../docs/architecture/authorization/core/coa-native-namespace-identity-design.md)基础上收窄 Namespace 一期范围，以本文的无状态兼容与持久化验收方案为准。复用 [vs-ontology-engine-local-backend](../vs-ontology-engine-local-backend/design.md) 已装配的原生授权器、Ontology API 代理及 Engine。其[演示验收报告](../../../docs/architecture/authorization/related/local-engine-backend/vs-ontology-engine-local-backend-acceptance-report.md)记录了原生 API 层 A→B→A 与依赖兼容证据，原生 UI 浏览器交互及政务现场仍待验证。本切片的 Namespace 创建必须由真实浏览器驱动，验收需要使用运行时实际配置和新生成 UUID。
+在[前次评审设计](../../../docs/architecture/authorization/core/coa-native-namespace-identity-design.md)基础上收窄 Namespace 一期范围，以本文的无状态兼容与持久化验收方案为准。复用 [vs-ontology-engine-local-backend](../../vs-ontology-engine-local-backend/design.md) 已装配的原生授权器、Ontology API 代理及 Engine。其[演示验收报告](../../../docs/architecture/authorization/related/local-engine-backend/vs-ontology-engine-local-backend-acceptance-report.md)记录了原生 API 层 A→B→A 与依赖兼容证据，原生 UI 浏览器交互及政务现场仍待验证。本切片的 Namespace 创建必须由真实浏览器驱动，验收需要使用运行时实际配置和新生成 UUID。
 
 当前 [api_entry.py](../../../deploy/vs-onto-engine-local/api_entry.py) 从原生 Ontology 代理 `_PATH_MAP` 取得路由，控制面请求未被分派，未命中路径返回 403 `Missing Authentication Token`。原生 [IdentityPage](../../../packages/web-app/src/pages/IdentityPage.tsx) 通过 `GET /roles` 填充平台角色下拉框，通过 `GET /grants` 读取成员，因而出现截图中的空列表错误。原生 [NamespacePermissions](../../../packages/web-app/src/pages/NamespacePermissions.tsx) 使用域角色及授权列表。已有 `seed_authz.py` 定义平台和域内角色种子，Namespaces 表当前仅建 PK/SK，原生创建所需 `NameByIndex` 尚需核对。
 

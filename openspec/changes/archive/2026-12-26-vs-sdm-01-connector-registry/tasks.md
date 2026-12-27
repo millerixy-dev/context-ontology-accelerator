@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　可与 [MCP 通用分派扩展](../vs-native-mcp-extension-compatibility/tasks.md) 并行开工。受信绑定验收归档后，[SDM-02](../vs-sdm-02-model-discovery/tasks.md) 可开始模型发现。见[实施依赖图](../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。
+**实施依赖**　可与 [MCP 通用分派扩展](../2026-12-26-vs-native-mcp-extension-compatibility/tasks.md) 并行开工。受信绑定验收归档后，[SDM-02](../2026-12-26-vs-sdm-02-model-discovery/tasks.md) 可开始模型发现。见[实施依赖图](../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。
 
 ## 1. 受信登记
 

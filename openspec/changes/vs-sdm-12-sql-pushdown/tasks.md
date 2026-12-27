@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　[SDM-07](../archive/2026-12-27-vs-sdm-07-runtime-contract/design.md)、[SDM-08](../vs-sdm-08-authorization-scope/design.md)、[SDM-11](../archive/2026-12-27-vs-sdm-11-execution-backend-spi/design.md) 验收归档后实施。交给 [SDM-13](../vs-sdm-13-execution-routing/design.md) 接入部署配置。见[总体实施依赖](../vs-semantic-model-sql-view/design.md#implementation-plan)。
+**实施依赖**　[SDM-07](../archive/2026-12-27-vs-sdm-07-runtime-contract/design.md)、[SDM-08](../archive/2026-12-27-vs-sdm-08-authorization-scope/design.md)、[SDM-11](../archive/2026-12-27-vs-sdm-11-execution-backend-spi/design.md) 验收归档后实施。交给 [SDM-13](../vs-sdm-13-execution-routing/design.md) 接入部署配置。见[总体实施依赖](../vs-semantic-model-sql-view/design.md#implementation-plan)。
 
 ## 1. 契约与转换
 

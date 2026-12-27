@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　待 [SDM-02](../vs-sdm-02-model-discovery/tasks.md) 验收归档后开工，可与 [SDM-04](../vs-sdm-04-query-executor/tasks.md) 并行。向 [SDM-05](./2026-12-27-vs-sdm-05-tier2-mcp/tasks.md) 交付已审核本体、映射与候选部署证据。见[实施依赖图](../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。
+**实施依赖**　待 [SDM-02](../2026-12-26-vs-sdm-02-model-discovery/tasks.md) 验收归档后开工，可与 [SDM-04](../2026-12-26-vs-sdm-04-query-executor/tasks.md) 并行。向 [SDM-05](../2026-12-27-vs-sdm-05-tier2-mcp/tasks.md) 交付已审核本体、映射与候选部署证据。见[实施依赖图](../../../docs/architecture/coa-sdm-self-hosted-connector.md#implementation-plan)。
 
 ## 1. 行身份与引用
 
