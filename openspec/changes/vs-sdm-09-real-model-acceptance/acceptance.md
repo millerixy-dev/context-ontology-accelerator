@@ -2,7 +2,7 @@
 
 ## 验收范围
 
-本记录覆盖本地可交付范围：任务 1.1（同装配前置回放）与 1.2（受控验收入口与真实放行证据，EP9.2）；2026-12-27 起凭据到位后的真实环境验收（任务 2.1 元数据侧、2.2 事实边界、4.2 复测依据），见下文"真实环境验收"节。任务 2.2 目录回读及之后、3.1–3.2、4.1、4.3 的剩余部分受外部契约与上游缺陷阻塞，见文末"未验证范围与跟踪位置"。
+本记录覆盖本地可交付范围：任务 1.1（同装配前置回放）与 1.2（受控验收入口与真实放行证据，EP9.2）；2026-12-27 起凭据到位后的真实环境验收（任务 2.1 元数据侧、2.2 事实边界、3.1 真实 OIDC 原生 /mcp、4.2 复测依据），见下文"真实环境验收"节。任务 2.2 目录回读及之后、3.2、4.1、4.3 的剩余部分受外部契约与上游缺陷阻塞，见文末"未验证范围与跟踪位置"。
 
 ## 已验证范围
 
@@ -43,7 +43,7 @@
 - `deploy/sdm-connector/sdm_connector/sql_serve.py`：配置三字段（`releaseEvidencePath`；`acceptanceSubject`/`acceptanceCandidateVersion` 成对校验）；分发阶段先绑定主体与候选版本核对、再过放行证据门；交付前以就绪复核回写的新记录复过证据门；拒绝走既有 `AccessDeniedError` 信封映射，审计自动记录归属。
 - `tests/unit/vs_sdm_07_harness.py`：`write_named_serve_config` 支持三个新配置字段。
 
-## 真实环境验收（2026-12-27，任务 2.1/2.2）
+## 真实环境验收（2026-12-27，任务 2.1/2.2/3.1）
 
 用户提供了 SDM 服务凭据（Bearer，保存于 `~/.config/coa/regression/sdm/credentials.env`，600 权限，不入库、不写入代码与日志）。真实验收经 `scripts/vs-sdm-09-real-acceptance.py`（6 用例全绿）执行，证据以去敏 JSON 留存于 `/tmp/sdm-accept/evidence/`。
 
@@ -65,10 +65,28 @@
 
 已发布 GET 与 legacy POST 两路径对 H 查询均复现 502 `jsonb_array_elements`（上游规划缺陷，证据 `s00017h-query-refusal.json`）。DataFusion 隔离回放需要真实 H 行集，仍不可执行；其他模型成功不替代该项。
 
+### 任务 3.2/4.1　H 独立基准与下推证据
+
+H 独立基准与下推证据需要真实 H 行集，上游 502 阻塞。
+
+### 任务 3.1　真实 OIDC 原生 /mcp 验收（2026-12-27 完成）
+
+真实 OIDC 登录（Keycloak PKCE，client `coa-local-mcp`）访问原生 `/mcp`（`SCL_MCPX_*` 分派扩展装配，RETAIL 命名空间），SQL serve 独立进程（`--oidc-config/--trust-config` 真实准入，Cedar 经 ExtendDB），信任链为 S00017H/item_material_requirement 夹具（版本清单、绑定候选、真实 `ActivationCoordinator` 发布就绪记录），serve 配置携带关闭态放行证据（`releaseEvidencePath` → `{}`）：全部查询在分发阶段拒绝、零业务读取——这是任务 1.2 EP9.2 关闭语义在真实 OIDC 链路上的复验，不构成真实放行（见 4.3 与信封适配阻塞记录）。
+
+- **主体矩阵**（去敏证据 `mcpx-acceptance.json` + `mcpx-refusal-stages.json`，关联号留存）：
+  - **两者都有**（vs02a-native-01，data-analyst + ontology-viewer）：`initialize`/`tools/list`/`describe_schema` 全部成功（发现返回本体版本 B、6 个类）；`query`（`nl_to_sql`、`tierOverride=2`、`execute=true`）转发至 serve 后在分发阶段被放行证据门拒绝——MCP 信封 `NAMESPACE_UNAVAILABLE`，serve 审计 `stage=dispatch`、`reason=AccessDeniedError`、零读取（关联号 4f2f8e15…）。
+  - **仅发现**（retail-viewer，仅 ontology-viewer）：`describe_schema` 成功；`query` 在原生分派路由的授权阶段被拒（ontology-viewer 无 `query` 动作）——信封 `NAMESPACE_UNAVAILABLE`，未转发 serve（关联号 77500028…）。
+  - **仅查询**（carol，仅 data-analyst）：`describe_schema` 在授权阶段被拒（无 `viewOntology`）；`query` 转发 serve 后被放行证据门拒绝（关联号 9c6fa66d…，serve 审计 `stage=dispatch`）。
+  - **跨域**（david，data-steward 仅绑定另一命名空间）：`describe_schema` 与 `query` 均在授权阶段被拒，未转发 serve（关联号 3d0f3799…）。
+  - **未绑定主体**（sdm09-unbound，Keycloak 用户无绑定行）：两动作均在授权阶段以身份拒绝关闭，未转发 serve（关联号 de7fefd4…）。
+- **动作与拒绝阶段核对**　MCP 边界日志（`boundary=authorization` 对 `boundary=context_manager`）与 serve 审计（`stage=dispatch`）逐关联号互证：三个拒绝阶段（身份拒绝、路由 Cedar 拒绝、serve 分发放行门）分层闭合，全部拒绝在业务读取前发生。
+- **装配学习（部署配置，非代码变更）**　`COA_LOCAL_DISCOVERY_ROLE_ENABLED=1` 必须在原生 MCP 与 SQL serve 两个进程一致设置，否则持有 ontology-viewer 角色的主体在授权快照校验处失效关闭（503）；发现读取身份为 `coa-reader`（deploy/native-mcp-local/README.md 既有约定）。激活使用与 09 单测相同的联邦分支桩（原生扫描分支已在任务 2.2 于真实契约边界被拒）。
+
 ## 未验证范围与跟踪位置（硬阻塞）
 
 - **任务 2.1 的成功页子项**　H 成功页上游 502 不可得；G 成功页存在但违反页面协议（漂移发现一）。元数据侧五页与历史对照已全部完成（见上节）。
 - **任务 2.2 的目录回读及后续**　依赖元数据信封适配的后续变更；顺延链 04A → 05 → 09 → 后续变更。
 - **任务 3.2/4.1**　H 独立基准与下推证据需要真实 H 行集，上游 502 阻塞。
-- **任务 3.1**　真实 OIDC 原生 /mcp 验收不依赖真实绑定，另行执行（见 acceptance.md 后续记录）。
+- **任务 4.2 的 DataFusion 隔离回放**　需要真实 H 行集，复测依据已记录（见上节）。
+- **任务 4.3 与交付 10**　严格校验与交付依赖 2.2 起的信封适配后续变更；真实放行证据（EP9.3）未取得，serve 的关闭态拒绝语义已在任务 3.1 经真实 OIDC 链路复验。
 - 变更保持开启不归档；信封适配变更合入后从任务 2.2 起继续，全部完成后再归档并同步 `sdm-tier2-mcp` 主规格。SDM-10 的实施依赖本切片的真实单模型验收记录，在 2.2 完成前不开始实施。
