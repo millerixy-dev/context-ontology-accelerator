@@ -1,0 +1,35 @@
+{
+ "item": {
+  "model": {
+   "id": "S00017G",
+   "code": "item_impl_detail",
+   "name": "示例实施明细模型",
+   "display_name": "示例实施明细模型",
+   "domain": "dom-000000000001",
+   "business_id": "dom-000000000001",
+   "lifecycle_status": "published",
+   "is_hub": true,
+   "hub_identity_fields": [
+    "id",
+    "item_key"
+   ]
+  },
+  "foreign_keys": [],
+  "referenced_by": [],
+  "graph": {
+   "center_id": "S00017G",
+   "nodes": [
+    {
+     "id": "S00017G",
+     "code": "item_impl_detail",
+     "is_center": true,
+     "level": 0
+    }
+   ],
+   "edges": [],
+   "levels": [],
+   "total_nodes": 1,
+   "total_edges": 0
+  }
+ }
+}

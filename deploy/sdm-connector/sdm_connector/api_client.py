@@ -23,6 +23,8 @@ import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 
+from sdm_connector.envelope import EnvelopeRefusal, normalize_document
+
 DEFAULT_TIMEOUT_SECONDS = 30.0
 
 METADATA_STAGES = ("api-protocol", "detail", "outputs", "inputs", "relations", "dag")
@@ -160,12 +162,21 @@ class SdmApiClient:
     def request(self, path: str, stage: str) -> object:
         """GET ``{endpoint}{path}`` and parse the JSON body.
 
+        The parsed document passes through the envelope adapter, which turns
+        the live service's metadata shape into the canonical contract shape
+        (canonical documents pass through untouched).
+
         Raises:
             SdmApiError: any HTTP or transport failure, naming ``stage``.
+            SdmContractError: an envelope the adapter cannot map, naming ``stage``.
         """
-        return read_sdm_json(
+        payload = read_sdm_json(
             self._endpoint, path, stage, headers={"Authorization": self._bearer}, timeout=self._timeout
         )
+        try:
+            return normalize_document(stage, payload)
+        except EnvelopeRefusal as error:
+            raise SdmContractError(stage, f"SDM metadata envelope refused: {error}") from None
 
     def api_protocol(self, view_id: str) -> object:
         """The published API protocol document for ``view_id``."""

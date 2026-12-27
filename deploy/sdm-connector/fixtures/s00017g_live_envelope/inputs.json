@@ -1,0 +1,36 @@
+{
+ "item": {
+  "view_id": "S00017G",
+  "view_name": "示例实施明细模型",
+  "inputs": [],
+  "builtins": {
+   "sort": {
+    "enabled": true
+   },
+   "limit": {
+    "max": 500,
+    "default": 200,
+    "enabled": true
+   },
+   "filter": {
+    "enabled": true
+   }
+  },
+  "model_io": {
+   "inputs": [],
+   "builtins": {
+    "sort": {
+     "enabled": true
+    },
+    "limit": {
+     "max": 500,
+     "default": 200,
+     "enabled": true
+    },
+    "filter": {
+     "enabled": true
+    }
+   }
+  }
+ }
+}

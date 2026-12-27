@@ -1,0 +1,34 @@
+{
+ "item": {
+  "model": {
+   "id": "S00017H",
+   "code": "item_material_requirement",
+   "name": "示例事项模型",
+   "display_name": "示例事项模型",
+   "domain": "dom-000000000000",
+   "business_id": "dom-000000000000",
+   "lifecycle_status": "published",
+   "is_hub": true,
+   "hub_identity_fields": [
+    "id"
+   ]
+  },
+  "foreign_keys": [],
+  "referenced_by": [],
+  "graph": {
+   "center_id": "S00017H",
+   "nodes": [
+    {
+     "id": "S00017H",
+     "code": "item_material_requirement",
+     "is_center": true,
+     "level": 0
+    }
+   ],
+   "edges": [],
+   "levels": [],
+   "total_nodes": 1,
+   "total_edges": 0
+  }
+ }
+}

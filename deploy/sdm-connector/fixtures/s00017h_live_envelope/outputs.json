@@ -1,0 +1,82 @@
+{
+ "items": [
+  {
+   "name": "id",
+   "role": "attribute",
+   "ordinal": 0,
+   "platform_type": "BIGINT",
+   "native_type": "Int64",
+   "is_exposed": true,
+   "expression": "id",
+   "synonyms": [],
+   "examples": []
+  },
+  {
+   "name": "item_key",
+   "role": "attribute",
+   "ordinal": 1,
+   "platform_type": "VARCHAR",
+   "native_type": "character varying(32)",
+   "is_exposed": true,
+   "expression": "item_key",
+   "synonyms": [],
+   "examples": []
+  },
+  {
+   "name": "item_name",
+   "role": "attribute",
+   "ordinal": 2,
+   "platform_type": "VARCHAR",
+   "native_type": "character varying(1000)",
+   "is_exposed": true,
+   "expression": "item_name",
+   "synonyms": [],
+   "examples": []
+  },
+  {
+   "name": "dept_name",
+   "role": "attribute",
+   "ordinal": 3,
+   "platform_type": "VARCHAR",
+   "native_type": "character varying(200)",
+   "is_exposed": true,
+   "expression": "dept_name",
+   "synonyms": [],
+   "examples": []
+  },
+  {
+   "name": "clfl",
+   "role": "attribute",
+   "ordinal": 4,
+   "platform_type": "VARCHAR",
+   "native_type": "VARCHAR",
+   "is_exposed": true,
+   "expression": "clfl",
+   "synonyms": [],
+   "examples": []
+  },
+  {
+   "name": "copy_cnt",
+   "role": "measure",
+   "ordinal": 5,
+   "platform_type": "BIGINT",
+   "native_type": "Int64",
+   "is_exposed": true,
+   "expression": "copy_cnt",
+   "synonyms": [],
+   "examples": []
+  },
+  {
+   "name": "creation_time",
+   "role": "attribute",
+   "ordinal": 6,
+   "platform_type": "DATE",
+   "native_type": "DATE",
+   "is_exposed": true,
+   "expression": "creation_time",
+   "synonyms": [],
+   "examples": []
+  }
+ ],
+ "total": 7
+}

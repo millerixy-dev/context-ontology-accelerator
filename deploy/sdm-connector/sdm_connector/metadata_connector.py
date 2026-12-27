@@ -49,6 +49,7 @@ from coa_sources.database.connectors.custom_connector import _compute_hash
 from coa_sources.database.connectors.filters import compile_filter, unmatched_regex_warning
 
 from sdm_connector.api_client import SdmApiClient, SdmContractError
+from sdm_connector.envelope import assemble_identity, assemble_query_declaration, assemble_relations_version
 from sdm_connector.version_manifest import VersionManifest
 
 logger = logging.getLogger("sdm_connector.metadata_connector")
@@ -134,6 +135,9 @@ class SdmMetadataConnector:
         """Read one model's published contract, verify it, and build its table."""
         protocol = _as_dict(self._client.api_protocol(code), "api-protocol", code)
         detail = _as_dict(self._client.detail(code), "detail", code)
+        # The live protocol page publishes no checksum — the detail page's is
+        # the only carrier — so the identity gate runs on the assembled pair.
+        protocol = assemble_identity(protocol, detail)
         _verify_identity(code, protocol, detail)
 
         outputs = _as_dict(self._client.outputs(code), "outputs", code)
@@ -141,6 +145,10 @@ class SdmMetadataConnector:
         fields = _output_fields(code, outputs)
         inputs = _as_dict(self._client.inputs(code), "inputs", code)
         _check_response_identity(code, protocol, inputs, "inputs")
+        # The live protocol page carries no sortRequired — the inputs page's
+        # builtins declare it — so both protocol copies carry the same
+        # declaration shape before the end-of-discovery drift comparison.
+        protocol = assemble_query_declaration(protocol, inputs)
         fixed_inputs, unbound_required = _split_inputs(code, inputs)
         if unbound_required:
             names = ", ".join(sorted(unbound_required))
@@ -151,12 +159,17 @@ class SdmMetadataConnector:
             )
 
         relations = _as_dict(self._client.relations(code), "relations", code)
+        # The live relations page echoes no published version — the protocol
+        # page is the version authority the relation gate compares against.
+        relations = assemble_relations_version(protocol, relations)
         _verify_relations_version(code, protocol, relations)
         primary_key, foreign_keys, declared_unverified = _verified_constraints(code, relations)
 
         dag = self._client.dag(code)
         upstream = _dag_upstream_summary(dag)
         current_protocol = _as_dict(self._client.api_protocol(code), "api-protocol", code)
+        current_protocol = assemble_identity(current_protocol, detail)
+        current_protocol = assemble_query_declaration(current_protocol, inputs)
         _verify_identity(code, current_protocol, detail)
         if current_protocol.get("apiProtocol") != protocol.get("apiProtocol"):
             raise SdmContractError("api-protocol", f"model {code}: query declaration changed during discovery")

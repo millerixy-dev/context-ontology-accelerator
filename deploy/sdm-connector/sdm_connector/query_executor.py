@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from coa_serve.clients.base import QueryResult
 
+from sdm_connector.envelope import PAGE_END_SEMANTICS
 from sdm_connector.registry import ConnectorBinding
 
 if TYPE_CHECKING:
@@ -59,7 +60,7 @@ _SCALAR_FUNCTIONS = {
     "nullif",
 }
 
-QUERY_PAGE_END_SEMANTICS = "page-returned-rows"
+QUERY_PAGE_END_SEMANTICS = PAGE_END_SEMANTICS
 
 
 class SdmExecutionRefused(RuntimeError):

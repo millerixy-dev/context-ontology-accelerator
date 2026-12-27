@@ -1,0 +1,186 @@
+{
+ "item": {
+  "kind": "model",
+  "asset": {
+   "id": "S00017H",
+   "name": "示例事项模型",
+   "code": "item_material_requirement",
+   "description": "",
+   "domain": "dom-000000000000",
+   "checksum": "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11",
+   "version": 3,
+   "lifecycle_status": "published",
+   "is_hub": true,
+   "hub_identity_fields": [
+    "id"
+   ],
+   "node_kind": "data_node",
+   "display_name": "示例事项模型",
+   "business_id": "dom-000000000000",
+   "published_at": "2026-01-15T08:00:00+08:00",
+   "created_at": "2026-01-15T08:00:00+08:00",
+   "updated_at": "2026-01-15T08:00:00+08:00",
+   "created_by": "steward",
+   "updated_by": "steward",
+   "owner_code": "steward",
+   "created_by_name": "数据管理员",
+   "updated_by_name": "数据管理员",
+   "owner_name": "数据管理员",
+   "owner": "数据管理员",
+   "has_unpublished_changes": false,
+   "metadata": {
+    "model_io": {
+     "inputs": [],
+     "builtins": {
+      "sort": {
+       "enabled": true
+      },
+      "limit": {
+       "max": 500,
+       "default": 200,
+       "enabled": true
+      },
+      "filter": {
+       "enabled": true
+      }
+     }
+    }
+   },
+   "fields": [
+    {
+     "name": "id",
+     "role": "attribute",
+     "ordinal": 0,
+     "platform_type": "BIGINT",
+     "native_type": "Int64",
+     "is_exposed": true,
+     "expression": "id",
+     "synonyms": [],
+     "examples": []
+    },
+    {
+     "name": "item_key",
+     "role": "attribute",
+     "ordinal": 1,
+     "platform_type": "VARCHAR",
+     "native_type": "character varying(32)",
+     "is_exposed": true,
+     "expression": "item_key",
+     "synonyms": [],
+     "examples": []
+    },
+    {
+     "name": "item_name",
+     "role": "attribute",
+     "ordinal": 2,
+     "platform_type": "VARCHAR",
+     "native_type": "character varying(1000)",
+     "is_exposed": true,
+     "expression": "item_name",
+     "synonyms": [],
+     "examples": []
+    },
+    {
+     "name": "dept_name",
+     "role": "attribute",
+     "ordinal": 3,
+     "platform_type": "VARCHAR",
+     "native_type": "character varying(200)",
+     "is_exposed": true,
+     "expression": "dept_name",
+     "synonyms": [],
+     "examples": []
+    },
+    {
+     "name": "clfl",
+     "role": "attribute",
+     "ordinal": 4,
+     "platform_type": "VARCHAR",
+     "native_type": "VARCHAR",
+     "is_exposed": true,
+     "expression": "clfl",
+     "synonyms": [],
+     "examples": []
+    },
+    {
+     "name": "copy_cnt",
+     "role": "measure",
+     "ordinal": 5,
+     "platform_type": "BIGINT",
+     "native_type": "Int64",
+     "is_exposed": true,
+     "expression": "copy_cnt",
+     "synonyms": [],
+     "examples": []
+    },
+    {
+     "name": "creation_time",
+     "role": "attribute",
+     "ordinal": 6,
+     "platform_type": "DATE",
+     "native_type": "DATE",
+     "is_exposed": true,
+     "expression": "creation_time",
+     "synonyms": [],
+     "examples": []
+    }
+   ],
+   "metrics": [
+    {
+     "code": "mtr_copy_cnt",
+     "name": "copy_cnt",
+     "field_name": "copy_cnt",
+     "type": "measure",
+     "version": 1,
+     "lifecycle_status": "published"
+    }
+   ],
+   "sql": "-- trimmed representative model SQL"
+  },
+  "inputs": {
+   "view_id": "S00017H",
+   "view_name": "示例事项模型",
+   "inputs": [],
+   "builtins": {
+    "sort": {
+     "enabled": true
+    },
+    "limit": {
+     "max": 500,
+     "default": 200,
+     "enabled": true
+    },
+    "filter": {
+     "enabled": true
+    }
+   },
+   "model_io": {
+    "inputs": [],
+    "builtins": {
+     "sort": {
+      "enabled": true
+     },
+     "limit": {
+      "max": 500,
+      "default": 200,
+      "enabled": true
+     },
+     "filter": {
+      "enabled": true
+     }
+    }
+   }
+  },
+  "metrics": [
+   {
+    "code": "mtr_copy_cnt",
+    "name": "copy_cnt",
+    "field_name": "copy_cnt",
+    "type": "measure",
+    "version": 1,
+    "lifecycle_status": "published"
+   }
+  ],
+  "fields_source": "stored"
+ }
+}

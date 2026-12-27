@@ -1,0 +1,82 @@
+{
+ "items": [
+  {
+   "name": "id",
+   "role": "attribute",
+   "ordinal": 0,
+   "platform_type": "BIGINT",
+   "native_type": "Int64",
+   "is_exposed": true,
+   "expression": "id",
+   "synonyms": [],
+   "examples": []
+  },
+  {
+   "name": "item_key",
+   "role": "attribute",
+   "ordinal": 1,
+   "platform_type": "VARCHAR",
+   "native_type": "Utf8",
+   "is_exposed": true,
+   "expression": "item_key",
+   "synonyms": [],
+   "examples": []
+  },
+  {
+   "name": "item_name",
+   "role": "attribute",
+   "ordinal": 2,
+   "platform_type": "VARCHAR",
+   "native_type": "Utf8",
+   "is_exposed": true,
+   "expression": "item_name",
+   "synonyms": [],
+   "examples": []
+  },
+  {
+   "name": "dept_name",
+   "role": "attribute",
+   "ordinal": 3,
+   "platform_type": "VARCHAR",
+   "native_type": "Utf8",
+   "is_exposed": true,
+   "expression": "dept_name",
+   "synonyms": [],
+   "examples": []
+  },
+  {
+   "name": "legal_period",
+   "role": "dimension",
+   "ordinal": 4,
+   "platform_type": "VARCHAR",
+   "native_type": "Utf8",
+   "is_exposed": true,
+   "expression": "legal_period",
+   "synonyms": [],
+   "examples": []
+  },
+  {
+   "name": "highest_reward_amount",
+   "role": "dimension",
+   "ordinal": 5,
+   "platform_type": "DOUBLE",
+   "native_type": "Float64",
+   "is_exposed": true,
+   "expression": "highest_reward_amount",
+   "synonyms": [],
+   "examples": []
+  },
+  {
+   "name": "transport_count",
+   "role": "measure",
+   "ordinal": 6,
+   "platform_type": "BIGINT",
+   "native_type": "Int64",
+   "is_exposed": true,
+   "expression": "transport_count",
+   "synonyms": [],
+   "examples": []
+  }
+ ],
+ "total": 7
+}

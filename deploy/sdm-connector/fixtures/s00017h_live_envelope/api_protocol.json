@@ -1,0 +1,57 @@
+{
+ "item": {
+  "view_id": "S00017H",
+  "model": "item_material_requirement",
+  "published": true,
+  "published_version": 3,
+  "source": "runtime",
+  "description": "",
+  "display_name": "示例事项模型",
+  "notes": [
+   "去敏夹具：代表线上信封形状。"
+  ],
+  "endpoint": {
+   "path": "/api/v1/semantic/item_material_requirement/query",
+   "method": "GET",
+   "input_location": "query",
+   "required_action": "view:query",
+   "auth": {
+    "X-API-Key": "sk_xxx"
+   },
+   "error_semantics": {
+    "401": "未携带或无效的 API Key",
+    "403": "无权访问该模型"
+   },
+   "pagination": {
+    "style": "page",
+    "params": [
+     {
+      "in": "query",
+      "name": "page",
+      "type": "integer",
+      "default": 1,
+      "min": 1,
+      "description": "页码，从 1 开始；翻页请同时传稳定 sort。"
+     },
+     {
+      "in": "query",
+      "name": "page_size",
+      "type": "integer",
+      "default": 100,
+      "maximum": 500,
+      "description": "每页行数；单页服务端上限 500。"
+     }
+    ]
+   }
+  },
+  "protocol_meta": {
+   "version": 3,
+   "action": "publish",
+   "published": true,
+   "is_current": true,
+   "published_by": "steward",
+   "snapshot_source": "publish",
+   "effective_at": "2026-01-15T08:00:00+08:00"
+  }
+ }
+}

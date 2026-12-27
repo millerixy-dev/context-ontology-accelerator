@@ -4,9 +4,15 @@
 
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 
 import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_PROTOCOL_BYTES = (
+    _REPO_ROOT / "deploy" / "sdm-connector" / "fixtures" / "s00017h_v3" / "api_protocol.json"
+).read_bytes()
 
 # The harness adds the deployment package to sys.path.
 # isort: off
@@ -39,7 +45,12 @@ def endpoint() -> Iterator[LoopbackEndpoint]:
             else:
                 self.send_response(200)
             self.end_headers()
-            self.wfile.write(b'{"version":"3","rows":[]}')
+            if path.endswith("/api-protocol"):
+                # the read boundary normalizes the metadata envelope, so the
+                # loopback serves a document in the canonical shape
+                self.wfile.write(_PROTOCOL_BYTES)
+            else:
+                self.wfile.write(b'{"version":"3","rows":[]}')
 
         def log_message(self, format: str, *args: object) -> None:
             pass
