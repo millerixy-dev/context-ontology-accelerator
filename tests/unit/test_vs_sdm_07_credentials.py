@@ -273,6 +273,7 @@ class TestServeConfig:
             "bindingManifestPath": str(tmp_path / "bindings.json"),
             "readinessStorePath": str(tmp_path / "readiness.json"),
             "snapshotBasis": "batch-2026-12-26",
+            "sqlQueryPath": "/v1/console/views/execute-sql",
         }
 
     def test_the_mode_defaults_to_bearer(self, tmp_path: Path) -> None:
@@ -343,7 +344,9 @@ class TestAssemblyWiring:
 
         entry = build_named_entry(server.endpoint)
         paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
-        config_path = write_named_serve_config(tmp_path, paths, query_auth_mode="api_key")
+        config_path = write_named_serve_config(
+            tmp_path, paths, query_auth_mode="api_key", execution_backend="datafusion"
+        )
         args = build_parser().parse_args(["--config", str(config_path)])
         stub_serve_admission(monkeypatch)
         monkeypatch.setenv("SOURCES_TABLE", "test-sdm-07-credentials")

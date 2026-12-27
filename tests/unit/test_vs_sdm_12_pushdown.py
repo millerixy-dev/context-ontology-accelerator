@@ -714,7 +714,7 @@ class TestTermination:
 
 
 class TestPushdownDisabled:
-    """任务 3.2 — 关闭下推后原生与既有分页路径照旧，配置拒绝半装配。"""
+    """任务 3.2 — 下推凭配置启用；直接构造无后端的策略仍走既有分页契约。"""
 
     def test_the_config_requires_the_sql_path_for_the_pushdown_backend(self, tmp_path: Any) -> None:
         payload = {
@@ -726,7 +726,7 @@ class TestPushdownDisabled:
             "bindingManifestPath": str(tmp_path / "bindings.json"),
             "readinessStorePath": str(tmp_path / "readiness.json"),
             "snapshotBasis": SNAPSHOT_BASIS,
-            "executionBackend": "sdm-pushdown",
+            "executionBackend": "sdm",
         }
         path = tmp_path / "serve-config.json"
         path.write_text(__import__("json").dumps(payload), encoding="utf-8")
@@ -754,7 +754,7 @@ class TestPushdownDisabled:
         with pytest.raises(SqlServeConfigError, match="sqlQueryPath"):
             load_sql_serve_config(path)
 
-    async def test_without_the_backend_the_paged_path_still_serves(self, tmp_path: Any) -> None:
+    async def test_a_strategy_constructed_without_a_backend_still_pages(self, tmp_path: Any) -> None:
         server = fixture_server(rows=501)
         service = SqlFixtureService()
         service.attach(server)  # a configured SQL service stays untouched

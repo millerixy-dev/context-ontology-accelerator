@@ -230,11 +230,14 @@ class TestServeFactoryBinding:
             "snapshotBasis": "batch-2026-12-26",
         }
 
-    def test_the_config_defaults_to_the_legacy_path(self, tmp_path: Path) -> None:
+    def test_the_config_defaults_to_sdm(self, tmp_path: Path) -> None:
+        from sdm_connector.sql_pushdown import SDM_BACKEND_NAME
+
+        payload = self._config_payload(tmp_path) | {"sqlQueryPath": "/v1/console/views/execute-sql"}
         path = tmp_path / "serve-config.json"
-        path.write_text(json.dumps(self._config_payload(tmp_path)), encoding="utf-8")
+        path.write_text(json.dumps(payload), encoding="utf-8")
         config = load_sql_serve_config(path)
-        assert config.execution_backend == ""
+        assert config.execution_backend == SDM_BACKEND_NAME
 
     def test_the_config_parses_a_registered_backend_name(self, tmp_path: Path) -> None:
         payload = self._config_payload(tmp_path) | {"executionBackend": DATAFUSION_BACKEND_NAME}

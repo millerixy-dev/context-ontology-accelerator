@@ -301,7 +301,7 @@ class TestRuntimeAssembly:
 
         entry = build_named_entry(server.endpoint)
         paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
-        config_path = write_named_serve_config(tmp_path, paths)
+        config_path = write_named_serve_config(tmp_path, paths, execution_backend="datafusion")
         args = build_parser().parse_args(["--config", str(config_path)])
         stub_serve_admission(monkeypatch)
         monkeypatch.setenv("SOURCES_TABLE", "test-sdm-07-sources")
@@ -336,7 +336,7 @@ class TestRuntimeAssembly:
         entry = build_named_entry(server.endpoint)
         entry.pop("viewId")
         paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
-        config_path = write_named_serve_config(tmp_path, paths)
+        config_path = write_named_serve_config(tmp_path, paths, execution_backend="datafusion")
         args = build_parser().parse_args(["--config", str(config_path)])
         stub_serve_admission(monkeypatch)
         monkeypatch.setenv("SOURCES_TABLE", "test-sdm-07-sources")

@@ -1,11 +1,12 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""VS-SDM-11 — 任务 3.1：旧装配、显式绑定与显式后端缺失三种配置。
+"""VS-SDM-11 — 任务 3.1：默认装配、显式绑定与显式后端缺失三种配置。
 
 三种装配都走真实的 ``build_sql_serve_runtime``：配置不带 ``executionBackend``
-保持旧策略（``backend_factory`` 为空）；显式 ``datafusion`` 装配到注册的实现并
-重放出与旧装配一致的行集；显式但未注册的实现启动即拒绝且零上游请求。原生
-启动与其他源不依赖 SDM 装配，由原生回归套件证明。
+回落到部署默认的 SDM 下推后端（EP13.1），此时必须给出 ``sqlQueryPath``；
+显式 ``datafusion`` 装配到注册的实现并重放出与默认装配一致的行集；显式但未
+注册的实现启动即拒绝且零上游请求。原生启动与其他源不依赖 SDM 装配，由原生
+回归套件证明。
 """
 
 from __future__ import annotations
@@ -135,27 +136,41 @@ def replay_args(tmp_path: Path, **config_kwargs: Any) -> Any:
     return server, paths, args
 
 
-class TestLegacyAssembly:
-    """A configuration without ``executionBackend`` keeps the legacy strategy."""
+class TestDefaultAssembly:
+    """A configuration without ``executionBackend`` binds the pushdown default."""
 
-    async def test_the_assembly_replays_the_legacy_single_backend_path(
+    async def test_the_default_assembly_binds_the_sdm_pushdown_backend(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
     ) -> None:
         from moto import mock_aws
 
-        server, paths, args = replay_args(tmp_path)
+        from sdm_connector.sql_pushdown import SdmPushdownEngine
+
+        server, paths, args = replay_args(tmp_path, sql_query_path="/v1/console/views/execute-sql")
         stub_replay_admission(monkeypatch)
         try:
             with mock_aws():
                 admit_named_source_in_dynamo(SOURCES_TABLE)
                 activate_models(paths, (NAMED_CODE,))
                 app = build_sql_serve_runtime(args)
-                assert strategy_of(app)._backend_factory is None  # the legacy path
-                strategy_of(app)._sql_generator = StubSqlWriter(DETAIL_SQL)
-                rows = serve_body(await invoke(app, sql_payload()))["result"]["resultRows"]
-                assert len(rows) == 2  # the replay served the known rowset
+                factory = strategy_of(app)._backend_factory
+                assert factory is not None  # the deployment default, resolved at startup
+                assert isinstance(factory(), SdmPushdownEngine)
         finally:
             server.close()
+
+    def test_the_default_assembly_without_a_sql_path_never_starts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
+    ) -> None:
+        server, paths, args = replay_args(tmp_path)
+        try:
+            # The pairing check rides the config load, before any admission read.
+            with pytest.raises(SqlServeConfigError) as refused:
+                build_sql_serve_runtime(args)
+        finally:
+            server.close()
+        assert "sqlQueryPath" in str(refused.value)
+        assert not server.served_paths()  # the failed assembly never went upstream
 
 
 class TestExplicitBackendBinding:

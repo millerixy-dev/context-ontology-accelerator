@@ -107,6 +107,7 @@ def write_federated_files(server: ContractRecordingServer, tmp_path: Path) -> tu
         write_named_serve_config(
             tmp_path,
             paths,
+            execution_backend="datafusion",
             federation_models=(COMPANION_CODE,),
             scope_columns={NAMED_CODE: DETAIL_GRANT, COMPANION_CODE: COMPANION_APPROVED},
         ),
@@ -241,7 +242,11 @@ class TestSingleTableApiKeyReplay:
         entry = build_named_entry(server.endpoint)
         paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
         config_path = write_named_serve_config(
-            tmp_path, paths, query_auth_mode="api_key", scope_columns={NAMED_CODE: DETAIL_GRANT}
+            tmp_path,
+            paths,
+            query_auth_mode="api_key",
+            scope_columns={NAMED_CODE: DETAIL_GRANT},
+            execution_backend="datafusion",
         )
         args = build_parser().parse_args(["--config", str(config_path), "--port", str(SERVE_PORT)])
         stub_replay_admission(monkeypatch)
@@ -280,7 +285,7 @@ class TestDisabledExtension:
         entry = build_named_entry(server.endpoint)
         paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
         paths["registry"].write_text(json.dumps({"connectors": {}}), encoding="utf-8")
-        config_path = write_named_serve_config(tmp_path, paths)
+        config_path = write_named_serve_config(tmp_path, paths, execution_backend="datafusion")
         args = build_parser().parse_args(["--config", str(config_path), "--port", str(SERVE_PORT)])
         stub_replay_admission(monkeypatch)
         try:

@@ -480,6 +480,7 @@ def write_named_serve_config(
     query_auth_mode: str | None = None,
     federation_models: tuple[str, ...] = (),
     execution_backend: str | None = None,
+    sql_query_path: str | None = None,
     scope_columns: Mapping[str, tuple[str, ...]] | None = None,
 ) -> Path:
     """The serve configuration file over the named-code trust files."""
@@ -499,6 +500,8 @@ def write_named_serve_config(
         config["federationModels"] = list(federation_models)
     if execution_backend is not None:
         config["executionBackend"] = execution_backend
+    if sql_query_path is not None:
+        config["sqlQueryPath"] = sql_query_path
     if scope_columns is not None:
         scope_paths = write_scope_files(tmp_path, scope_columns)
         config["subjectScopePath"] = str(scope_paths["subjectScopes"])
