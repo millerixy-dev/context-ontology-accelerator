@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　以已归档 04A、05、06 为基线，与 [SDM-11](../2026-12-27-vs-sdm-11-execution-backend-spi/design.md) 并行。向 [SDM-08](../2026-12-27-vs-sdm-08-authorization-scope/design.md) 交付服务与凭据引用，向 [SDM-12](../../vs-sdm-12-sql-pushdown/design.md) 提供 SQL 能力和结果契约。
+**实施依赖**　以已归档 04A、05、06 为基线，与 [SDM-11](../2026-12-27-vs-sdm-11-execution-backend-spi/design.md) 并行。向 [SDM-08](../2026-12-27-vs-sdm-08-authorization-scope/design.md) 交付服务与凭据引用，向 [SDM-12](../2026-12-27-vs-sdm-12-sql-pushdown/design.md) 提供 SQL 能力和结果契约。
 
 ## 1. 资源标识和协议
 

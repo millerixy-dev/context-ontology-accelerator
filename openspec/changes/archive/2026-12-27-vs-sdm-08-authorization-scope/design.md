@@ -2,11 +2,11 @@
 
 ## Context
 
-[SdmSqlStrategy](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L458) 将同一 approved 集合赋给 authorized_columns 和 credential_scope_columns。[现有范围检查](../../../deploy/sdm-connector/sdm_connector/query_executor.py#L384)无法从相同输入独立证明服务凭据范围。现有授权探针复核域权限，需补齐数据范围和活动制品证据。
+[SdmSqlStrategy](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L458) 将同一 approved 集合赋给 authorized_columns 和 credential_scope_columns。[现有范围检查](../../../../deploy/sdm-connector/sdm_connector/query_executor.py#L384)无法从相同输入独立证明服务凭据范围。现有授权探针复核域权限，需补齐数据范围和活动制品证据。
 
 ### 实施依赖
 
-[SDM-07](../2026-12-27-vs-sdm-07-runtime-contract/design.md) 验收归档后实施。以运行契约中的模型、端点和凭据引用对齐授权，向 [SDM-12](../../vs-sdm-12-sql-pushdown/design.md) 交付逐模型证明与复核探针。 [总体依赖图](../../vs-semantic-model-sql-view/design.md#implementation-plan) · [本切片验收规格](specs/sdm-tier2-mcp/spec.md)
+[SDM-07](../2026-12-27-vs-sdm-07-runtime-contract/design.md) 验收归档后实施。以运行契约中的模型、端点和凭据引用对齐授权，向 [SDM-12](../2026-12-27-vs-sdm-12-sql-pushdown/design.md) 交付逐模型证明与复核探针。 [总体依赖图](../../vs-semantic-model-sql-view/design.md#implementation-plan) · [本切片验收规格](specs/sdm-tier2-mcp/spec.md)
 
 ## Goals / Non-Goals
 
@@ -16,7 +16,7 @@
 
 1. **EP8.1 独立提供证据**　在 SQL Serve 装配 ScopeResolver。SubjectScopeProvider 从已验证主体及受信授权记录读取按域、源和模型授予的范围。CredentialScopeProvider 根据部署侧引用和凭据版本取得源端可达范围及行策略证明。审批投影来自 ActivationCoordinator。三者须有独立来源，禁止从工具参数、相同列集合或表白名单反推授权。使用 07 核准的引用和版本。
 2. **EP8.2 组合执行上下文**　同一模型上，所需列（含投影、过滤、排序、聚合和连接）须在实际可读范围内，凭据能返回的列须同时落在审批与主体获准集合内。行策略使用受信等价证明或已验证的受限委托，无法证明范围及结果口径时拒绝。禁止先宽读再删列。联邦按模型分开保存范围，不按裸列名取并集做授权。
-3. **EP8.3 装饰原有探针**　激活时核验源绑定、部署与凭据资格。请求时在 [TrustedQueryContext](../../../deploy/sdm-connector/sdm_connector/query_executor.py#L123) 注入独立范围及复核函数。以请求级记录固定主体、授权版本、凭据引用和版本、审批摘要、行策略引用与活动部署。首次读取、每次翻页和交付前重新验证。域授权、版本、有效期或依赖失效时终止请求，保留原生错误映射。
+3. **EP8.3 装饰原有探针**　激活时核验源绑定、部署与凭据资格。请求时在 [TrustedQueryContext](../../../../deploy/sdm-connector/sdm_connector/query_executor.py#L123) 注入独立范围及复核函数。以请求级记录固定主体、授权版本、凭据引用和版本、审批摘要、行策略引用与活动部署。首次读取、每次翻页和交付前重新验证。域授权、版本、有效期或依赖失效时终止请求，保留原生错误映射。
 
 4. **EP8.4 按执行路径核验**　增加 ModelScopeProof。对每一参与者分别验证提交 SQL、可用运算和明细取行资格，要求 SDM 在 JOIN 与聚合前落实各模型可见行及被允许的字段语义，核明脱敏阶段和受限字段能否参与表达式。SQL 计算许可不能授权下载明细。仅有控制台试算、缺版本或无法证明服务身份等价时拒绝。远端请求前和交付前复核，取行路径另在页间复核。
 

@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　以归档的 04、04A、05、06 为基线。与 [SDM-07](../2026-12-27-vs-sdm-07-runtime-contract/design.md) 并行，为 [SDM-12](../../vs-sdm-12-sql-pushdown/design.md) 提供可直接注入的后端协议。见[总体实施依赖](../../vs-semantic-model-sql-view/design.md#implementation-plan)。
+**实施依赖**　以归档的 04、04A、05、06 为基线。与 [SDM-07](../2026-12-27-vs-sdm-07-runtime-contract/design.md) 并行，为 [SDM-12](../2026-12-27-vs-sdm-12-sql-pushdown/design.md) 提供可直接注入的后端协议。见[总体实施依赖](../../vs-semantic-model-sql-view/design.md#implementation-plan)。
 
 ## 1. 冻结计划与接口
 

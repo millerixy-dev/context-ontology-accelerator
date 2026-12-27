@@ -2,11 +2,11 @@
 
 ## Context
 
-[配置加载器](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L883)读取单个域、源及模型的 JSON 配置。[启动工厂](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L1078)构造策略，[SdmSqlStrategy](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L410)按请求创建执行器。复用这两个生命周期即可。
+[配置加载器](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L883)读取单个域、源及模型的 JSON 配置。[启动工厂](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L1078)构造策略，[SdmSqlStrategy](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L410)按请求创建执行器。复用这两个生命周期即可。
 
 ### 实施依赖
 
-[SDM-12](../archive/2026-12-27-vs-sdm-12-sql-pushdown/design.md) 验收归档后实施。向 [SDM-09](../vs-sdm-09-real-model-acceptance/design.md) 交付默认 SDM 部署，[SDM-10](../vs-sdm-10-federation-isolation/design.md) 在 09 后独立验证真实关联。见[总体实施依赖](../vs-semantic-model-sql-view/design.md#implementation-plan)。
+[SDM-12](../2026-12-27-vs-sdm-12-sql-pushdown/design.md) 验收归档后实施。向 [SDM-09](../../vs-sdm-09-real-model-acceptance/design.md) 交付默认 SDM 部署，[SDM-10](../../vs-sdm-10-federation-isolation/design.md) 在 09 后独立验证真实关联。见[总体实施依赖](../../vs-semantic-model-sql-view/design.md#implementation-plan)。
 
 ## Goals / Non-Goals
 

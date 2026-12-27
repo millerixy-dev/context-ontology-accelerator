@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　[SDM-12](../archive/2026-12-27-vs-sdm-12-sql-pushdown/design.md) 验收归档后实施。向 [SDM-09](../vs-sdm-09-real-model-acceptance/design.md) 交付默认 SDM 部署，[SDM-10](../vs-sdm-10-federation-isolation/design.md) 在 09 后独立验证真实关联。见[总体实施依赖](../vs-semantic-model-sql-view/design.md#implementation-plan)。
+**实施依赖**　[SDM-12](../2026-12-27-vs-sdm-12-sql-pushdown/design.md) 验收归档后实施。向 [SDM-09](../../vs-sdm-09-real-model-acceptance/design.md) 交付默认 SDM 部署，[SDM-10](../../vs-sdm-10-federation-isolation/design.md) 在 09 后独立验证真实关联。见[总体实施依赖](../../vs-semantic-model-sql-view/design.md#implementation-plan)。
 
 ## 1. 部署配置
 

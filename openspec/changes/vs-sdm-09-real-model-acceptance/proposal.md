@@ -26,4 +26,4 @@
 
 ## Dependencies
 
-[SDM-13](../vs-sdm-13-execution-routing/design.md) 验收归档后实施，复核 07、08、11、12 的交付。向 [SDM-10](../vs-sdm-10-federation-isolation/design.md) 提供真实单模型验收记录，联邦不阻塞单表。见[总体实施依赖](../vs-semantic-model-sql-view/design.md#implementation-plan)。
+[SDM-13](../archive/2026-12-27-vs-sdm-13-execution-routing/design.md) 验收归档后实施，复核 07、08、11、12 的交付。向 [SDM-10](../vs-sdm-10-federation-isolation/design.md) 提供真实单模型验收记录，联邦不阻塞单表。见[总体实施依赖](../vs-semantic-model-sql-view/design.md#implementation-plan)。
