@@ -19,9 +19,9 @@
 
 ## 4. 兼容性与交接
 
-- [ ] 4.1 移除范围提供器并重放实际工具调用，验证目标查询拒绝、独立发现权限和非目标源保持原行为。比对 Cedar 动作、原生工具 Schema 与响应，记录回归命令。
-- [ ] 4.2 运行严格校验，向 12 交付授权矩阵、来源与版本示例和复核时序。与 07 的受信凭据引用进行契约核对，证明范围解析不依赖明文凭据。
+- [x] 4.1 移除范围提供器并重放实际工具调用，验证目标查询拒绝、独立发现权限和非目标源保持原行为。比对 Cedar 动作、原生工具 Schema 与响应，记录回归命令。
+- [x] 4.2 运行严格校验，向 12 交付授权矩阵、来源与版本示例和复核时序。与 07 的受信凭据引用进行契约核对，证明范围解析不依赖明文凭据。
 
 ## Workflow follow-up
 
-- 按[总实施依赖](../vs-semantic-model-sql-view/design.md#implementation-plan)核对交接范围。验收后归档并复核 `sdm-tier2-mcp` 主规格及引用。
+- 按[总实施依赖](../vs-semantic-model-sql-view/design.md#implementation-plan)核对交接范围。验收后归档并复核 `sdm-tier2-mcp` 主规格及引用。（已归档，见 [acceptance.md](acceptance.md)）

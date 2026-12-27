@@ -13,6 +13,7 @@ initialize、tools/list 的 15 项与 Schema 平价。四类主体——仅发�
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import socket
@@ -47,7 +48,20 @@ from vs_sdm_05_harness import (
     TrustState,
     activated,
     fixture_server,
+    post_invoke,
+    refusal_body,
+    sql_payload,
     stage_outcomes,
+)
+
+from sdm_connector.query_executor import ModelScopeProof
+from sdm_connector.scope_resolution import (
+    CREDENTIAL_RECORD_FIELDS,
+    SUBJECT_RECORD_FIELDS,
+    CredentialScope,
+    ModelScopeEvidence,
+    RequestScopePin,
+    SubjectGrant,
 )
 
 pytestmark = pytest.mark.unit
@@ -506,3 +520,136 @@ class TestAuthorizationIndependence:
         assert running.discovery_calls == []
         assert running.client is not None and running.client.payloads == []
         assert running.stack.validator.headers == []
+
+
+NON_TARGET_SOURCE = "DS-not-this-source"
+CREDENTIAL_MATERIAL_FIELDS = frozenset({"secret", "token", "password", "credential", "api_key", "bearer"})
+
+
+def _strategy(running: RunningSurface) -> Any:
+    """The serve's SQL strategy behind the native dispatch."""
+    return running.stack.app._deps.orchestrator._structured_query_tier._strategies[0]
+
+
+@pytest.mark.unit
+class TestScopeProviderClosure:
+    """VS-SDM-08 任务 4.1 — 移除范围提供器后重放实际工具调用。
+
+    移除提供器等价于 serve 配置不带 subjectScopePath / credentialScopePath：
+    目标查询以受控拒绝终止且零业务读取，发现权限走原生层 Cedar 独立判断，
+    非目标源在分派层按既有 ValidationError 拒绝，工具 Schema 与授权动作不变。
+    """
+
+    async def test_a_target_query_refuses_and_recovers_when_the_stores_return(
+        self, sdm_surface: RunningSurface
+    ) -> None:
+        running = sdm_surface
+        strategy = _strategy(running)
+        saved = strategy._scope_resolver
+        strategy._scope_resolver = None
+        try:
+            result = await call_tool(running, make_token(SUBJECT_QUERY), "query", QUERY_ARGS)
+        finally:
+            strategy._scope_resolver = saved
+        payload = result.structuredContent["result"]
+        assert payload["code"] == "NAMESPACE_UNAVAILABLE"
+        assert running.client is not None and len(running.client.payloads) == 1  # forwarded, nothing executed
+        assert not any(record.get("outcome") == "ok" for record in running.stack.audit)
+        recovered = await call_tool(running, make_token(SUBJECT_QUERY), "query", QUERY_ARGS)
+        assert recovered.structuredContent["result"]["result"]["resultRows"]
+
+    async def test_discovery_stays_permitted_without_the_scope_stores(self, sdm_surface: RunningSurface) -> None:
+        running = sdm_surface
+        strategy = _strategy(running)
+        saved = strategy._scope_resolver
+        strategy._scope_resolver = None
+        try:
+            described = await call_tool(running, make_token(SUBJECT_QUERY), "describe_schema", DESCRIBE_ARGS)
+        finally:
+            strategy._scope_resolver = saved
+        payload = described.structuredContent["result"]
+        assert payload["state"] == "OK"
+        assert payload["ontologyVersion"] == running.trust.entry["publishedVersion"]
+        assert running.discovery_calls == [{"namespace_id": NS, "limit": 100, "username": "reader"}]
+
+    async def test_native_tool_schema_and_cedar_actions_are_unchanged(self, sdm_surface: RunningSurface) -> None:
+        running = sdm_surface
+        context, session, _ = await open_session(running, make_token(SUBJECT_QUERY))
+        try:
+            tools = await session.list_tools()
+        finally:
+            await session.__aexit__(None, None, None)
+            await context.__aexit__(None, None, None)
+        assert {tool.name: tool.model_dump() for tool in tools.tools} == running.baseline
+
+        strategy = _strategy(running)
+        saved = strategy._scope_resolver
+        strategy._scope_resolver = None
+        try:
+            await call_tool(running, make_token(SUBJECT_QUERY), "describe_schema", DESCRIBE_ARGS)
+            await call_tool(running, make_token(SUBJECT_QUERY), "query", QUERY_ARGS)
+        finally:
+            strategy._scope_resolver = saved
+        actions = [call[0] for call in running.service.calls]
+        assert "viewOntology" in actions and "query" in actions
+
+    async def test_a_non_target_source_is_refused_the_same_way(self, sdm_surface: RunningSurface) -> None:
+        """非目标源在分派层按既有 ValidationError 拒绝，与范围提供器无关。"""
+        running = sdm_surface
+        token = make_token(SUBJECT_QUERY)
+        with_scope = refusal_body(
+            await post_invoke(running.stack, sql_payload(options={"dataSourceId": NON_TARGET_SOURCE}), token=token)
+        )
+        strategy = _strategy(running)
+        saved = strategy._scope_resolver
+        strategy._scope_resolver = None
+        try:
+            without_scope = refusal_body(
+                await post_invoke(running.stack, sql_payload(options={"dataSourceId": NON_TARGET_SOURCE}), token=token)
+            )
+        finally:
+            strategy._scope_resolver = saved
+        assert with_scope["statusCode"] == 400 and without_scope["statusCode"] == 400
+        assert with_scope["error"] == "ValidationError" == without_scope["error"]
+        assert "Invalid options.dataSourceId." in with_scope["message"]
+        assert without_scope["message"] == with_scope["message"]
+
+
+@pytest.mark.unit
+class TestCredentialReferenceContract:
+    """VS-SDM-08 任务 4.2 — 与 07 的受信凭据引用契约核对：范围解析不依赖明文凭据。"""
+
+    @pytest.mark.parametrize(
+        "evidence_type", (SubjectGrant, CredentialScope, ModelScopeEvidence, RequestScopePin, ModelScopeProof)
+    )
+    def test_scope_chain_types_carry_no_credential_material(self, evidence_type: Any) -> None:
+        fields = {field.name for field in dataclasses.fields(evidence_type)}
+        assert not fields & CREDENTIAL_MATERIAL_FIELDS
+        if evidence_type is RequestScopePin:
+            assert "credential_ref" in fields  # the 07 trusted reference by name only
+
+    def test_store_records_carry_no_credential_keys(self) -> None:
+        assert not set(SUBJECT_RECORD_FIELDS) & CREDENTIAL_MATERIAL_FIELDS
+        assert not set(CREDENTIAL_RECORD_FIELDS) & CREDENTIAL_MATERIAL_FIELDS
+
+    async def test_a_refused_query_leaves_no_credential_trace_on_the_wire(self, sdm_surface: RunningSurface) -> None:
+        """提供器移除后的拒绝响应不携带凭据引用或主体细节。"""
+        running = sdm_surface
+        strategy = _strategy(running)
+        saved = strategy._scope_resolver
+        strategy._scope_resolver = None
+        try:
+            result = await call_tool(running, make_token(SUBJECT_QUERY), "query", QUERY_ARGS)
+        finally:
+            strategy._scope_resolver = saved
+        body = result.structuredContent["result"]
+        assert body["code"] == "NAMESPACE_UNAVAILABLE"
+        assert "SDM_CREDENTIAL" not in str(body) and SUBJECT_QUERY not in str(body)
+
+    async def test_the_delivered_rows_never_carry_credential_material(self, sdm_surface: RunningSurface) -> None:
+        """正常交付路径同样只含业务列：凭据引用只存在于服务端配置。"""
+        running = sdm_surface
+        result = await call_tool(running, make_token(SUBJECT_QUERY), "query", QUERY_ARGS)
+        rows = result.structuredContent["result"]["result"]["resultRows"]
+        assert rows
+        assert not any(set(row) & CREDENTIAL_MATERIAL_FIELDS for row in rows)
