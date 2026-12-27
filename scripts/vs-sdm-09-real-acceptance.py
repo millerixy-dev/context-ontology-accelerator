@@ -1,17 +1,18 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""EP9.1 real-environment acceptance runner (VS-SDM-09 tasks 2.1/2.2).
+"""EP9.1 real-environment acceptance runner (VS-SDM-09 tasks 2.1/2.2 + the envelope adaptation's 3.2).
 
 Drives the REAL SDM service (bjdev2) through the real metadata adapter, the
 dedicated scan worker and the connector's own contract gates — with moto
 providing only the local AWS-compatible backing stores (DynamoDB, S3, DataZone,
 Lambda tags). Produces desensitized evidence JSON under /tmp/sdm-accept/evidence/.
 
-Finding so far (recorded, not worked around): the live console metadata API
-speaks snake_case with asset-nested documents; the connector's locked fixture
-contract is camelCase with flat identity keys, so the real discovery refuses at
-the identity gate. The runner records that refusal as evidence instead of
-working around it.
+State after the envelope adaptation (vs-sdm-envelope-adaptation): the live
+console metadata API speaks snake_case with asset-nested documents, and the
+read-boundary adapter normalizes those documents to the canonical contract
+shape, so the real discovery passes the identity gate, the scan completes and
+the assets reach the catalog for steward review. The raw wire shape stays
+reproducible here via ``fetch_raw`` for the drift-comparison evidence.
 
 Run:  uv run pytest scripts/vs-sdm-09-real-acceptance.py -v -p no:cacheprovider
 (with valid credentials in ~/.config/coa/regression/sdm/credentials.env; every
@@ -85,6 +86,28 @@ def load_credentials() -> tuple[str, str]:
     return endpoint, bearer
 
 
+def fetch_raw(view_id: str, stage: str) -> dict[str, Any]:
+    """One raw live metadata document, bypassing the read-boundary adapter.
+
+    The drift-comparison evidence (task 2.1) must observe the wire shape the
+    service actually publishes; the adapter turns that shape into the
+    canonical contract for the discovery path, and this helper keeps the
+    before/after contrast reproducible.
+    """
+    import urllib.request
+
+    endpoint, bearer = load_credentials()
+    suffix = "outputs?exposed_only=true" if stage == "outputs" else stage
+    request = urllib.request.Request(
+        f"{endpoint.rstrip('/')}/v1/console/views/{view_id}/{suffix}",
+        headers={"Accept": "application/json", "Authorization": bearer},
+    )
+    with urllib.request.build_opener().open(request, timeout=30) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    assert isinstance(payload, dict)
+    return payload
+
+
 def write_evidence(name: str, payload: dict[str, Any]) -> None:
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
     (EVIDENCE_DIR / name).write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -92,16 +115,12 @@ def write_evidence(name: str, payload: dict[str, Any]) -> None:
 
 
 def contract_facts(view_id: str, code: str) -> dict[str, Any]:
-    """Desensitized contract facts read live from the real metadata API."""
-    endpoint, bearer = load_credentials()
-    from sdm_connector.api_client import SdmApiClient
-
-    client = SdmApiClient(endpoint, bearer=bearer)
-    protocol: dict[str, Any] = client.api_protocol(view_id)["item"]  # type: ignore[index]
-    detail: dict[str, Any] = client.detail(view_id)["item"]  # type: ignore[index]
-    outputs_doc: dict[str, Any] = client.outputs(view_id)  # type: ignore[assignment]
-    inputs: dict[str, Any] = client.inputs(view_id)["item"]  # type: ignore[index]
-    relations: dict[str, Any] = client.relations(view_id)["item"]  # type: ignore[index]
+    """Desensitized contract facts read live from the real metadata API (raw wire shape)."""
+    protocol: dict[str, Any] = fetch_raw(view_id, "api-protocol")["item"]
+    detail: dict[str, Any] = fetch_raw(view_id, "detail")["item"]
+    outputs_doc: dict[str, Any] = fetch_raw(view_id, "outputs")
+    inputs: dict[str, Any] = fetch_raw(view_id, "inputs")["item"]
+    relations: dict[str, Any] = fetch_raw(view_id, "relations")["item"]
     meta = protocol["protocol_meta"]
     asset = detail["asset"]
     roles: dict[str, int] = {}
@@ -292,12 +311,8 @@ class TestRealMetadataContract:
         """
         from sdm_connector.metadata_connector import _verify_identity
 
-        endpoint, bearer = load_credentials()
-        from sdm_connector.api_client import SdmApiClient
-
-        client = SdmApiClient(endpoint, bearer=bearer)
-        live_protocol: dict[str, Any] = client.api_protocol(H_VIEW)["item"]  # type: ignore[index]
-        live_detail: dict[str, Any] = client.detail(H_VIEW)["item"]  # type: ignore[index]
+        live_protocol: dict[str, Any] = fetch_raw(H_VIEW, "api-protocol")["item"]
+        live_detail: dict[str, Any] = fetch_raw(H_VIEW, "detail")["item"]
         fixture_protocol = json.loads((FIXTURE_DIR / "api_protocol.json").read_text(encoding="utf-8"))
         fixture_protocol = fixture_protocol.get("item", fixture_protocol)
         fixture_detail = json.loads((FIXTURE_DIR / "detail.json").read_text(encoding="utf-8"))
@@ -336,6 +351,23 @@ class TestRealMetadataContract:
                 "detail": str(exc),
             }
         assert refused, "the identity gate must refuse a drifted live contract"
+
+        # The same live pair through the read-boundary adapter (vs-sdm-envelope
+        # adaptation): normalized, the gate passes — the before/after contrast.
+        from sdm_connector.api_client import SdmApiClient
+        from sdm_connector.envelope import assemble_identity
+
+        endpoint, bearer = load_credentials()
+        client = SdmApiClient(endpoint, bearer=bearer)
+        normalized_protocol: dict[str, Any] = client.api_protocol(H_VIEW)  # type: ignore[assignment]
+        normalized_detail: dict[str, Any] = client.detail(H_VIEW)  # type: ignore[assignment]
+        findings["normalizedIdentityAtTopLevel"] = {key: key in normalized_protocol for key in identity_keys}
+        findings["normalizedProtocol"] = {
+            key: normalized_protocol.get(key) for key in ("viewId", "code", "publishedVersion", "status")
+        }
+        assemble_identity(normalized_protocol, normalized_detail)
+        _verify_identity(H_VIEW, normalized_protocol, normalized_detail)
+        findings["normalizedGateOutcome"] = "passed"
         write_evidence("metadata-envelope-drift.json", findings)
 
 
@@ -493,39 +525,74 @@ def real_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 class TestRealScanAndBinding:
-    """任务 2.2 — the dedicated scan against the real service, honestly recorded."""
+    """任务 2.2 — the dedicated scan against the real service through the adapter."""
 
-    def test_dedicated_scan_refuses_the_drifted_real_contract(self, real_stack: Any) -> None:
-        """The real scan runs for real and the connector refuses the drifted documents.
+    def test_dedicated_scan_advances_the_normalized_real_contract(self, real_stack: Any) -> None:
+        """The real scan runs for real and the normalized documents pass the gates.
 
-        No catalog, no binding, no fabricated keys: the identity gate's refusal
-        becomes a client-safe scan-job error, the source lands SCAN_FAILED and
-        zero assets are created — the fail-closed behaviour verified against a
-        live drifted service.
+        With the envelope adapter at the read boundary, the live documents pass
+        the identity gate, the scan completes, both models' assets reach the
+        catalog (steward review pending) and the version manifest records the
+        assembled trust facts — zero fabricated foreign keys, zero invented
+        identity values: every recorded field traces to a live document.
         """
         from coa_common.metadata_store.reader import read_assets_for_datasource
+        from sdm_connector.version_manifest import VersionManifest
 
         stack = real_stack
         assert stack.worker.poll_and_dispatch() is True
         job = stack.resource.Table("vs-sdm09-scan-jobs").get_item(Key={"PK": f"SRC#{SRC}", "SK": "SCANJOB#real-01"})[
             "Item"
         ]
-        assert job["status"] == "FAILED", job
-        assert job.get("errorMessage")
+        assert job["status"] == "COMPLETED", job
+        assert job["tablesDiscovered"] == len(MODELS)
+        assert job["columnsDiscovered"] == 59 + 40
         source = stack.resource.Table(SOURCES_TABLE_NAME).get_item(Key={"PK": f"NS#{NS}", "SK": f"SRC#{SRC}"})["Item"]
-        assert source["status"] == "SCAN_FAILED"
-        assert source.get("lastScanJobId") == "SCANJOB#real-01"
+        assert source["tablesDiscovered"] == len(MODELS)
+        assert source["discoveredSchemas"] == [DATABASE]
+
         assets = read_assets_for_datasource("dz-sdm03", PROJECT_ID, f"DS#{SRC}")
-        assert assets == []
+        asset_names = sorted(asset.name for asset in assets)
+        assert asset_names == sorted(TABLES)
+        assert len(assets) == len(MODELS)
+
+        manifest_path = os.environ["SDM_VERSION_MANIFEST"]
+        manifest = VersionManifest(manifest_path)
+        entries: dict[str, Any] = {}
+        for _view_id, code in ((G_VIEW, G_CODE), (H_VIEW, H_CODE)):
+            entry = manifest.entry(NS, SRC, code)
+            assert entry is not None, code
+            entries[code] = {
+                "viewId": entry["viewId"],
+                "publishedVersion": entry["publishedVersion"],
+                "checksumForm": entry["checksum"].startswith("sha256:"),
+                "queryPath": entry["queryProtocol"]["queryPath"],
+                "maxPageSize": entry["queryProtocol"]["maxPageSize"],
+                "pageEndSemantics": entry["queryProtocol"]["pageEndSemantics"],
+                "sortRequired": entry["queryProtocol"]["sortRequired"],
+                "primaryKeyEvidence": entry["primaryKeyEvidence"],
+                "declaredUnverifiedHub": [key for key in entry["declaredUnverifiedKeys"] if key["kind"] == "hub"],
+                "foreignKeys": entry["foreignKeys"],
+                "hubField": entry["hubField"],
+                "columnCount": len(entry["columns"]),
+            }
+        assert entries[G_CODE]["publishedVersion"] == "v4"
+        assert entries[H_CODE]["publishedVersion"] == "v3"
+        assert entries[G_CODE]["hubField"] == "id,item_key"
+        assert entries[H_CODE]["hubField"] == "id"
+        assert all(entry["primaryKeyEvidence"] == "declared-hub-candidate" for entry in entries.values())
+        assert all(entry["foreignKeys"] == [] for entry in entries.values())
+        assert all(entry["sortRequired"] is True for entry in entries.values())
         write_evidence(
-            "scan-refusal.json",
+            "scan-advance.json",
             {
                 "sourceId": SRC,
                 "models": list(MODELS),
                 "scanJobStatus": job["status"],
-                "clientSafeError": job["errorMessage"],
-                "clientSafe": job.get("clientSafe"),
-                "sourceStatus": source["status"],
+                "tablesDiscovered": int(job["tablesDiscovered"]),
+                "columnsDiscovered": int(job["columnsDiscovered"]),
                 "assetsCreated": len(assets),
+                "assetNames": asset_names,
+                "manifestEntries": entries,
             },
         )
