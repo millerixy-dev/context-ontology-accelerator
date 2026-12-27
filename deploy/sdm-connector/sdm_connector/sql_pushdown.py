@@ -56,7 +56,7 @@ if TYPE_CHECKING:
     from sdm_connector.execution_backend import BackendExecutionContext
     from sdm_connector.query_executor import ModelReadSpec
 
-SDM_PUSHDOWN_BACKEND_NAME = "sdm-pushdown"
+SDM_BACKEND_NAME = "sdm"
 
 _CALLER_DIALECT = "trino"
 _ENGINE_DIALECT = "postgres"

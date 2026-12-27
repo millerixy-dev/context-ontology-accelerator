@@ -312,7 +312,7 @@ flowchart TB
 
 ### 每个部署固定一个后端
 
-[现有执行器](../../deploy/sdm-connector/sdm_connector/query_executor.py#L679)固定拉页后计算。11 将执行委派给 ExecutionBackend，12 根据已审核的逻辑计划生成 SDM SQL，不能直接发送 DataFusion 方言的 ApprovedPlan.statement。图中的 SqlServeRuntime 表示现有启动函数。13 仅在[启动工厂](../../deploy/sdm-connector/sdm_connector/sql_serve.py#L888)读取 JSON 配置并注入一个构造函数。每次请求仍独立鉴权和创建执行上下文。
+[现有执行器](../../deploy/sdm-connector/sdm_connector/query_executor.py#L679)固定拉页后计算。11 将执行委派给 ExecutionBackend，12 根据已审核的逻辑计划生成 SDM SQL，不能直接发送 DataFusion 方言的 ApprovedPlan.statement。图中的 SqlServeRuntime 表示现有启动函数。13 仅在[启动工厂](../../deploy/sdm-connector/sdm_connector/sql_serve.py#L882)读取 JSON 配置并注入一个构造函数。每次请求仍独立鉴权和创建执行上下文。
 
 | 顶层字段 executionBackend | 实例行为 |
 |---|---|

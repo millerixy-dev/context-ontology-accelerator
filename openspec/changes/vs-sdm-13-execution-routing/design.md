@@ -2,7 +2,7 @@
 
 ## Context
 
-[配置加载器](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L743)读取单个域、源及模型的 JSON 配置。[启动工厂](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L888)构造策略，[SdmSqlStrategy](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L470)按请求创建执行器。复用这两个生命周期即可。
+[配置加载器](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L883)读取单个域、源及模型的 JSON 配置。[启动工厂](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L1078)构造策略，[SdmSqlStrategy](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L410)按请求创建执行器。复用这两个生命周期即可。
 
 ### 实施依赖
 

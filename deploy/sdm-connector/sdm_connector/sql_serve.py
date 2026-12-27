@@ -105,7 +105,7 @@ from pydantic import ValidationError as PydanticValidationError
 from .api_client import SdmApiClient
 from .binding_manifest import BindingManifest
 from .credentials import CredentialResolutionError, SdmCredentialResolver
-from .execution_backend import resolve_execution_backend_factory
+from .execution_backend import DATAFUSION_BACKEND_NAME, resolve_execution_backend_factory
 from .federation import FederatedParticipant, FederatedPlanPolicy
 from .query_credentials import (
     AUTH_MODES,
@@ -139,7 +139,7 @@ from .scope_resolution import (
     SubjectScopeStore,
 )
 from .sql_engine import LocalSqlEngine
-from .sql_pushdown import SDM_PUSHDOWN_BACKEND_NAME, SdmPushdownEngine, SdmSqlClient
+from .sql_pushdown import SDM_BACKEND_NAME, SdmPushdownEngine, SdmSqlClient
 from .version_manifest import VersionManifest
 
 logger = logging.getLogger("sdm_connector.sql_serve")
@@ -856,8 +856,10 @@ class SqlServeConfig:
     single-model serve. ``query_auth_mode`` selects the outbound query
     credential kind (EP7.3): ``bearer`` keeps the legacy compat entry, and
     ``api_key`` resolves an ``X-API-Key`` per request — never via the bearer
-    field. ``execution_backend`` names the registered ExecutionBackend the
-    deployment binds (EP11.3); empty keeps the legacy single-backend path.
+    field. ``execution_backend`` names the ExecutionBackend the deployment
+    binds at startup (EP13.1): ``sdm`` (the default) submits whole approved
+    plans to the configured SQL service, ``datafusion`` computes over the
+    rowset API, and anything else refuses the start.
     ``subject_scope_path`` and ``credential_scope_path`` name the two
     independent scope evidence stores (EP8.1); either without the other
     refuses at startup, both absent keeps the serve startable while every
@@ -874,7 +876,7 @@ class SqlServeConfig:
     snapshot_basis: str
     federation_models: tuple[str, ...] = ()
     query_auth_mode: str = BEARER_AUTH_MODE
-    execution_backend: str = ""
+    execution_backend: str = SDM_BACKEND_NAME
     sql_query_path: str = ""
     subject_scope_path: str = ""
     credential_scope_path: str = ""
@@ -913,13 +915,25 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
         raise SqlServeConfigError(
             f"serve config field 'queryAuthMode' must be one of {', '.join(AUTH_MODES)}, got {auth_mode!r}"
         )
-    execution_backend = str(raw.get("executionBackend", ""))
-    if execution_backend and not execution_backend.strip():
-        raise SqlServeConfigError("serve config field 'executionBackend' must name a registered execution backend")
+    if "executionBackend" in raw:
+        raw_backend = raw["executionBackend"]
+        if not isinstance(raw_backend, str) or not raw_backend.strip():
+            raise SqlServeConfigError(
+                f"serve config field 'executionBackend' must be '{SDM_BACKEND_NAME}' or '{DATAFUSION_BACKEND_NAME}'"
+            )
+        execution_backend = raw_backend.strip()
+        if execution_backend not in (SDM_BACKEND_NAME, DATAFUSION_BACKEND_NAME):
+            raise SqlServeConfigError(
+                f"serve config field 'executionBackend' must be '{SDM_BACKEND_NAME}' or "
+                f"'{DATAFUSION_BACKEND_NAME}', got {raw_backend!r}"
+            )
+    else:
+        # EP13.1 — omitted means the deployment default: the approved SQL service.
+        execution_backend = SDM_BACKEND_NAME
     sql_query_path = str(raw.get("sqlQueryPath", ""))
     if sql_query_path and not _is_sql_path(sql_query_path.strip()):
         raise SqlServeConfigError("serve config field 'sqlQueryPath' must be a usable path on the approved origin")
-    if execution_backend.strip() == SDM_PUSHDOWN_BACKEND_NAME and not sql_query_path.strip():
+    if execution_backend == SDM_BACKEND_NAME and not sql_query_path.strip():
         raise SqlServeConfigError(
             "serve config field 'sqlQueryPath' must name the approved SQL service path when the pushdown "
             "backend is selected"
@@ -1158,30 +1172,29 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
     query_credentials = select_query_credential_provider(
         config.query_auth_mode, resolver=resolver, ref=binding.query_credential_ref
     )
-    backend_factory: Callable[[], Any] | None = None
-    if config.execution_backend:
-        if config.execution_backend == SDM_PUSHDOWN_BACKEND_NAME:
-            # EP12.1 — the pushdown engine speaks to the deployment-configured
-            # SQL path on the approved origin with the same EP7.3 credential
-            # provider the paged reader uses; the pairing itself is validated
-            # at config load.
-            sql_client = SdmSqlClient(
-                binding.endpoint,
-                config.sql_query_path,
-                credential_provider=query_credentials,
-            )
+    backend_factory: Callable[[], Any]
+    if config.execution_backend == SDM_BACKEND_NAME:
+        # EP13.2 — one startup-resolved backend factory: the deployment default
+        # submits whole approved plans to the configured SQL service on the
+        # approved origin, with the same EP7.3 credential provider the paged
+        # reader uses. The pairing itself is validated at config load.
+        sql_client = SdmSqlClient(
+            binding.endpoint,
+            config.sql_query_path,
+            credential_provider=query_credentials,
+        )
 
-            def build_pushdown_backend() -> Any:
-                return SdmPushdownEngine(client=sql_client)
+        def build_pushdown_backend() -> Any:
+            return SdmPushdownEngine(client=sql_client)
 
-            backend_factory = build_pushdown_backend
-        else:
-            try:
-                backend_factory = resolve_execution_backend_factory(config.execution_backend)
-            except ValueError as error:
-                raise SqlServeConfigError(
-                    f"serve config field 'executionBackend' names no registered backend: {error}"
-                ) from None
+        backend_factory = build_pushdown_backend
+    else:
+        try:
+            backend_factory = resolve_execution_backend_factory(config.execution_backend)
+        except ValueError as error:
+            raise SqlServeConfigError(
+                f"serve config field 'executionBackend' names no registered backend: {error}"
+            ) from None
     # EP8.1 — the two scope evidence stores are independent sources; both or
     # neither. A half-configured deployment would refuse every query at
     # resolution time, so the misconfiguration surfaces at startup instead.
