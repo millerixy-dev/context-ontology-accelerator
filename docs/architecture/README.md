@@ -2,6 +2,8 @@
 
 按评审版本阅读同一行中的材料。文档发布号与上游 COA 软件版本分别管理。代码基线为 COA v0.4.0，提交 `9318d98a`。
 
+**自托管架构**　[AWS 服务替换与开闭原则](./coa-self-hosted-extensions.md) · [架构图](./diagrams/coa-self-hosted-extensions.svg) · 以本体发布与部署为例，区分 COA 原生复用、新增扩展和自托管服务。
+
 **原生查询机制**　[COA v0.4.0 的本体驱动查询](./coa-native-ontology-query.md) · 六个典型场景、MCP 参数与调用路径、三种 Tier 2 策略及 NLU 源码入口。
 
 **自托管 MCP**　[原生 15 个工具的复用设计](./coa-mcp-self-hosted.md) · 工具与权限矩阵、UML 类图与时序图、扩展边界、OpenSpec 垂直切片和验收计划。

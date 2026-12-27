@@ -4,7 +4,7 @@
 
 同一句“供应商 X 关联哪些订单”，可以用来**查看本体关系、预览 SPARQL，或查询实际订单**。前两种操作分别回答“模型如何表达”和“系统如何理解”。只有第三种操作读取业务实例，才能给出订单号。
 
-**快速定位**　[工具选择](#tools) · [原生架构](#architecture) · [六个场景](#cases) · [策略对照](#strategies) · [NLU 源码](#nlu) · [Neo4j 扩展边界](#extension)
+**快速定位**　[工具选择](#tools) · [原生架构](#architecture) · [自动路由](#query-routing) · [六个场景](#cases) · [策略对照](#strategies) · [NLU 源码](#nlu) · [Neo4j 扩展边界](#extension)
 
 <a id="tools"></a>
 
@@ -133,6 +133,32 @@ flowchart TB
 | `execute` | 是否请求执行 | 示例以 `true` 请求查询。仅预览 SPARQL 用专门工具 |
 
 示例均为 MCP 工具的 `arguments`，省略协议外壳和认证。Agent 把 `strategy` 放在工具参数顶层，[MCP 转发层](../../packages/mcp-server/src/coa_mcp/tools/execution.py)负责写入 Context Manager 的 `options.strategy`。调试字段和语义结构受调用者权限限制。
+
+<a id="query-routing"></a>
+
+### 2.1　普通 Agent 如何使用自动路由
+
+**v0.4 基线的约定：Agent 提交业务问题，COA 负责决定查询路径；`tierOverride` 和 `strategy` 是可选控制项。** 例如，普通问数可以只提交业务域和问题，不需要由 Agent 判断底层使用关系库、RDF 图源或哪个 Tier 2 引擎：
+
+```json
+{
+  "namespaceId": "<获准的业务域>",
+  "query": "各区域已支付金额是多少？"
+}
+```
+
+不固定层级且使用标准执行模式时，MCP 将问题及受信身份上下文交给 Context Manager，按已配置的数据源、授权范围和请求内容路由：
+
+1. **收集路由上下文。** 匹配已治理指标，并按需生成问题向量、检索文档和本体概念。若唯一指标高置信度命中且没有相关文档，可直接进入 Tier 1；否则由路由器进一步判断意图，必要时返回澄清。
+2. **选择查询层级。** Tier 1 面向已定义指标；Tier 2 面向本体驱动的结构化查询；Tier 3 面向检索与证据综合。可用层级取决于部署配置和请求，不保证每次都会依次运行三层。
+3. **在 Tier 2 内选择策略。** 未指定 `strategy` 时使用部署默认值，基线为 `nl_to_sql_first`；系统按命名空间的数据源类型筛选适用策略，并按顺序尝试。混合数据源的典型顺序和各策略前提见[第 4 节](#strategies)。
+4. **返回结果或受控错误。** 业务读取仍受身份、命名空间和数据权限约束；调用方可按权限查看实际执行轨迹。策略选择不是授权凭据，显式指定策略也不授予额外数据访问权。
+
+源码入口为 [MCP query 工具](../../packages/mcp-server/src/coa_mcp/server.py)、[Router](../../packages/context-manager/src/coa_serve/router/route.py) 和 [Tier 2 策略选择](../../packages/context-manager/src/coa_serve/tier2/strategy.py)。以上描述 v0.4 基线中可用的通用路由；实际自托管部署是否装配某一层级、策略和数据源，仍须单独核验。
+
+**高级控制仍会暴露策略名称。** 完整 MCP `query` 保留 `mode`、`tierOverride` 和 `strategy`，供调用方显式控制及核对路径；省略这些参数才由服务端按配置决定。本文第 3 节固定策略是为了分别观察执行过程，并不是要求普通 Agent 为每个问题选择数据库或引擎。生成 SQL、SPARQL 等调试字段受对应查看权限控制。
+
+**当前自托管 Neo4j 扩展的边界。** v0.4 基线不包含 `nl_to_cypher`。后续 VS02A 已在指定环境验证 MCP → Serve → Neo4j 的首单及指定拒绝用例，但当前显式入口要求 `tierOverride=2`、`strategy=nl_to_cypher`，不参与上述自动选择。相关能力识别、自动路由和其他场景不能由首单结果推断已完成；该显式路径遇到授权拒绝或终止错误时不应静默切换引擎。证据见 [VS02A 验收](../../openspec/changes/vs02a-authorized-first-order-query/acceptance.md)和[显式查询入口](../../packages/mcp-server/src/coa_mcp/local_http/query.py)。
 
 <a id="cases"></a>
 
@@ -530,7 +556,7 @@ v0.4.0 将理解问题的工作分散在路由、检索、上下文组装和各�
 
 ## 6　面向 v0.7 的扩展建议
 
-以下为设计建议。原生 v0.4.0 的 MCP 策略枚举中没有 `nl_to_cypher`，也没有为所有后端规定统一的语义查询计划。
+以下保留 v0.7 评审时的设计建议。v0.4 基线的 MCP 策略枚举中没有 `nl_to_cypher`，也没有为所有后端规定统一的语义查询计划。后续 VS02A 的指定 Cypher 用例已验收，当前入口仍须显式指定策略；详见[自动路由边界](#query-routing)。
 
 对预先设计、由关系库导入器装载的 Neo4j ABox，可借鉴原生 RDF 策略的图源绑定与权限检查，再增加本体到属性图的映射。先在 Cypher 路径验证显式语义计划，再评估是否让其他后端共享。原有引擎可以继续按各自的生成方式运行。
 

@@ -24,7 +24,7 @@ flowchart LR
 
 模型定义与业务实例是不同交付物。Serve 在查询时通过源连接访问业务数据。指标有独立的建模和发布生命周期；使用指标时 Serve 也消费指标定义，但不应假定每次本体发布都包含指标。
 
-## 2. 原生路径：目录 → 本体与 R2RML → SQL / SPARQL
+## 2. 原生路径：目录 → 本体 → SQL / SPARQL
 
 ### 2.1 Scan → Model
 
@@ -33,12 +33,12 @@ flowchart LR
 | 交割内容 | 载体与关键字段 | Model 如何使用 |
 |---|---|---|
 | 范围与身份 | Namespace、数据源 ID、源类型、库与表的目录身份和全限定名 | 通过归纳请求选择 `datasource_ids`，定位目录资产及后续映射来源 |
-| 物理结构 | 表、列、类型、主键/外键和引用列；实际字段依来源而异 | 转成归纳输入，提出类、数据属性、对象关系和 R2RML 映射候选 |
+| 物理结构 | 表、列、类型、主键/外键和引用列；实际字段依来源而异 | 转成归纳输入，提出类、数据属性、对象关系；供 Ontop 使用的关系映射形成 R2RML |
 | 业务上下文 | 描述、同义词、术语、标签，以及适用时的生成字段标记、枚举值 | 辅助概念命名、定义和注释；生成内容仍需结合审核判断 |
 | 审核与可用性 | 源、表、列及关系的审核信息；扫描状态与源连接配置 | 原生 DataZone 读取路径按已批准资产取数；源是否批准与是否可查询是不同条件 |
 | 变化线索 | 已登记资产及归纳计算的结构指纹 | 支持识别结构和已接受提案重复；结构相同不证明业务定义没有变化 |
 
-**消费过程。** Ontology Engine 按数据源 ID 读取目录，将目录内容转换成 `CatalogTable` / `CatalogColumn` / `CatalogConstraint`；`table_to_ontology` 等策略生成本体与映射提案。原生 DataZone 路径通过 `read_approved_catalog` 读取获准资产；HTTP 目录和测试夹具是不同输入路径，兼容旧载荷的审核字段语义不能一概等同于 DataZone。见 [归纳入口](../../packages/ontology-engine/src/coa_ontology/induce_catalog.py) 和[目录输入类型](../../packages/ontology-engine/src/coa_ontology/inducer/services/data_catalog.py)。
+**消费过程。** Ontology Engine 按数据源 ID 读取目录，将目录内容转换成 `CatalogTable` / `CatalogColumn` / `CatalogConstraint`；`table_to_ontology` 等策略生成本体与关系源映射提案。R2RML 是 Ontop 路径将语义映射到关系数据所用的制品，直接 SQL 和直查 RDF 的策略无需通过 R2RML 执行。原生 DataZone 路径通过 `read_approved_catalog` 读取获准资产；HTTP 目录和测试夹具是不同输入路径，兼容旧载荷的审核字段语义不能一概等同于 DataZone。见 [归纳入口](../../packages/ontology-engine/src/coa_ontology/induce_catalog.py) 和[目录输入类型](../../packages/ontology-engine/src/coa_ontology/inducer/services/data_catalog.py)。
 
 | 边界条件 | 后果 |
 |---|---|
@@ -53,12 +53,12 @@ flowchart LR
 | 交割内容 | 载体与标识 | Serve / 下游消费 |
 |---|---|---|
 | 已审核的语义模型 | Namespace 下版本化的 OWL 本体：类、属性、关系、IRI、标签和描述；按实际制品附带约束 | 检索和组装本体上下文，绑定问题中的概念与关系；查询路径还需校验生成内容 |
-| 关系源映射 | 版本快照中的 R2RML 及 VKG 所需文件 | SPARQL/VKG 路径由 Ontop 将语义查询关联至源表和列 |
+| Ontop 关系源映射 | 使用 Ontop 时所需的版本快照 R2RML 及 VKG 文件 | `ontop` 将生成的 SPARQL 依据 OWL 和 R2RML 重写为 SQL，再执行 |
 | 发布快照 | S3 不可变版本文件和清单，DynamoDB 版本登记 | 提供可追溯的版本内容；发布与当前活动版本分别管理 |
 | 在线部署状态 | Neptune 在线图、活动部署记录及其下游索引/VKG 文件 | 查询读取在线生效语义；VKG 在部署后加载相应映射 |
 | 数据访问配置和权限 | 数据源连接、Cedar 授权、查询侧访问限制等独立配置 | Serve 判权，并通过 JDBC、Athena 等执行实际读取；这些不是本体文件本身 |
 
-**消费过程。** 原生 Tier 2 默认以本体上下文生成 SQL，并可回退到 NL→SPARQL / Ontop；具体策略可配置。Serve 检查 Namespace 查询权限，SQL 路径还检查实际表列等访问限制，之后从真实数据源取数。Tier 1 的指标路径和 Tier 3 的证据综合有各自输入，不能将所有请求简化成 SPARQL。详见[原生架构中的查询层](../../external-docs/content/architecture.md#serve-query-resolution)。
+**消费过程。** 原生 Tier 2 默认以本体上下文直接生成 SQL，并按配置选择 Ontop 或原生 SPARQL 等策略。直接 SQL 使用表列及外键上下文。Ontop 通过 R2RML 重写查询。原生 SPARQL 直接访问绑定的 RDF 数据源。Serve 检查 Namespace 查询权限，SQL 路径还检查实际表列等访问限制，之后从真实数据源取数。Tier 1 的指标路径和 Tier 3 的证据综合有各自输入，不能将所有请求简化成 SPARQL。详见[原生架构中的查询层](../../external-docs/content/architecture.md#serve-query-resolution)。
 
 部署的图替换、活动记录和下游刷新是分步过程；图已切换后，下游刷新仍可能失败，按部署记录重试或重部署以收敛。发布成功不能单独证明所有在线依赖已经可用。
 
@@ -66,7 +66,7 @@ flowchart LR
 
 - 通用源的完整键关系与业务定义发现取决于连接器、源权限和目录内容；缺失关系不能自动视作业务上不存在。
 - 重扫、语义审核、发布与部署不是自动等价动作。结构变化的影响分析和业务审核仍需落实到具体操作。
-- 原生支持非结构化文档摄取和文档知识图谱，但它使用文档、抽取实体及关系等输入，不能将本节的表列 → R2RML 契约套用到该路径。参见[原生文档摄取](../../external-docs/content/architecture.md#scan-unstructured-data-pipeline)。
+- 原生支持非结构化文档摄取和文档知识图谱，但它使用文档、抽取实体及关系等输入，应按文档抽取和知识图谱的交付方式处理。参见[原生文档摄取](../../external-docs/content/architecture.md#scan-unstructured-data-pipeline)。
 
 ## 3. 交付检查清单
 
@@ -76,6 +76,6 @@ flowchart LR
 |---|---|---|
 | Scan → Model | 源与 Namespace 身份、选定资产、可获得的表列和键关系、业务元数据、审核状态与来源 | 数据范围及身份可解析；结构足以支持拟建概念；缺失和待审核项可见 |
 | Model → Serve | 已审核模型、所需映射、版本与发布清单、已完成的部署状态 | 请求使用预期生效版本；相关文件和在线声明匹配；草稿不会作为活动版本 |
-| Serve → 调用方 | 结果或受控错误，及适用的查询和执行信息 | 授权、模型或图源不可用时不返回未经授权的业务数据 |
+| Serve → 调用方 | 结果或受控错误，及适用的查询和执行信息 | 授权、模型或数据源不可用时不返回未经授权的业务数据 |
 
-以订单状态查询为例，Scan 发现订单表的 `order_id`、`order_status` 和可用的客户外键。Model 审核订单类、状态属性和源字段映射，发布并部署本体。Serve 读取在线本体，检查查询权限，生成 SQL 或通过 Ontop 将 SPARQL 转为 SQL，再从源表读取订单状态。
+以订单状态查询为例，Scan 发现订单表的 `order_id`、`order_status` 和可用的客户外键。Model 审核订单类、状态属性和源字段映射，发布并部署本体。Serve 读取在线本体，检查查询权限，直接生成 SQL，或由 Ontop 将 SPARQL 重写为 SQL，再从源表读取订单状态。

@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="948" viewBox="0 0 1360 948" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">COA 自托管架构 · 本体发布与部署</title>
+  <desc id="desc">Keycloak 签发令牌。控制台经 HTTP 适配入口调用原生授权器和代理，再访问原生本体引擎。引擎直连 ExtendDB 和 SeaweedFS，通过适配访问 Fuseki 和 OpenSearch。嵌入端点和 VKG 为演示替身。部署事件经兼容端点交给重载消费者。</desc>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#516b82"/>
+    </marker>
+  </defs>
+  <style>
+    text {font-family:Arial,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#1b344c;text-anchor:middle}
+    .native rect {fill:#eaf3ff;stroke:#679ad7}
+    .native .name {fill:#144c8f}
+    .extension rect {fill:#fff2dc;stroke:#d89c4d}
+    .extension .name {fill:#884709}
+    .service rect {fill:#e2f6f1;stroke:#49a793}
+    .service .name {fill:#076354}
+    .demo rect {stroke-dasharray:8 5;stroke-width:2.4}
+    .name {font-size:22px;font-weight:700}
+    .detail {font-size:18px;fill:#354e66}
+    .label {font-size:18px;font-weight:600;fill:#435d74}
+    .arrow {fill:none;stroke:#516b82;stroke-width:2.3;stroke-linejoin:round;marker-end:url(#arr)}
+    .section {font-size:21px;fill:#193c59;font-weight:700;text-anchor:start}
+    .key {font-size:19px;fill:#fff;text-anchor:start;font-weight:600}
+    .start {text-anchor:start}
+  </style>
+  <rect width="1360" height="948" fill="#f8fafc"/>
+  <rect width="1360" height="96" fill="#102c45"/>
+  <text x="32" y="44" class="start" style="font-size:31px;font-weight:700;fill:white">COA 自托管架构</text>
+  <text x="33" y="75" class="start" style="font-size:18px;fill:#cee1f2">本体发布与部署　/　v0.4.0 演示环境</text>
+  <rect x="554" y="38" width="29" height="21" rx="4" fill="#95c6ff"/><text x="594" y="56" class="key">COA 原生复用</text>
+  <rect x="769" y="38" width="29" height="21" rx="4" fill="#ffbd65"/><text x="809" y="56" class="key">新增扩展</text>
+  <rect x="934" y="38" width="29" height="21" rx="4" fill="#65dbc2"/><text x="974" y="56" class="key">自托管服务</text>
+  <rect x="1122" y="38" width="29" height="21" rx="4" fill="none" stroke="#ffce89" stroke-width="2" stroke-dasharray="5 3"/><text x="1162" y="56" class="key">演示替身</text>
+  <!-- Identity and the native request path -->
+  <text x="32" y="136" class="section">01　身份与请求入口</text>
+  <g class="service">
+    <rect x="30" y="157" width="246" height="94" rx="12" stroke-width="1.7"/>
+    <text x="153" y="198" class="name">Keycloak</text>
+    <text x="153" y="227" class="detail">通过 OIDC 替换 Cognito</text>
+  </g>
+  <g class="native">
+    <rect x="379" y="157" width="242" height="94" rx="12" stroke-width="1.7"/>
+    <text x="500" y="198" class="name">COA 控制台</text>
+    <text x="500" y="227" class="detail">本体提案与版本页面</text>
+  </g>
+  <g class="extension">
+    <rect x="715" y="157" width="250" height="94" rx="12" stroke-width="1.7"/>
+    <text x="840" y="198" class="name">HTTP 入口适配器</text>
+    <text x="840" y="227" class="detail">构造 API Gateway 事件</text>
+  </g>
+  <g class="native">
+    <rect x="1057" y="157" width="273" height="94" rx="12" stroke-width="1.7"/>
+    <text x="1193.5" y="198" class="name">授权器与本体代理</text>
+    <text x="1193.5" y="227" class="detail">Cedar 判权与请求转发</text>
+  </g>
+  <path class="arrow" d="M276 204 H376"/>
+  <text x="327.5" y="191" class="label">令牌</text>
+  <path class="arrow" d="M621 204 H712"/>
+  <text x="668" y="191" class="label">HTTP</text>
+  <path class="arrow" d="M965 204 H1054"/>
+  <text x="1011" y="191" class="label">事件</text>
+  <path class="arrow" d="M1194 251 V307"/>
+  <text x="1268" y="286" class="label">授权通过</text>
+  <text x="32" y="289" class="section">02　发布与部署</text>
+  <g class="native">
+    <rect x="30" y="310" width="1300" height="127" rx="14" stroke-width="1.8"/>
+    <text x="57" y="351" class="name start" style="font-size:27px">Ontology Engine</text>
+    <text x="58" y="395" class="detail start">发布快照与登记版本</text>
+    <path d="M315 332V415" stroke="#9dbce1" stroke-width="2"/>
+    <text x="350" y="349" class="name start">原生部署器</text>
+    <text x="350" y="393" class="detail start">装载候选图　 →　 切换在线图　 →　 更新向量　 →　 更新登记　 →　 同步制品　 →　 发送事件</text>
+  </g>
+  <!-- Each vertical path is a dependency of the engine. -->
+  <path d="M130 437 V466" stroke="#516b82" stroke-width="2.3"/>
+  <text x="130" y="491" class="label">DynamoDB</text>
+  <path d="M130 504 V569" stroke="#516b82" stroke-width="2.3"/>
+  <text x="130" y="598" class="detail">SDK 直连</text>
+  <path class="arrow" d="M130 613 V688"/>
+  <path d="M350 437 V466" stroke="#516b82" stroke-width="2.3"/>
+  <text x="350" y="491" class="label">S3</text>
+  <path d="M350 504 V569" stroke="#516b82" stroke-width="2.3"/>
+  <text x="350" y="598" class="detail">SDK 直连</text>
+  <path class="arrow" d="M350 613 V688"/>
+  <path d="M570 437 V466" stroke="#516b82" stroke-width="2.3"/>
+  <text x="570" y="491" class="label">Neptune</text>
+  <path class="arrow" d="M570 504 V531"/>
+  <path d="M790 437 V466" stroke="#516b82" stroke-width="2.3"/>
+  <text x="790" y="491" class="label">OpenSearch Serverless</text>
+  <path class="arrow" d="M790 504 V531"/>
+  <path d="M1010 437 V466" stroke="#516b82" stroke-width="2.3"/>
+  <text x="1010" y="491" class="label">Bedrock Runtime</text>
+  <path d="M1010 504 V569" stroke="#516b82" stroke-width="2.3"/>
+  <text x="1010" y="598" class="detail">invoke_model</text>
+  <path class="arrow" d="M1010 613 V688"/>
+  <path d="M1230 437 V466" stroke="#516b82" stroke-width="2.3"/>
+  <text x="1230" y="491" class="label">EventBridge</text>
+  <path class="arrow" d="M1230 504 V531"/>
+  <g class="extension">
+    <rect x="470" y="534" width="200" height="96" rx="12" stroke-width="1.7"/>
+    <text x="570" y="576" class="name">Neptune 适配器</text>
+    <text x="570" y="605" class="detail">转换路径与图更新</text>
+  </g>
+  <g class="extension">
+    <rect x="690" y="534" width="200" height="96" rx="12" stroke-width="1.7"/>
+    <text x="790" y="576" class="name">客户端启动包装</text>
+    <text x="790" y="605" class="detail">适配协议与端口</text>
+  </g>
+  <g class="extension">
+    <rect x="1130" y="534" width="200" height="96" rx="12" stroke-width="1.7"/>
+    <text x="1230" y="576" class="name">事件兼容端点</text>
+    <text x="1230" y="605" class="detail">接收 PutEvents</text>
+  </g>
+  <path class="arrow" d="M570 630 V688"/>
+  <path class="arrow" d="M790 630 V688"/>
+  <path d="M1230 630 V643" stroke="#516b82" stroke-width="2.3"/>
+  <text x="1230" y="665" class="detail">ontology.deployed</text>
+  <path class="arrow" d="M1230 671 V688"/>
+  <g class="service">
+    <rect x="30" y="691" width="200" height="100" rx="12" stroke-width="1.7"/>
+    <text x="130" y="735" class="name">ExtendDB</text>
+    <text x="130" y="764" class="detail">版本、部署锁与权限</text>
+  </g>
+  <g class="service">
+    <rect x="250" y="691" width="200" height="100" rx="12" stroke-width="1.7"/>
+    <text x="350" y="735" class="name">SeaweedFS</text>
+    <text x="350" y="764" class="detail">快照与 latest/ 制品</text>
+  </g>
+  <g class="service">
+    <rect x="470" y="691" width="200" height="100" rx="12" stroke-width="1.7"/>
+    <text x="570" y="735" class="name">Fuseki / TDB2</text>
+    <text x="570" y="764" class="detail">候选图与在线图</text>
+  </g>
+  <g class="service">
+    <rect x="690" y="691" width="200" height="100" rx="12" stroke-width="1.7"/>
+    <text x="790" y="735" class="name">OpenSearch</text>
+    <text x="790" y="764" class="detail">向量索引与检索</text>
+  </g>
+  <g class="extension demo">
+    <rect x="910" y="691" width="200" height="100" rx="12" stroke-width="1.7"/>
+    <text x="1010" y="735" class="name">嵌入端点</text>
+    <text x="1010" y="764" class="detail">哈希向量</text>
+  </g>
+  <g class="extension">
+    <rect x="1130" y="691" width="200" height="100" rx="12" stroke-width="1.7"/>
+    <text x="1230" y="735" class="name">重载消费者</text>
+    <text x="1230" y="764" class="detail">去重与版本核对</text>
+  </g>
+  <!-- Event handover -->
+  <path class="arrow" d="M1230 791 V872 H1079"/>
+  <text x="1150" y="858" class="label">触发重载</text>
+  <g class="extension demo">
+    <rect x="804" y="828" width="272" height="88" rx="12" stroke-width="1.7"/>
+    <text x="940" y="866" class="name">VKG 演示替身</text>
+    <text x="940" y="895" class="detail">读回 ontologyVersion</text>
+  </g>
+  <text x="32" y="857" class="section">03　部署事件与读端版本</text>
+  <text x="32" y="898" class="detail start">消费者核对 ExtendDB 的最新部署和 SeaweedFS 的制品，重载后再核对版本。</text>
+</svg>
