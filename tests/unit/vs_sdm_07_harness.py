@@ -439,6 +439,7 @@ def write_named_serve_config(
     *,
     query_auth_mode: str | None = None,
     federation_models: tuple[str, ...] = (),
+    execution_backend: str | None = None,
 ) -> Path:
     """The serve configuration file over the named-code trust files."""
     config: dict[str, Any] = {
@@ -455,6 +456,8 @@ def write_named_serve_config(
         config["queryAuthMode"] = query_auth_mode
     if federation_models:
         config["federationModels"] = list(federation_models)
+    if execution_backend is not None:
+        config["executionBackend"] = execution_backend
     config_path = tmp_path / "serve-config.json"
     config_path.write_text(json.dumps(config), encoding="utf-8")
     return config_path
