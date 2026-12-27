@@ -2,7 +2,7 @@
 
 ## 验收范围
 
-本记录覆盖本地可交付范围：任务 1.1（同装配前置回放）与 1.2（受控验收入口与真实放行证据，EP9.2）。任务 2.1–4.3 为真实环境验收（真实 Scan/Model、原生 /mcp、独立基准、执行证据核对），因本机缺少 SDM 服务凭据而硬阻塞，见文末"未验证范围与跟踪位置"。
+本记录覆盖本地可交付范围：任务 1.1（同装配前置回放）与 1.2（受控验收入口与真实放行证据，EP9.2）；2026-12-27 起凭据到位后的真实环境验收（任务 2.1 元数据侧、2.2 事实边界、4.2 复测依据），见下文"真实环境验收"节。任务 2.2 目录回读及之后、3.1–3.2、4.1、4.3 的剩余部分受外部契约与上游缺陷阻塞，见文末"未验证范围与跟踪位置"。
 
 ## 已验证范围
 
@@ -35,6 +35,7 @@
 - 新套件：`COA_PUBLIC_MIRROR=1 uv run pytest tests/unit/test_vs_sdm_09_real_acceptance.py -q` → 23 passed。
 - 相邻回归：`test_vs_sdm_05_sql_serve / 06_failures / 07_credentials / 07_integration / 07_query_pages / 07_runtime_contract / 07_sql_capability / 11_compatibility / 11_datafusion_backend / 12_pushdown / 13_execution_routing` → 189 passed。
 - ruff（check + format）与 mypy（`--follow-imports=skip --ignore-missing-imports`，`release_evidence.py` + `sql_serve.py`）全部通过。
+- 真实验收脚本：`COA_PUBLIC_MIRROR=1 uv run pytest scripts/vs-sdm-09-real-acceptance.py -q` → 6 passed（2026-12-27，凭据有效期内；不改任何生产代码，仅消费环境凭据与 moto 本地后端）。
 
 ## 实施组件
 
@@ -42,7 +43,32 @@
 - `deploy/sdm-connector/sdm_connector/sql_serve.py`：配置三字段（`releaseEvidencePath`；`acceptanceSubject`/`acceptanceCandidateVersion` 成对校验）；分发阶段先绑定主体与候选版本核对、再过放行证据门；交付前以就绪复核回写的新记录复过证据门；拒绝走既有 `AccessDeniedError` 信封映射，审计自动记录归属。
 - `tests/unit/vs_sdm_07_harness.py`：`write_named_serve_config` 支持三个新配置字段。
 
+## 真实环境验收（2026-12-27，任务 2.1/2.2）
+
+用户提供了 SDM 服务凭据（Bearer，保存于 `~/.config/coa/regression/sdm/credentials.env`，600 权限，不入库、不写入代码与日志）。真实验收经 `scripts/vs-sdm-09-real-acceptance.py`（6 用例全绿）执行，证据以去敏 JSON 留存于 `/tmp/sdm-accept/evidence/`。
+
+### 任务 2.1 — 五页读取与历史对照（元数据侧完成）
+
+- **五页读取**　H（S00017H）与 G（S00017G）的协议、详情、输出、输入、关系五页均经获准身份实时读取。历史对照全部通过：H 40 列（39 属性 + 1 度量）、零输入、空关系、Hub `is_hub=true` 且身份字段 `["id"]`、详情版本 3；G 59 列（55 属性 + 3 维度 + 1 度量）、身份字段 `["id","item_key"]`。运行类型 `action=publish`、快照 `snapshot_source=publish` 且 `snapshot_unavailable=false`、生效时间 2026-12-24T07:52:14Z、排序 `sort.enabled=true`、`limit.max=500`、页末上限 500（`pagination.style=page`）逐项核对一致。
+- **EP9.4 烟测**　C（S00017C）`execute` 计数 350279，与文档一致。
+- **漂移发现一（查询信封）**　G 的成功页可读（1 行，`id`/`item_key` 在列），但响应携带 `{columns, rows(列表形态), row_count, timings, sql, pagination, query_id, model...}`，缺 `version/checksum/batch/page/pageSize`——连接器 `SdmQueryClient.read_page` 在 `query-shape` 阶段拒绝（去敏证据 `query-envelope-drift.json`）。
+- **漂移发现二（元数据信封，复审完成）**　真实服务的元数据文档形状与连接器锁定的夹具契约漂移：夹具为 camelCase 平铺身份键（`viewId/code/publishedVersion/checksum` 在顶层，`publishedVersion` 形如 `"v3"`），真实 `api-protocol` 将运行元数据嵌套在 `protocol_meta`（snake_case `published_version` 整数），真实 `detail` 将身份与 `logicalTable` 等价信息嵌套在 `asset` 下。已探测替代路由（`/v1/views/{id}/api-protocol|detail|outputs` 等）均为 404，排除"另有承载形状"的解释。连接器身份门对真实文档对按设计拒绝（`api-protocol response is missing 'viewId'`，证据 `metadata-envelope-drift.json`）。
+- **复审结论**　夹具是 SDM-02 时代的归一化脱敏形状，当前线上服务在该路径上返回的已是另一种形状；修复属于信封适配的后续变更（将线上文档归一化为夹具形状，或以线上形状重锁夹具并同步分派扩展），本切片不得擅自改写内部契约绕过。
+
+### 任务 2.2 — 专用扫描真实执行到事实边界
+
+- 自托管登记 + 专用扫描作业（`SRC#` 键、`IN_PROGRESS` 行形、`register_local_connector`）经真实适配器完整执行：作业 `FAILED`、客户端安全错误为 `SDM contract check failed at stage 'api-protocol': model S00017G: api-protocol response is missing 'viewId'`、源行 `SCAN_FAILED`、**零资产创建、零虚构外键、零伪造目录**（证据 `scan-refusal.json`）。
+- 连接器对漂移的真实契约 fail-closed 得到真实验证：拒绝发生在任何目录写入之前，审计携带客户端安全文本。
+- 目录回读、键证据、原生审核、归纳部署、激活与闭环 serve 因此不可执行——依赖上述信封适配的后续变更，属硬阻塞（外部系统契约，非本切片可修复）。
+
+### 任务 4.2 复测依据（H 函数错误）
+
+已发布 GET 与 legacy POST 两路径对 H 查询均复现 502 `jsonb_array_elements`（上游规划缺陷，证据 `s00017h-query-refusal.json`）。DataFusion 隔离回放需要真实 H 行集，仍不可执行；其他模型成功不替代该项。
+
 ## 未验证范围与跟踪位置（硬阻塞）
 
-- **任务 2.1–4.3**（真实 Scan/Model、原生 /mcp 双权核对、独立基准比对、执行证据与回退复测）需要有效 SDM 服务凭据（本机仅存 onto01 回归凭据），无凭据无法执行任何真实环境验证。延续 04A → 05 → 09 的顺延链，汇合位置为 SDM-09 本身；SDM-10 的实施依赖本切片的真实单模型验收记录，联邦不阻塞单表。
-- 变更保持开启不归档；取得真实凭据后从任务 2.1 起继续，全部完成后再归档并同步 `sdm-tier2-mcp` 主规格。
+- **任务 2.1 的成功页子项**　H 成功页上游 502 不可得；G 成功页存在但违反页面协议（漂移发现一）。元数据侧五页与历史对照已全部完成（见上节）。
+- **任务 2.2 的目录回读及后续**　依赖元数据信封适配的后续变更；顺延链 04A → 05 → 09 → 后续变更。
+- **任务 3.2/4.1**　H 独立基准与下推证据需要真实 H 行集，上游 502 阻塞。
+- **任务 3.1**　真实 OIDC 原生 /mcp 验收不依赖真实绑定，另行执行（见 acceptance.md 后续记录）。
+- 变更保持开启不归档；信封适配变更合入后从任务 2.2 起继续，全部完成后再归档并同步 `sdm-tier2-mcp` 主规格。SDM-10 的实施依赖本切片的真实单模型验收记录，在 2.2 完成前不开始实施。

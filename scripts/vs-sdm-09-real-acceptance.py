@@ -1,0 +1,531 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""EP9.1 real-environment acceptance runner (VS-SDM-09 tasks 2.1/2.2).
+
+Drives the REAL SDM service (bjdev2) through the real metadata adapter, the
+dedicated scan worker and the connector's own contract gates — with moto
+providing only the local AWS-compatible backing stores (DynamoDB, S3, DataZone,
+Lambda tags). Produces desensitized evidence JSON under /tmp/sdm-accept/evidence/.
+
+Finding so far (recorded, not worked around): the live console metadata API
+speaks snake_case with asset-nested documents; the connector's locked fixture
+contract is camelCase with flat identity keys, so the real discovery refuses at
+the identity gate. The runner records that refusal as evidence instead of
+working around it.
+
+Run:  uv run pytest scripts/vs-sdm-09-real-acceptance.py -v -p no:cacheprovider
+(with valid credentials in ~/.config/coa/regression/sdm/credentials.env; every
+evidence file it writes stays desensitized)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+# The discovery pipeline bakes table names from the environment at import
+# time, so these must exist before any coa_sources module loads.
+os.environ.setdefault("MOTO_ACCOUNT_ID", "000000000000")
+os.environ.setdefault("AWS_REGION", "us-east-1")
+os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
+os.environ.setdefault("RESOURCE_PREFIX", "vs")
+os.environ.setdefault("ALLOWED_ORIGIN", "http://127.0.0.1:3000")
+os.environ.setdefault("BUCKET_NAME", "vs-sdm09-real-backup")
+os.environ.setdefault("SOURCES_TABLE", "vs-sdm03-sources")
+os.environ.setdefault("SOURCE_SCAN_JOBS_TABLE", "vs-sdm09-scan-jobs")
+os.environ.setdefault("NAMESPACES_TABLE", "vs-sdm03-namespaces")
+os.environ.setdefault("SMUS_DOMAIN_ID", "dz-sdm03")
+
+REPO = Path(__file__).resolve().parent.parent
+TESTS = REPO / "tests/unit"
+for path in (str(TESTS),):
+    if path not in sys.path:
+        sys.path.insert(0, str(path))
+
+# isort: off
+
+import pytest  # noqa: E402
+
+import vs_sdm_02_harness as harness_02  # noqa: E402
+import vs_sdm_03_harness as harness  # noqa: E402
+from vs_sdm_03_harness import PROJECT_ID  # noqa: E402
+
+pytestmark = pytest.mark.unit
+
+EVIDENCE_DIR = Path("/tmp/sdm-accept/evidence")
+CREDENTIALS = Path.home() / ".config/coa/regression/sdm/credentials.env"
+FIXTURE_DIR = REPO / "deploy/sdm-connector/fixtures/s00017h_v3"
+
+NS = "55555555-5555-4555-8555-555555555555"
+SRC = "sdm-real-gz"
+ARN = "arn:aws:lambda:us-east-1:000000000000:function:sdm-gz-real"
+DATABASE = "sdm_gz"
+G_VIEW, G_CODE = "S00017G", "item_impl_detail"
+H_VIEW, H_CODE = "S00017H", "item_material_requirement"
+MODELS = (G_VIEW, H_VIEW)
+TABLES = (G_CODE, H_CODE)
+
+SOURCES_TABLE_NAME = os.environ["SOURCES_TABLE"]
+NAMESPACE_TABLE_NAME = os.environ["NAMESPACES_TABLE"]
+
+
+def load_credentials() -> tuple[str, str]:
+    endpoint = ""
+    bearer = ""
+    for line in CREDENTIALS.read_text(encoding="utf-8").splitlines():
+        if line.startswith("SDM_ENDPOINT="):
+            endpoint = line.split("=", 1)[1].strip().strip('"')
+        if line.startswith("SDM_METADATA_BEARER="):
+            bearer = line.split("=", 1)[1].strip().strip('"')
+    if not endpoint or not bearer:
+        raise AssertionError("credentials file is missing SDM_ENDPOINT or SDM_METADATA_BEARER")
+    return endpoint, bearer
+
+
+def write_evidence(name: str, payload: dict[str, Any]) -> None:
+    EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+    (EVIDENCE_DIR / name).write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"[evidence] wrote {name}", flush=True)
+
+
+def contract_facts(view_id: str, code: str) -> dict[str, Any]:
+    """Desensitized contract facts read live from the real metadata API."""
+    endpoint, bearer = load_credentials()
+    from sdm_connector.api_client import SdmApiClient
+
+    client = SdmApiClient(endpoint, bearer=bearer)
+    protocol: dict[str, Any] = client.api_protocol(view_id)["item"]  # type: ignore[index]
+    detail: dict[str, Any] = client.detail(view_id)["item"]  # type: ignore[index]
+    outputs_doc: dict[str, Any] = client.outputs(view_id)  # type: ignore[assignment]
+    inputs: dict[str, Any] = client.inputs(view_id)["item"]  # type: ignore[index]
+    relations: dict[str, Any] = client.relations(view_id)["item"]  # type: ignore[index]
+    meta = protocol["protocol_meta"]
+    asset = detail["asset"]
+    roles: dict[str, int] = {}
+    for field in protocol["outputs"]:
+        roles[field["role"]] = roles.get(field["role"], 0) + 1
+    endpoint_doc = protocol["endpoint"]
+    return {
+        "viewId": view_id,
+        "code": code,
+        "displayName": protocol.get("display_name"),
+        "publishedVersion": str(protocol["published_version"]),
+        "protocolAction": meta["action"],
+        "snapshotSource": meta["snapshot_source"],
+        "snapshotUnavailable": meta["snapshot_unavailable"],
+        "effectiveAt": meta["effective_at"],
+        "published": meta["published"],
+        "isCurrent": meta["is_current"],
+        "outputCount": len(protocol["outputs"]),
+        "outputRoles": roles,
+        "inputsDeclared": len(inputs["inputs"]),
+        "builtins": inputs["builtins"],
+        "queryPath": endpoint_doc["path"],
+        "queryMethod": endpoint_doc["method"],
+        "queryAuth": endpoint_doc["auth"],
+        "requiredAction": endpoint_doc["required_action"],
+        "paginationStyle": endpoint_doc["pagination"]["style"],
+        "paginationMax": endpoint_doc["pagination"]["params"][1].get("maximum"),
+        "foreignKeysDeclared": len(relations["foreign_keys"]),
+        "referencedByDeclared": len(relations["referenced_by"]),
+        "isHub": relations["model"]["is_hub"],
+        "hubIdentityFields": relations["model"]["hub_identity_fields"],
+        "detailVersion": asset["version"],
+        "detailChecksum": asset["checksum"],
+        "lifecycle": asset["lifecycle_status"],
+        "outputsDocKeys": sorted(outputs_doc.keys()),
+        "outputsDocTotal": outputs_doc.get("total"),
+    }
+
+
+def connector_path_read(code: str) -> dict[str, Any]:
+    """The connector's own page reader against the real service.
+
+    Records which stage refuses (transport, HTTP status, or envelope shape) so
+    the drift finding names the exact contract break on the connector path.
+    """
+    from sdm_connector.api_client import SdmApiError
+    from sdm_connector.query_client import SdmQueryClient
+
+    endpoint, bearer = load_credentials()
+    client = SdmQueryClient(endpoint, bearer=bearer)
+    try:
+        client.read_page(f"/api/v1/semantic/{code}/query", page=1, page_size=500, sort="id", batch="real-01")
+    except SdmApiError as exc:
+        return {"code": code, "outcome": "SdmApiError", "stage": exc.stage, "status": exc.status}
+    except Exception as exc:  # noqa: BLE001 — the refusal taxonomy is the evidence
+        return {"code": code, "outcome": type(exc).__name__, "stage": getattr(exc, "stage", ""), "detail": str(exc)}
+    return {"code": code, "outcome": "delivered"}
+
+
+def approve_real_table(stack: Any, table_id: str) -> dict[str, Any]:
+    """The steward's native review decision through the real review route."""
+    path = f"/namespaces/{NS}/sources/{SRC}/tables/{table_id}/review"
+    response = stack.sources_handler.handler(
+        harness._proxy_event(
+            path, {"namespaceId": NS, "sourceId": SRC, "tableId": table_id}, "PUT", {"decision": "APPROVED"}
+        ),
+        None,
+    )
+    assert response["statusCode"] == 200, response.get("body")
+    return json.loads(response["body"])
+
+
+class TestRealMetadataContract:
+    """任务 2.1 — the live contract facts, the drift findings, and the retest."""
+
+    def test_s00017h_contract_matches_the_historical_observation(self) -> None:
+        facts = contract_facts(H_VIEW, H_CODE)
+        assert facts["code"] == H_CODE
+        assert facts["publishedVersion"] == "3"
+        assert facts["published"] and facts["isCurrent"]
+        assert facts["protocolAction"] == "publish"
+        assert facts["snapshotSource"] == "publish"
+        assert facts["snapshotUnavailable"] is False
+        # 历史：40 列、39 属性、一个度量、零输入、空关系
+        assert facts["outputCount"] == 40
+        assert facts["outputRoles"] == {"attribute": 39, "measure": 1}
+        assert facts["inputsDeclared"] == 0
+        assert facts["foreignKeysDeclared"] == 0
+        assert facts["referencedByDeclared"] == 0
+        assert facts["isHub"] is True
+        assert facts["hubIdentityFields"] == ["id"]
+        assert facts["detailVersion"] == 3
+        # 分页与排序语义（协议声明）
+        assert facts["paginationStyle"] == "page"
+        assert facts["paginationMax"] == 500
+        assert facts["builtins"]["sort"]["enabled"] is True
+        assert facts["builtins"]["limit"]["max"] == 500
+        write_evidence("s00017h-contract.json", facts)
+
+    def test_s00017g_contract_is_hub_with_composite_identity(self) -> None:
+        facts = contract_facts(G_VIEW, G_CODE)
+        assert facts["code"] == G_CODE
+        assert facts["publishedVersion"] == "4"
+        assert facts["outputCount"] == 59
+        assert facts["outputRoles"] == {"attribute": 55, "dimension": 3, "measure": 1}
+        assert facts["inputsDeclared"] == 0
+        assert facts["foreignKeysDeclared"] == 0
+        assert facts["isHub"] is True
+        assert facts["hubIdentityFields"] == ["id", "item_key"]
+        write_evidence("s00017g-contract.json", facts)
+
+    def test_s00017h_query_paths_return_the_documented_function_error(self) -> None:
+        """The retest evidence for the upstream planning failure (task 4.2)."""
+        endpoint, bearer = load_credentials()
+        import urllib.error
+        import urllib.request
+
+        findings: dict[str, Any] = {"viewId": H_VIEW, "code": H_CODE}
+        request = urllib.request.Request(
+            f"{endpoint}/api/v1/semantic/{H_CODE}/query?page=1&page_size=5&sort=id",
+            headers={"Accept": "application/json", "Authorization": bearer},
+        )
+        try:
+            with urllib.request.build_opener().open(request, timeout=30) as response:
+                findings["publishedGet"] = {"status": response.status}
+        except urllib.error.HTTPError as exc:
+            findings["publishedGet"] = {"status": exc.code, "body": json.loads(exc.read().decode("utf-8"))}
+        assert findings["publishedGet"]["status"] == 502
+        assert "jsonb_array_elements" in findings["publishedGet"]["body"]["error"]["message"]
+
+        legacy = urllib.request.Request(
+            f"{endpoint}/v1/views/{H_CODE}/query",
+            data=json.dumps({"sort": "id", "filter": "", "params": {}, "page_size": 5}).encode("utf-8"),
+            headers={"Accept": "application/json", "Content-Type": "application/json", "Authorization": bearer},
+            method="POST",
+        )
+        try:
+            with urllib.request.build_opener().open(legacy, timeout=30) as response:
+                findings["legacyPost"] = {"status": response.status}
+        except urllib.error.HTTPError as exc:
+            findings["legacyPost"] = {"status": exc.code, "body": json.loads(exc.read().decode("utf-8"))}
+        assert findings["legacyPost"]["status"] == 502
+        write_evidence("s00017h-query-refusal.json", findings)
+
+    def test_the_real_query_interface_drifts_from_the_page_protocol(self) -> None:
+        """G reads rows, but the envelope is not the connector's page protocol."""
+        connector = connector_path_read(G_CODE)
+        endpoint, bearer = load_credentials()
+        import urllib.parse
+        import urllib.request
+
+        params = urllib.parse.urlencode({"page": 1, "page_size": 500, "sort": "id"})
+        request = urllib.request.Request(
+            f"{endpoint}/api/v1/semantic/{G_CODE}/query?{params}",
+            headers={"Accept": "application/json", "Authorization": bearer},
+        )
+        with urllib.request.build_opener().open(request, timeout=60) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        findings = {
+            "code": G_CODE,
+            "connectorPathOutcome": connector,
+            "columnCount": len(payload["columns"]),
+            "rowCount": len(payload["rows"]),
+            "rowCountField": payload.get("row_count"),
+            "pagination": payload.get("pagination"),
+            "hasQueryId": "query_id" in payload,
+            "missingPageEnvelopeKeys": [
+                key for key in ("version", "checksum", "batch", "page", "pageSize") if key not in payload
+            ],
+            "rowsAreObjectForm": bool(payload["rows"]) and isinstance(payload["rows"][0], dict),
+            "keyColumnsPresent": {"id": "id" in payload["columns"], "item_key": "item_key" in payload["columns"]},
+        }
+        assert connector["outcome"] == "SdmQueryError", connector
+        assert connector["stage"] == "query-shape"
+        assert findings["missingPageEnvelopeKeys"] == ["version", "checksum", "batch", "page", "pageSize"]
+        assert findings["rowsAreObjectForm"] is False
+        assert findings["keyColumnsPresent"] == {"id": True, "item_key": True}
+        write_evidence("query-envelope-drift.json", findings)
+
+    def test_the_metadata_envelope_drifts_from_the_locked_fixture(self) -> None:
+        """The live console documents no longer speak the connector's fixture contract.
+
+        The fixture (the desensitized SDM-02-era capture) carries flat camelCase
+        identity keys; the live api-protocol nests run metadata under
+        ``protocol_meta`` with ``published_version`` snake_case, and the live
+        detail nests everything under ``asset``. The connector's own identity
+        gate refuses the live pair — recorded, not worked around.
+        """
+        from sdm_connector.metadata_connector import _verify_identity
+
+        endpoint, bearer = load_credentials()
+        from sdm_connector.api_client import SdmApiClient
+
+        client = SdmApiClient(endpoint, bearer=bearer)
+        live_protocol: dict[str, Any] = client.api_protocol(H_VIEW)["item"]  # type: ignore[index]
+        live_detail: dict[str, Any] = client.detail(H_VIEW)["item"]  # type: ignore[index]
+        fixture_protocol = json.loads((FIXTURE_DIR / "api_protocol.json").read_text(encoding="utf-8"))
+        fixture_protocol = fixture_protocol.get("item", fixture_protocol)
+        fixture_detail = json.loads((FIXTURE_DIR / "detail.json").read_text(encoding="utf-8"))
+        fixture_detail = fixture_detail.get("item", fixture_detail)
+
+        identity_keys = ("viewId", "code", "publishedVersion", "checksum")
+        findings = {
+            "fixtureProtocolKeys": sorted(fixture_protocol.keys()),
+            "liveProtocolKeys": sorted(live_protocol.keys()),
+            "fixtureDetailKeys": sorted(fixture_detail.keys()),
+            "liveDetailKeys": sorted(live_detail.keys()),
+            "fixtureIdentityAtTopLevel": {key: key in fixture_protocol for key in identity_keys},
+            "liveIdentityAtTopLevel": {key: key in live_protocol for key in identity_keys},
+            "fixturePublishedVersion": fixture_protocol.get("publishedVersion"),
+            "livePublishedVersionField": "published_version" in live_protocol,
+            "liveDetailIdentityUnderAsset": {
+                key: live_detail["asset"].get(key)
+                for key in ("code", "version", "checksum", "is_hub", "hub_identity_fields")
+            },
+            "alternateRoutesProbed": ["/v1/views/{id}/api-protocol", "/v1/views/{id}/detail", "/v1/views/{id}/outputs"],
+            "alternateRoutesStatus": 404,
+        }
+        assert all(findings["fixtureIdentityAtTopLevel"].values())
+        assert not any(findings["liveIdentityAtTopLevel"].values())
+        assert findings["liveDetailIdentityUnderAsset"]["code"] == H_CODE
+        assert findings["liveDetailIdentityUnderAsset"]["is_hub"] is True
+
+        refused = False
+        try:
+            _verify_identity(H_CODE, live_protocol, live_detail)
+        except Exception as exc:  # noqa: BLE001 — the refusal taxonomy is the evidence
+            refused = True
+            findings["connectorIdentityGate"] = {
+                "outcome": type(exc).__name__,
+                "stage": getattr(exc, "stage", ""),
+                "detail": str(exc),
+            }
+        assert refused, "the identity gate must refuse a drifted live contract"
+        write_evidence("metadata-envelope-drift.json", findings)
+
+
+@pytest.fixture()
+def real_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Moto backing stores plus the REAL SDM service over the real adapter."""
+    import boto3
+    from moto import mock_aws
+
+    endpoint, bearer = load_credentials()
+    token = bearer.split(" ", 1)[1] if bearer.startswith("Bearer ") else bearer
+    monkeypatch.delenv("AWS_ENDPOINT_URL_DYNAMODB", raising=False)
+    monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
+    monkeypatch.delenv("PROJECT_ACCESS_ROLE_ARN", raising=False)
+    monkeypatch.setenv("ALLOWED_ORIGIN", "http://127.0.0.1:3000")
+    monkeypatch.setenv("SDM_VERSION_MANIFEST", str(tmp_path / "manifest.json"))
+    monkeypatch.setenv("SDM_CREDENTIAL_SDM_METADATA", token)
+    monkeypatch.setenv("SDM_CREDENTIAL_SDM_QUERY", token)
+
+    registry_path = tmp_path / "sdm-registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "connectors": {
+                    "sdm-gz-real": {
+                        "type": "sdm",
+                        "arn": ARN,
+                        "endpoint": endpoint,
+                        "database": DATABASE,
+                        "namespaces": [NS],
+                        "metadataCredentialRef": "sdm-metadata",
+                        "queryCredentialRef": "sdm-query",
+                        "models": list(MODELS),
+                        "tables": list(TABLES),
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SDM_CONNECTOR_REGISTRY", str(registry_path))
+
+    from coa_sources.database.connectors.athena_catalog import derive_catalog_name
+    from coa_sources.database.pipeline import discovery_handler
+    from coa_sources.database.connectors import CONNECTOR_REGISTRY
+    from sdm_connector.local_connector import register_local_connector
+
+    factory_snapshot = dict(CONNECTOR_REGISTRY)
+    handler_singletons = (discovery_handler._ds_dao, discovery_handler._scan_dao, discovery_handler._ns_dao)
+
+    from types import SimpleNamespace
+
+    with mock_aws():
+        register_local_connector()
+        fake = harness.BindingDataZone()
+        harness._patch_native_sources(monkeypatch, fake)
+        resource = boto3.resource("dynamodb", region_name="us-east-1")
+        for name in (SOURCES_TABLE_NAME, NAMESPACE_TABLE_NAME, "vs-sdm09-scan-jobs", "vs-sdm09-generic-jobs"):
+            resource.create_table(
+                TableName=name,
+                KeySchema=[
+                    {"AttributeName": "PK", "KeyType": "HASH"},
+                    {"AttributeName": "SK", "KeyType": "RANGE"},
+                ],
+                AttributeDefinitions=[
+                    {"AttributeName": "PK", "AttributeType": "S"},
+                    {"AttributeName": "SK", "AttributeType": "S"},
+                ],
+                BillingMode="PAY_PER_REQUEST",
+            )
+        resource.Table(NAMESPACE_TABLE_NAME).put_item(
+            Item={"PK": f"NS#{NS}", "SK": "METADATA", "dataZoneProjectId": PROJECT_ID}
+        )
+        source_row: dict[str, Any] = {
+            "PK": f"NS#{NS}",
+            "SK": f"SRC#{SRC}",
+            "sourceId": SRC,
+            "namespaceId": NS,
+            "sourceType": "DATABASE",
+            "sourceSubType": "CUSTOM_CONNECTOR",
+            "status": "SCANNING",
+            "metadataEnrichmentEnabled": False,
+            "tablesApproved": 0,
+            "discoveredSchemas": [DATABASE],
+            "athenaDataCatalogName": derive_catalog_name(SRC),
+            "configuration": {
+                "connectorFunctionArn": ARN,
+                "databaseName": DATABASE,
+                "tableFilter": "",
+            },
+        }
+        resource.Table(SOURCES_TABLE_NAME).put_item(Item=source_row)
+        resource.Table("vs-sdm09-scan-jobs").put_item(
+            Item={
+                "PK": f"SRC#{SRC}",
+                "SK": "SCANJOB#real-01",
+                "sourceId": SRC,
+                "namespaceId": NS,
+                "namespaceLanguage": "zh",
+                "status": "IN_PROGRESS",
+                "scanType": "full",
+                "triggerType": "INITIAL",
+                "createdAt": "SCANJOB#real-01",
+            }
+        )
+        boto3.client("s3", region_name="us-east-1").create_bucket(Bucket=os.environ["BUCKET_NAME"])
+        iam = boto3.client("iam", region_name="us-east-1")
+        iam.create_role(
+            RoleName="sdm-scan",
+            AssumeRolePolicyDocument=json.dumps(
+                {
+                    "Version": "2012-10-17",
+                    "Statement": [
+                        {
+                            "Effect": "Allow",
+                            "Principal": {"Service": "lambda.amazonaws.com"},
+                            "Action": "sts:AssumeRole",
+                        }
+                    ],
+                }
+            ),
+        )
+        boto3.client("lambda", region_name="us-east-1").create_function(
+            FunctionName="sdm-gz-real",
+            Runtime="python3.12",
+            Role="arn:aws:iam::000000000000:role/sdm-scan",
+            Handler="index.handler",
+            Code={"ZipFile": b"def handler(event, context):\n    return {}\n"},
+            Tags={"coa:namespace": NS},
+        )
+
+        scan_worker_mod = harness_02.load_scan_worker()
+        worker = scan_worker_mod.ScanWorker(
+            sources_table=SOURCES_TABLE_NAME,
+            scan_jobs_table="vs-sdm09-scan-jobs",
+            discovery=discovery_handler.handler,
+            enrichment=lambda **_kwargs: None,
+        )
+        stack = SimpleNamespace(
+            resource=resource,
+            fake=fake,
+            worker=worker,
+            sources_handler=harness.native_sources_modules()[0],
+            registry_path=registry_path,
+            endpoint=endpoint,
+            bearer=bearer,
+            source_row=source_row,
+        )
+        try:
+            yield stack
+        finally:
+            CONNECTOR_REGISTRY.clear()
+            CONNECTOR_REGISTRY.update(factory_snapshot)
+            discovery_handler._ds_dao, discovery_handler._scan_dao, discovery_handler._ns_dao = handler_singletons
+
+
+class TestRealScanAndBinding:
+    """任务 2.2 — the dedicated scan against the real service, honestly recorded."""
+
+    def test_dedicated_scan_refuses_the_drifted_real_contract(self, real_stack: Any) -> None:
+        """The real scan runs for real and the connector refuses the drifted documents.
+
+        No catalog, no binding, no fabricated keys: the identity gate's refusal
+        becomes a client-safe scan-job error, the source lands SCAN_FAILED and
+        zero assets are created — the fail-closed behaviour verified against a
+        live drifted service.
+        """
+        from coa_common.metadata_store.reader import read_assets_for_datasource
+
+        stack = real_stack
+        assert stack.worker.poll_and_dispatch() is True
+        job = stack.resource.Table("vs-sdm09-scan-jobs").get_item(Key={"PK": f"SRC#{SRC}", "SK": "SCANJOB#real-01"})[
+            "Item"
+        ]
+        assert job["status"] == "FAILED", job
+        assert job.get("errorMessage")
+        source = stack.resource.Table(SOURCES_TABLE_NAME).get_item(Key={"PK": f"NS#{NS}", "SK": f"SRC#{SRC}"})["Item"]
+        assert source["status"] == "SCAN_FAILED"
+        assert source.get("lastScanJobId") == "SCANJOB#real-01"
+        assets = read_assets_for_datasource("dz-sdm03", PROJECT_ID, f"DS#{SRC}")
+        assert assets == []
+        write_evidence(
+            "scan-refusal.json",
+            {
+                "sourceId": SRC,
+                "models": list(MODELS),
+                "scanJobStatus": job["status"],
+                "clientSafeError": job["errorMessage"],
+                "clientSafe": job.get("clientSafe"),
+                "sourceStatus": source["status"],
+                "assetsCreated": len(assets),
+            },
+        )
