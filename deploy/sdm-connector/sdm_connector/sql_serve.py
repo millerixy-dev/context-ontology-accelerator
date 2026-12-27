@@ -102,6 +102,7 @@ from pydantic import ValidationError as PydanticValidationError
 from .api_client import SdmApiClient
 from .binding_manifest import BindingManifest
 from .credentials import CredentialResolutionError, SdmCredentialResolver
+from .execution_backend import resolve_execution_backend_factory
 from .federation import FederatedParticipant, FederatedPlanPolicy
 from .query_credentials import (
     AUTH_MODES,
@@ -757,7 +758,8 @@ class SqlServeConfig:
     single-model serve. ``query_auth_mode`` selects the outbound query
     credential kind (EP7.3): ``bearer`` keeps the legacy compat entry, and
     ``api_key`` resolves an ``X-API-Key`` per request — never via the bearer
-    field.
+    field. ``execution_backend`` names the registered ExecutionBackend the
+    deployment binds (EP11.3); empty keeps the legacy single-backend path.
     """
 
     namespace_id: str
@@ -770,6 +772,7 @@ class SqlServeConfig:
     snapshot_basis: str
     federation_models: tuple[str, ...] = ()
     query_auth_mode: str = BEARER_AUTH_MODE
+    execution_backend: str = ""
 
 
 def load_sql_serve_config(path: Path) -> SqlServeConfig:
@@ -805,6 +808,9 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
         raise SqlServeConfigError(
             f"serve config field 'queryAuthMode' must be one of {', '.join(AUTH_MODES)}, got {auth_mode!r}"
         )
+    execution_backend = str(raw.get("executionBackend", ""))
+    if execution_backend and not execution_backend.strip():
+        raise SqlServeConfigError("serve config field 'executionBackend' must name a registered execution backend")
     raw_models = raw.get("federationModels", [])
     if not isinstance(raw_models, list):
         raise SqlServeConfigError("serve config field 'federationModels' must be a list of model codes")
@@ -818,7 +824,11 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
             raise SqlServeConfigError("serve config field 'federationModels' must not repeat a model code")
         federation_models.append(item)
     return SqlServeConfig(
-        snapshot_basis=snapshot.strip(), federation_models=tuple(federation_models), query_auth_mode=auth_mode, **values
+        snapshot_basis=snapshot.strip(),
+        federation_models=tuple(federation_models),
+        query_auth_mode=auth_mode,
+        execution_backend=execution_backend.strip(),
+        **values,
     )
 
 
@@ -1019,6 +1029,14 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
     query_credentials = select_query_credential_provider(
         config.query_auth_mode, resolver=resolver, ref=binding.query_credential_ref
     )
+    try:
+        backend_factory = (
+            resolve_execution_backend_factory(config.execution_backend) if config.execution_backend else None
+        )
+    except ValueError as error:
+        raise SqlServeConfigError(
+            f"serve config field 'executionBackend' names no registered backend: {error}"
+        ) from None
     strategy = SdmSqlStrategy(
         sql_generator=SQLGenerator(
             llm_client=_client_from_factory_env("SDM_SQL_LLM_FACTORY"),
@@ -1035,6 +1053,7 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         probe_factory=_admission_probe_factory(validator, identity_provider_factory, requested_clients),
         activation_reader=read_active_release,
         query_credential_provider=query_credentials,
+        backend_factory=backend_factory,
         federation=(
             FederatedAssembly(
                 primary_candidate_reader=lambda: binding_manifest.candidate(
