@@ -282,7 +282,7 @@ class SingleModelPolicy:
         """
         self._check_approval()
         self._check_scope(context)
-        protocol = self._check_live_protocol()
+        approved = self._check_live_protocol()
         order_keys = self._order_keys(context)
         tree, columns = self._parse_and_audit(statement, params, context)
         final_statement, final_columns = self._finalize(tree, columns)
@@ -292,10 +292,10 @@ class SingleModelPolicy:
             model_code=str(self._manifest["code"]),
             published_version=str(self._manifest["publishedVersion"]),
             checksum=str(self._manifest.get("checksum", "")),
-            query_path=str(protocol["apiProtocol"]["queryPath"]),
+            query_path=str(approved["queryPath"]),
             sort=",".join(f"{column}:asc" for column in order_keys),
             order_keys=order_keys,
-            page_size=int(protocol["apiProtocol"]["maxPageSize"]),
+            page_size=int(approved["maxPageSize"]),
             snapshot_basis=context.snapshot_basis,
             referenced_columns=final_columns,
             max_rows=max_rows,
@@ -305,15 +305,17 @@ class SingleModelPolicy:
     def verify_activation(self, context: TrustedQueryContext) -> tuple[dict[str, Any], tuple[str, ...]]:
         """The per-model activation a federated plan checks before any read.
 
-        Federation entry point (EP6): the approval chain, the live api-protocol
-        and the approved order keys of ONE participant. The caller-side
-        statement checks stay with the federated policy; the default
-        :meth:`approve` keeps its own check order for the single-model path.
+        Federation entry point (EP6): the approval chain, the approved query
+        declaration the live protocol must still match, and the approved order
+        keys of ONE participant. The caller-side statement checks stay with
+        the federated policy; the default :meth:`approve` keeps its own check
+        order for the single-model path. The returned declaration is the
+        approved one — the federated plan cites it, never the live document.
         """
         self._check_approval()
-        protocol = self._check_live_protocol()
+        approved = self._check_live_protocol()
         order_keys = self._order_keys(context)
-        return protocol, order_keys
+        return approved, order_keys
 
     def _check_approval(self) -> None:
         """The recorded binding candidate must cite this exact contract, actively.
@@ -409,11 +411,19 @@ class SingleModelPolicy:
             )
 
     def _check_live_protocol(self) -> dict[str, Any]:
-        """The live api-protocol must be published, consistent and paginated.
+        """The approved declaration must survive the live api-protocol read.
 
-        Raises the same identity checks discovery enforced: the live document
-        must still be the manifest's exact contract before any page is read.
+        The approved declaration comes from the discovery snapshot the
+        approval chain cites — it is validated locally first, so a manifest
+        without one refuses before any request is sent. The live document is
+        then checked for the same identity discovery enforced, compared field
+        by field against the approved declaration — a same-version path,
+        pagination, page-end or sort change refuses before any value is
+        interpreted and before any page is read — and only then re-checked for
+        the usable read surface. The approved declaration — never the live
+        one — is what the plan cites.
         """
+        approved = self._approved_declaration()
         try:
             protocol = self._protocol_reader()
         except SdmExecutionRefused:
@@ -440,6 +450,7 @@ class SingleModelPolicy:
         api_protocol = protocol.get("apiProtocol")
         if not isinstance(api_protocol, dict):
             raise SdmExecutionRefused("protocol-incomplete", "the live api-protocol carries no apiProtocol block")
+        self._compare_declarations(api_protocol, approved)
         query_path = api_protocol.get("queryPath")
         if not isinstance(query_path, str) or not query_path.startswith("/"):
             raise SdmExecutionRefused("protocol-incomplete", "the live api-protocol's queryPath is not a path")
@@ -452,7 +463,53 @@ class SingleModelPolicy:
         max_page_size = api_protocol.get("maxPageSize")
         if not isinstance(max_page_size, int) or isinstance(max_page_size, bool) or not 1 <= max_page_size <= 1000:
             raise SdmExecutionRefused("protocol-incomplete", "the live api-protocol's maxPageSize is not a page size")
-        return protocol
+        return approved
+
+    def _approved_declaration(self) -> dict[str, Any]:
+        """The approved query declaration recorded in the discovery snapshot.
+
+        Raises:
+            SdmExecutionRefused: the manifest entry carries no query
+                declaration, or the declaration is not a usable approved read
+                surface. The policy never guesses an address from the live
+                service.
+        """
+        approved = self._manifest.get("queryProtocol")
+        if not isinstance(approved, dict) or not isinstance(approved.get("queryPath"), str):
+            raise SdmExecutionRefused(
+                "missing-approved-query-path",
+                "the discovery snapshot carries no approved query declaration; rescan and re-review the binding",
+            )
+        query_path = approved["queryPath"]
+        if not query_path.startswith("/") or "?" in query_path or "#" in query_path:
+            raise SdmExecutionRefused(
+                "missing-approved-query-path",
+                "the approved query declaration carries no usable query path",
+            )
+        max_page_size = approved.get("maxPageSize")
+        if not isinstance(max_page_size, int) or isinstance(max_page_size, bool) or not 1 <= max_page_size <= 1000:
+            raise SdmExecutionRefused(
+                "missing-approved-page-size", "the approved query declaration carries no page ceiling"
+            )
+        if not str(approved.get("pageEndSemantics") or "").strip():
+            raise SdmExecutionRefused(
+                "missing-approved-page-end", "the approved query declaration carries no page-end semantics"
+            )
+        return approved
+
+    def _compare_declarations(self, live: Mapping[str, Any], approved: Mapping[str, Any]) -> None:
+        """Refuse any same-version change between the live and approved declarations."""
+        import json
+
+        for key in sorted(set(live) | set(approved)):
+            left = json.dumps(live.get(key), ensure_ascii=False, sort_keys=True)
+            right = json.dumps(approved.get(key), ensure_ascii=False, sort_keys=True)
+            if left != right:
+                raise SdmExecutionRefused(
+                    "protocol-declaration-drift",
+                    f"the live query declaration changed '{key}' at the same published version; "
+                    "the approved snapshot stays authoritative",
+                )
 
     def _parse_and_audit(
         self,

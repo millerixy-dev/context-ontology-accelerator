@@ -120,6 +120,7 @@ from .readiness import (
     resolve_source_binding,
 )
 from .registry import ConnectorBinding, ConnectorRegistry
+from .runtime_contract import RuntimeContractResolver
 from .sql_engine import LocalSqlEngine
 from .version_manifest import VersionManifest
 
@@ -929,6 +930,20 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         return str(record["fingerprint"]["release"])
 
     metadata_client = SdmApiClient(binding.endpoint, bearer=resolver.bearer_for(binding.metadata_credential_ref))
+    # EP7.1: one contract resolver for the primary and every companion model —
+    # console metadata reads go to each model's trusted viewId, and the
+    # approved query declaration is validated before the serve starts.
+    runtime_contracts = RuntimeContractResolver(
+        version_manifest=versions,
+        metadata_client=metadata_client,
+        namespace_id=config.namespace_id,
+        source_id=config.source_id,
+    )
+    for code in (config.model_code, *config.federation_models):
+        try:
+            runtime_contracts.contract(code)
+        except SdmExecutionRefused as error:
+            raise SqlServeConfigError(f"model {code!r} has no usable runtime contract: {error.reason}") from None
     companion_models: list[FederatedModel] = []
     approved_tables = [str(entry["table"])]
     seen_tables = {str(entry["table"])}
@@ -947,9 +962,6 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         seen_tables.add(table)
         approved_tables.append(table)
 
-        def read_companion_protocol(code: str = code) -> Any:
-            return metadata_client.api_protocol(code)
-
         def read_companion_release(code: str = code) -> str | None:
             record = coordinator.verify(config.namespace_id, config.source_id, code)
             return str(record["fingerprint"]["release"])
@@ -961,7 +973,7 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
             FederatedModel(
                 code=code,
                 manifest_entry=companion_entry,
-                protocol_reader=read_companion_protocol,
+                protocol_reader=runtime_contracts.protocol_reader(code),
                 activation_reader=read_companion_release,
                 candidate_reader=read_companion_candidate,
             )
@@ -975,7 +987,7 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         firewall=SQLFirewall(),
         binding=binding,
         manifest_entry=entry,
-        protocol_reader=lambda: metadata_client.api_protocol(config.model_code),
+        protocol_reader=runtime_contracts.protocol_reader(config.model_code),
         credential_resolver=resolver,
         snapshot_basis=config.snapshot_basis,
         page_reader_factory=lambda bearer: SdmQueryClient(binding.endpoint, bearer=bearer),

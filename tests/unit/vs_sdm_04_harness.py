@@ -285,6 +285,7 @@ def build_manifest_entry(endpoint: str) -> dict[str, Any]:
         "table": str(detail["logicalTable"]),
         "granularity": str(detail.get("granularity", "")),
         "hubField": str((detail.get("hub") or {}).get("field", "")),
+        "queryProtocol": protocol["apiProtocol"],
         "columns": [
             {"ordinal": field["ordinal"], "name": field["name"], "dataType": field["dataType"], "role": field["role"]}
             for field in fields

@@ -1,0 +1,14 @@
+{
+  "viewId": "S00017H",
+  "code": "item_material_requirement",
+  "publishedVersion": "v3",
+  "checksum": "sha256:d7b2ea8b654ebb3e129ecfffc19b557ddc86613456a485e969299ae42e398269",
+  "status": "PUBLISHED",
+  "apiProtocol": {
+    "queryPath": "/api/v1/semantic/item_material_requirement/query",
+    "defaultPageSize": 100,
+    "maxPageSize": 500,
+    "sortRequired": true,
+    "pageEndSemantics": "page-returned-rows"
+  }
+}

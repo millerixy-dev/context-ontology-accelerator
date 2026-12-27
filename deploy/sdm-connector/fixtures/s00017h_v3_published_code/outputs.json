@@ -1,0 +1,330 @@
+{
+  "viewId": "S00017H",
+  "code": "item_material_requirement",
+  "publishedVersion": "v3",
+  "checksum": "sha256:d7b2ea8b654ebb3e129ecfffc19b557ddc86613456a485e969299ae42e398269",
+  "exposedOnly": true,
+  "total": 40,
+  "fields": [
+    {
+      "ordinal": 0,
+      "name": "id",
+      "role": "attribute",
+      "dataType": "BIGINT",
+      "exposed": true,
+      "description": "事项材料要求主键标识"
+    },
+    {
+      "ordinal": 1,
+      "name": "materials_id",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "材料编号"
+    },
+    {
+      "ordinal": 2,
+      "name": "materials_name",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "材料名称"
+    },
+    {
+      "ordinal": 3,
+      "name": "materials_type",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "材料类型"
+    },
+    {
+      "ordinal": 4,
+      "name": "material_necessity",
+      "role": "attribute",
+      "dataType": "BOOLEAN",
+      "exposed": true,
+      "description": "材料必要性标识"
+    },
+    {
+      "ordinal": 5,
+      "name": "copy_cnt",
+      "role": "metric",
+      "dataType": "BIGINT",
+      "exposed": true,
+      "description": "复制数量度量"
+    },
+    {
+      "ordinal": 6,
+      "name": "requirement_qty",
+      "role": "attribute",
+      "dataType": "BIGINT",
+      "exposed": true,
+      "description": "需求量"
+    },
+    {
+      "ordinal": 7,
+      "name": "requirement_date",
+      "role": "attribute",
+      "dataType": "DATE",
+      "exposed": true,
+      "description": "需求日期"
+    },
+    {
+      "ordinal": 8,
+      "name": "effective_from",
+      "role": "attribute",
+      "dataType": "DATE",
+      "exposed": true,
+      "description": "生效日期"
+    },
+    {
+      "ordinal": 9,
+      "name": "page_format",
+      "role": "attribute",
+      "dataType": "DATE",
+      "exposed": true,
+      "description": "页面格式日期（声明 DATE；输出表达式按 JSON 字符串产出，执行期核对）"
+    },
+    {
+      "ordinal": 10,
+      "name": "is_active",
+      "role": "attribute",
+      "dataType": "BOOLEAN",
+      "exposed": true,
+      "description": "有效标识"
+    },
+    {
+      "ordinal": 11,
+      "name": "warehouse_code",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "仓库编码"
+    },
+    {
+      "ordinal": 12,
+      "name": "storage_location",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "储位编码"
+    },
+    {
+      "ordinal": 13,
+      "name": "inventory_status",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "库存状态"
+    },
+    {
+      "ordinal": 14,
+      "name": "supplier_code",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "供应商编码"
+    },
+    {
+      "ordinal": 15,
+      "name": "supplier_name",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "供应商名称"
+    },
+    {
+      "ordinal": 16,
+      "name": "purchase_order_no",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "采购单号"
+    },
+    {
+      "ordinal": 17,
+      "name": "plan_batch",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "计划批次"
+    },
+    {
+      "ordinal": 18,
+      "name": "batch_no",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "批次号"
+    },
+    {
+      "ordinal": 19,
+      "name": "lot_no",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "料批号"
+    },
+    {
+      "ordinal": 20,
+      "name": "demand_dept_code",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "需求部门编码"
+    },
+    {
+      "ordinal": 21,
+      "name": "demand_dept_name",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "需求部门名称"
+    },
+    {
+      "ordinal": 22,
+      "name": "usage_location",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "使用地点"
+    },
+    {
+      "ordinal": 23,
+      "name": "priority_level",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "优先级"
+    },
+    {
+      "ordinal": 24,
+      "name": "remark",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "备注"
+    },
+    {
+      "ordinal": 25,
+      "name": "created_by",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "创建人"
+    },
+    {
+      "ordinal": 26,
+      "name": "updated_by",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "更新人"
+    },
+    {
+      "ordinal": 27,
+      "name": "audit_status",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "审核状态"
+    },
+    {
+      "ordinal": 28,
+      "name": "flow_status",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "流程状态"
+    },
+    {
+      "ordinal": 29,
+      "name": "org_code",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "组织编码"
+    },
+    {
+      "ordinal": 30,
+      "name": "factory_code",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "工厂编码"
+    },
+    {
+      "ordinal": 31,
+      "name": "workshop_code",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "车间编码"
+    },
+    {
+      "ordinal": 32,
+      "name": "line_code",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "产线编码"
+    },
+    {
+      "ordinal": 33,
+      "name": "cost_center",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "成本中心"
+    },
+    {
+      "ordinal": 34,
+      "name": "source_system",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "来源系统"
+    },
+    {
+      "ordinal": 35,
+      "name": "data_version",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "数据版本"
+    },
+    {
+      "ordinal": 36,
+      "name": "replace_flag",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "替换标识"
+    },
+    {
+      "ordinal": 37,
+      "name": "adjust_reason",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "调整原因"
+    },
+    {
+      "ordinal": 38,
+      "name": "approve_by",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "审核人"
+    },
+    {
+      "ordinal": 39,
+      "name": "approve_status",
+      "role": "attribute",
+      "dataType": "VARCHAR",
+      "exposed": true,
+      "description": "审批状态"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "viewId": "S00017H",
+  "code": "item_material_requirement",
+  "publishedVersion": "v3",
+  "relations": {
+    "hub": {
+      "field": "id",
+      "label": "事项材料要求主键",
+      "evidence": "platform-declared",
+      "status": "DECLARED"
+    },
+    "outbound": [],
+    "inbound": [],
+    "evidence": []
+  },
+  "checksum": "sha256:d7b2ea8b654ebb3e129ecfffc19b557ddc86613456a485e969299ae42e398269"
+}

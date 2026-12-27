@@ -201,6 +201,7 @@ def build_companion_entry() -> dict[str, Any]:
         "table": COMPANION_TABLE,
         "granularity": "material-batch",
         "hubField": "materials_id",
+        "queryProtocol": companion_protocol()["apiProtocol"],
         "columns": [
             {"ordinal": ordinal, "name": name, "dataType": data_type, "role": "attribute"}
             for ordinal, (name, data_type) in enumerate(COMPANION_COLUMN_SPECS, start=1)

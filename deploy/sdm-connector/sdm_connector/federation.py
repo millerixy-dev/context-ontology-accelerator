@@ -414,18 +414,17 @@ class FederatedPlanPolicy:
         specs: list[ModelReadSpec] = []
         for participant in self._participants:
             manifest = participant.manifest_entry
-            protocol, order_keys = activations[participant.code]
-            api_protocol = protocol["apiProtocol"]
+            approved, order_keys = activations[participant.code]
             specs.append(
                 ModelReadSpec(
                     relation=str(manifest["table"]),
                     model_code=str(manifest["code"]),
                     published_version=str(manifest["publishedVersion"]),
                     checksum=str(manifest.get("checksum", "")),
-                    query_path=str(api_protocol["queryPath"]),
+                    query_path=str(approved["queryPath"]),
                     sort=",".join(f"{column}:asc" for column in order_keys),
                     order_keys=order_keys,
-                    page_size=int(api_protocol["maxPageSize"]),
+                    page_size=int(approved["maxPageSize"]),
                     snapshot_basis=context.snapshot_basis,
                     referenced_columns=referenced[participant.code],
                     declared_columns=tuple(participant.policy.declared_columns()),
