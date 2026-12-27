@@ -16,13 +16,18 @@ The policy returns the same :class:`ApprovedPlan` the EP4 policy returns, with
 one read spec per participant; the executor, the native strategy loop and the
 MCP tool surface stay untouched. Any participant failure, revocation, drift or
 overrun cancels the whole request — partial results are never delivered.
+
+EP10.1 (VS-SDM-10): participants are resolved per plan. The policy is seeded
+with the primary the dispatch verified and binds a companion only when the
+statement names its table, so a model that is not ready blocks only the plans
+that reference it — never the primary's single-table path.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from sdm_connector.execution_backend import freeze_logical_plan
 from sdm_connector.query_executor import (
@@ -162,36 +167,143 @@ class JoinValidator:
         )
 
 
-class FederatedPlanPolicy:
-    """Decorator plan policy: single-table delegates, multi-table federates.
+class CompanionModel(Protocol):
+    """The assembly-level facts of one companion model (EP10.1).
 
-    Built by the assembly when the deployment enables multi-model queries,
-    holding one :class:`SingleModelPolicy` per participant. A single-table
-    statement replays the primary policy byte-identically — permissions,
-    budget and refusal semantics are the default path's. A multi-table
-    statement is approved as one plan: every participant's activation is
-    verified, the join structure and its approved relation are validated, and
-    every referenced column is checked against its own model's approved
-    columns before the plan freezes.
+    Nothing here is a per-request fact: a readiness record, a scope and a
+    proof are bound only when a plan names the model.
+    """
+
+    @property
+    def code(self) -> str:
+        """The model code."""
+        ...
+
+    @property
+    def manifest_entry(self) -> Mapping[str, Any]:
+        """The published manifest entry."""
+        ...
+
+    @property
+    def protocol_reader(self) -> Callable[[], Any]:
+        """The live api-protocol reader."""
+        ...
+
+    @property
+    def activation_reader(self) -> Callable[[], str | None]:
+        """The active release reader."""
+        ...
+
+    @property
+    def candidate_reader(self) -> Callable[[], Any]:
+        """The approved binding candidate reader."""
+        ...
+
+
+def approved_columns_of(record: Mapping[str, Any]) -> frozenset[str]:
+    """The approval projection of one readiness record the dispatch verified."""
+    return frozenset(str(column) for column in record["fingerprint"]["approvedColumns"])
+
+
+class ParticipantResolver:
+    """EP10.1/EP10.2 — binds the participants one plan actually references.
+
+    Seeded with the primary participant the dispatch verified at entry. A
+    companion is bound only when a plan names its table: its readiness record
+    is re-verified through ``record_of`` and its policy, scope and proof bound
+    through ``bind`` — either hook refusing cancels the whole plan before any
+    read. Nothing is cached across plans: a corrected plan re-resolves every
+    participant it names, so a model withdrawn between two attempts of the
+    same request is caught (EP10.3).
     """
 
     def __init__(
         self,
         *,
         primary: FederatedParticipant,
-        companions: tuple[FederatedParticipant, ...],
-        approved_of: Mapping[str, frozenset[str]],
-        candidate_readers: Mapping[str, Callable[[], Any]],
-        binding: ConnectorBinding,
-        scopes_of: Mapping[str, ModelScopeEvidence],
+        primary_record: Mapping[str, Any],
+        primary_scope: ModelScopeEvidence,
+        primary_proof: Any,
+        companions: tuple[CompanionModel, ...],
+        record_of: Callable[[str], Mapping[str, Any]],
+        bind: Callable[[CompanionModel, Mapping[str, Any]], tuple[FederatedParticipant, ModelScopeEvidence, Any]],
+        primary_candidate_reader: Callable[[], Any],
     ) -> None:
-        """Bind the participants, their approved columns, their approval evidence and their scope evidence."""
+        """Seed the primary's verified facts; companions stay unbound until a plan names them."""
         self._primary = primary
-        self._participants = (primary, *companions)
-        self._approved_of = dict(approved_of)
-        self._candidate_readers = dict(candidate_readers)
+        self._participants: dict[str, FederatedParticipant] = {primary.code: primary}
+        self._approved: dict[str, frozenset[str]] = {primary.code: approved_columns_of(primary_record)}
+        self._scopes: dict[str, ModelScopeEvidence] = {primary.code: primary_scope}
+        self._proofs: dict[str, Any] = {primary.code: primary_proof}
+        self._candidate_readers: dict[str, Callable[[], Any]] = {primary.code: primary_candidate_reader}
+        self._companions: dict[str, CompanionModel] = {
+            str(model.manifest_entry["table"]).lower(): model for model in companions
+        }
+        self._record_of = record_of
+        self._bind = bind
+
+    def resolve(self, tree: Any) -> tuple[FederatedParticipant, ...]:
+        """Bind the participants the statement's tables name; a named companion is bound now."""
+        from sqlglot import exp
+
+        participants = [self._primary]
+        primary_table = str(self._primary.manifest_entry["table"]).lower()
+        for table in sorted({node.name.lower() for node in tree.find_all(exp.Table)}):
+            model = self._companions.get(table)
+            if model is None or table == primary_table:
+                continue
+            record = self._record_of(model.code)
+            participant, scope, proof = self._bind(model, record)
+            self._participants[participant.code] = participant
+            self._approved[participant.code] = approved_columns_of(record)
+            self._scopes[participant.code] = scope
+            self._proofs[participant.code] = proof
+            self._candidate_readers[participant.code] = model.candidate_reader
+            participants.append(participant)
+        return tuple(participants)
+
+    def approved_of(self, code: str) -> frozenset[str]:
+        """The approval projection bound for one participant."""
+        return self._approved[code]
+
+    def require_scope(self, code: str) -> ModelScopeEvidence:
+        """The participant's bound scope evidence; an unbound model is a refusal."""
+        scope = self._scopes.get(code)
+        if scope is None:
+            raise SdmExecutionRefused(
+                "scope-evidence-missing", f"model '{code}' carries no resolved scope evidence for this request"
+            )
+        return scope
+
+    def candidate_reader(self, code: str) -> Callable[[], Any]:
+        """The approval-evidence reader bound for one participant."""
+        return self._candidate_readers[code]
+
+    def verify_scope_path(self, code: str, path: str) -> None:
+        """The per-model path proof against the proof bound for this participant."""
+        verify_scope_path(self._proofs, code, path)
+
+
+class FederatedPlanPolicy:
+    """Decorator plan policy: single-table delegates, multi-table federates.
+
+    Built per request when the deployment enables multi-model queries. A
+    single-table statement replays the primary policy byte-identically —
+    permissions, budget and refusal semantics are the default path's, and no
+    companion is consulted. A multi-table statement is approved as one plan
+    over the participants the statement names (EP10.1): every participant's
+    activation is verified, the join structure and its approved relation are
+    validated, and every referenced column is checked against its own model's
+    approved columns before the plan freezes.
+    """
+
+    def __init__(
+        self, *, primary: FederatedParticipant, resolver: ParticipantResolver, binding: ConnectorBinding
+    ) -> None:
+        """Bind the primary, the on-demand participant resolver and the trusted binding."""
+        self._primary = primary
+        self._resolver = resolver
         self._binding = binding
-        self._scopes_of = dict(scopes_of)
 
     def approve(
         self,
@@ -236,22 +348,24 @@ class FederatedPlanPolicy:
         max_rows: int,
         context: TrustedQueryContext,
     ) -> ApprovedPlan:
-        """Verify every participant, the join and the column grants, then freeze."""
+        """Verify every participant the statement names, the join and the column grants, then freeze."""
         from sqlglot import exp
 
-        participants_by_table, activations = self._check_shared_scope(context)
+        participants = self._resolver.resolve(tree)
+        participants_by_table, activations = self._check_shared_scope(context, participants)
         path = execution_path(tree)
-        for participant in self._participants:
-            verify_scope_path(context.scope_proofs, participant.code, path)
+        for participant in participants:
+            self._resolver.verify_scope_path(participant.code, path)
         self._check_statement_tables(tree, participants_by_table)
         foreign_keys = {
-            table: _declared_foreign_keys(self._candidate_readers[participant.code])
-            for participant in self._participants
-            for table in (str(participant.manifest_entry["table"]).lower(),)
+            str(participant.manifest_entry["table"]).lower(): _declared_foreign_keys(
+                self._resolver.candidate_reader(participant.code)
+            )
+            for participant in participants
         }
         validator = JoinValidator(foreign_keys_of=foreign_keys)
         validator.verify(tree)
-        referenced = self._check_join_columns(tree, participants_by_table)
+        referenced = self._check_join_columns(tree, participants_by_table, participants)
         if not any(referenced.values()):
             raise SdmExecutionRefused("no-columns", "the statement references no readable column")
         _bind_placeholders(tree, params)
@@ -264,18 +378,18 @@ class FederatedPlanPolicy:
             params=params,
             column_map={table: referenced[code] for table, code in participants_by_table.items()},
             approval={
-                participant.code: self._candidate_readers[participant.code]() or {}
-                for participant in self._participants
+                participant.code: self._resolver.candidate_reader(participant.code)() or {}
+                for participant in participants
             },
         )
         final_statement = tree.sql(dialect="postgres")
         self._finalize(final_statement, referenced, participants_by_table)
-        return self._plan(final_statement, referenced, max_rows, context, activations, logical)
+        return self._plan(final_statement, referenced, max_rows, context, activations, participants, logical)
 
     def _check_shared_scope(
-        self, context: TrustedQueryContext
+        self, context: TrustedQueryContext, participants: tuple[FederatedParticipant, ...]
     ) -> tuple[dict[str, str], dict[str, tuple[dict[str, Any], tuple[str, ...]]]]:
-        """The shared context, then every participant's activation; zero reads on refusal.
+        """The shared context, then every resolved participant's activation; zero reads on refusal.
 
         Returns each participant's logical table name by table, plus the live
         protocol and approved order keys per participant code.
@@ -300,15 +414,11 @@ class FederatedPlanPolicy:
             )
         participants_by_table: dict[str, str] = {}
         activations: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {}
-        for participant in self._participants:
+        for participant in participants:
             code = participant.code
-            if not self._approved_of.get(code):
+            if not self._resolver.approved_of(code):
                 raise SdmExecutionRefused("no-authorized-columns", f"model '{code}' carries no approved columns")
-            scope = self._scopes_of.get(code)
-            if scope is None:
-                raise SdmExecutionRefused(
-                    "scope-evidence-missing", f"model '{code}' carries no resolved scope evidence for this request"
-                )
+            scope = self._resolver.require_scope(code)
             public = frozenset(str(column["name"]) for column in participant.manifest_entry.get("columns", []))
             if not scope.credential_scope_columns <= public:
                 raise SdmExecutionRefused(
@@ -350,6 +460,7 @@ class FederatedPlanPolicy:
         self,
         tree: Any,
         participants_by_table: Mapping[str, str],
+        participants: tuple[FederatedParticipant, ...],
     ) -> dict[str, frozenset[str]]:
         """Every referenced column must sit inside its own model's proven scopes.
 
@@ -357,19 +468,22 @@ class FederatedPlanPolicy:
         model's subject grant and published contract; the credential check
         then requires the source to actually return every referenced column.
         One evidence record per model — a column name shared by two models
-        authorizes nothing across them. Returns the referenced column set per
-        participant code. A bare star reads beyond any per-model contract in a
-        joined plan and is refused.
+        authorizes nothing across them, and a column published only by a model
+        the statement does not name authorizes nothing either. Returns the
+        referenced column set per participant code. A bare star reads beyond
+        any per-model contract in a joined plan and is refused.
         """
         from sqlglot import exp
 
-        manifests = {participant.code: participant.manifest_entry for participant in self._participants}
+        manifests = {participant.code: participant.manifest_entry for participant in participants}
         public = {
             code: frozenset(str(column["name"]) for column in manifest.get("columns", []))
             for code, manifest in manifests.items()
         }
         grant = {
-            code: self._approved_of[code] & public[code] & self._scopes_of[code].authorized_columns
+            code: self._resolver.approved_of(code)
+            & public[code]
+            & self._resolver.require_scope(code).authorized_columns
             for code in manifests
         }
         output_aliases = {alias.alias for alias in tree.find_all(exp.Alias)}
@@ -406,7 +520,7 @@ class FederatedPlanPolicy:
                 raise SdmExecutionRefused(
                     "column-not-authorized", f"column '{column.name}' is not in the caller's grant"
                 )
-            if column.name not in self._scopes_of[code].credential_scope_columns:
+            if column.name not in self._resolver.require_scope(code).credential_scope_columns:
                 raise SdmExecutionRefused(
                     "column-outside-credential-scope",
                     f"column '{column.name}' is outside model '{code}'s query credential's scope; "
@@ -460,11 +574,12 @@ class FederatedPlanPolicy:
         max_rows: int,
         context: TrustedQueryContext,
         activations: Mapping[str, tuple[dict[str, Any], tuple[str, ...]]],
+        participants: tuple[FederatedParticipant, ...],
         logical: Any = None,
     ) -> ApprovedPlan:
-        """Freeze the unified plan: top-level primary facts, one spec per participant."""
+        """Freeze the unified plan: top-level primary facts, one spec per resolved participant."""
         specs: list[ModelReadSpec] = []
-        for participant in self._participants:
+        for participant in participants:
             manifest = participant.manifest_entry
             approved, order_keys = activations[participant.code]
             specs.append(

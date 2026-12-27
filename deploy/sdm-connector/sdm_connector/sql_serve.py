@@ -106,7 +106,7 @@ from .api_client import SdmApiClient
 from .binding_manifest import BindingManifest
 from .credentials import CredentialResolutionError, SdmCredentialResolver
 from .execution_backend import DATAFUSION_BACKEND_NAME, resolve_execution_backend_factory
-from .federation import FederatedParticipant, FederatedPlanPolicy
+from .federation import FederatedParticipant, FederatedPlanPolicy, ParticipantResolver
 from .query_credentials import (
     AUTH_MODES,
     BEARER_AUTH_MODE,
@@ -166,15 +166,19 @@ class RequestTrust:
     ``bearer_header`` is the exact Authorization header admission validated —
     the executor's authorization probe re-runs admission against it.
     ``record`` is the readiness record the dispatch verified for the primary
-    model; ``records`` carries one record per federated participant (EP6),
-    primary first in ``model_codes``. The adapter reads the approved columns
-    from each record's fingerprint instead of freezing an assembly-time copy
-    that a later re-activation would silently outdate.
+    model; ``records`` carries one record per federated participant bound so
+    far (EP10.1), the primary first. ``verify_participant`` re-verifies one
+    companion on demand — readiness, acceptance version and release evidence
+    — and records it, so the pre-delivery recheck covers exactly the
+    participants the approved plan bound. The adapter reads the approved
+    columns from each record's fingerprint instead of freezing an
+    assembly-time copy that a later re-activation would silently outdate.
     """
 
     bearer_header: str
     record: dict[str, Any] | None = None
     records: dict[str, dict[str, Any]] | None = None
+    verify_participant: Callable[[str], dict[str, Any]] | None = None
 
 
 _REQUEST_TRUST: ContextVar[RequestTrust | None] = ContextVar("sdm_sql_request_trust", default=None)
@@ -503,6 +507,10 @@ class SdmSqlStrategy:
         # equivalence or an over-broad credential refuses here, before any
         # executor — and therefore before any business read — exists.
         scopes, resolver = self._scope_evidence(user_id, namespace, records)
+        # EP10.3 — the pins and proofs grow as the federated policy binds a
+        # companion, so every later probe and path check covers it too.
+        proofs = dict(resolver.issue_proofs(scopes))
+        pins = {code: self._scope_pin(user_id, namespace, scope) for code, scope in scopes.items()}
 
         if self._federation is None:
             scope = scopes[str(trust.record["code"])]
@@ -515,7 +523,9 @@ class SdmSqlStrategy:
                 activation_reader=self._activation_reader,
             )
         else:
-            policy, authorized, credential_scope = self._federated_policy(records, scopes)
+            policy, authorized, credential_scope = self._federated_policy(
+                records, scopes, proofs, pins, user_id, namespace, trust
+            )
 
         executor = SdmQueryExecutor(
             context=TrustedQueryContext(
@@ -526,11 +536,11 @@ class SdmSqlStrategy:
                 credential_scope_columns=credential_scope,
                 query_bearer=query_bearer,
                 snapshot_basis=self._snapshot_basis,
-                authorization_probe=self._request_probe(user_id, trust.bearer_header, namespace, resolver, scopes),
+                authorization_probe=self._request_probe(user_id, trust.bearer_header, namespace, resolver, pins),
                 # EP8.4 — per-model path proofs derived from the same resolved
                 # evidence: a grant that permits SQL computation only issues a
                 # proof whose detail path refuses before any plan executes.
-                scope_proofs=resolver.issue_proofs(scopes),
+                scope_proofs=proofs,
                 budget=RequestBudget(wall_clock_seconds=self._budget_seconds(context)),
             ),
             policy=policy,
@@ -581,39 +591,41 @@ class SdmSqlStrategy:
             logger.warning("sdm_sql_scope_refused", extra={"reason": error.reason})
             raise AccessDeniedError(error.reason) from None
 
+    def _scope_pin(self, user_id: str, namespace: str, scope: ModelScopeEvidence) -> RequestScopePin:
+        """The EP8.3 pin of one model's resolved scope, re-proved at every probe."""
+        return RequestScopePin(
+            subject=user_id,
+            namespace_id=namespace,
+            model_code=scope.model_code,
+            credential_ref=self._binding.query_credential_ref,
+            authorized_columns=scope.authorized_columns,
+            credential_scope_columns=scope.credential_scope_columns,
+            authorization_version=scope.subject_version,
+            credential_version=scope.credential_version,
+            row_policy_ref=scope.row_policy_ref,
+            detail_fetch_allowed=scope.detail_fetch_allowed,
+        )
+
     def _request_probe(
         self,
         user_id: str,
         bearer_header: str,
         namespace: str,
         resolver: ScopeResolver,
-        scopes: Mapping[str, ModelScopeEvidence],
+        pins: dict[str, RequestScopePin],
     ) -> Callable[[], None]:
-        """The EP8.3 probe: the deployment's admission re-check plus the scope pin.
+        """The EP8.3 probe: the deployment's admission re-check plus the scope pins.
 
         The composed probe keeps the existing admission re-verification and,
         at every stage the executor probes (first read, each page turn,
-        before delivery), re-proves the request's scope pin against freshly
+        before delivery), re-proves the request's scope pins against freshly
         re-read evidence. A withdrawal, expiry, version switch or narrowing
         below what the plan was approved to read terminates the request with
-        the native revocation mapping.
+        the native revocation mapping. ``pins`` is the request's live pin set:
+        a companion the federated policy binds (EP10.1) joins it, so the
+        frozen participant set is what later probes re-check (EP10.3).
         """
         admission = self._probe_factory(bearer_header, namespace)
-        pins = {
-            code: RequestScopePin(
-                subject=user_id,
-                namespace_id=namespace,
-                model_code=scope.model_code,
-                credential_ref=self._binding.query_credential_ref,
-                authorized_columns=scope.authorized_columns,
-                credential_scope_columns=scope.credential_scope_columns,
-                authorization_version=scope.subject_version,
-                credential_version=scope.credential_version,
-                row_policy_ref=scope.row_policy_ref,
-                detail_fetch_allowed=scope.detail_fetch_allowed,
-            )
-            for code, scope in scopes.items()
-        }
 
         def probe() -> None:
             admission()
@@ -625,22 +637,30 @@ class SdmSqlStrategy:
         self,
         records: Mapping[str, dict[str, Any]],
         scopes: Mapping[str, ModelScopeEvidence],
+        proofs: dict[str, Any],
+        pins: dict[str, RequestScopePin],
+        user_id: str,
+        namespace: str,
+        trust: RequestTrust,
     ) -> tuple[FederatedPlanPolicy, frozenset[str], frozenset[str]]:
-        """The federated plan policy over every verified participant record.
+        """The federated plan policy seeded with the primary only (EP10.1).
 
         Each participant's SingleModelPolicy re-runs its own approval chain,
         live protocol and order-key checks; the join structure, its approved
         relation and the per-model scope evidence are the federated policy's
-        checks. The request context carries the union of the per-model proven
-        scopes — it feeds only the shared context checks, while every
+        checks. A companion is bound on demand when a plan names it: its
+        readiness record comes from the dispatch's participant hook and its
+        scope evidence from the request's independent resolver, never from an
+        assembly-time copy. The request context carries only the primary's
+        proven scopes — they feed the shared context checks, while every
         per-model authorization uses that model's own evidence record; the
         bare-name union never authorizes a column across models.
         """
         assert self._federation is not None
+        scope_resolver = self._scope_resolver
+        if scope_resolver is None or trust.verify_participant is None:
+            raise RuntimeError("the federated strategy is missing its scope resolver or participant hook")
         primary_code = str(self._manifest["code"])
-        approved_of: dict[str, frozenset[str]] = {}
-        for code, record in records.items():
-            approved_of[code] = frozenset(str(column) for column in record["fingerprint"]["approvedColumns"])
         primary = FederatedParticipant(
             code=primary_code,
             manifest_entry=self._manifest,
@@ -652,37 +672,47 @@ class SdmSqlStrategy:
                 activation_reader=self._activation_reader,
             ),
         )
-        companions = tuple(
-            FederatedParticipant(
-                code=model.code,
-                manifest_entry=model.manifest_entry,
+
+        def bind(model: Any, record: Mapping[str, Any]) -> tuple[FederatedParticipant, ModelScopeEvidence, Any]:
+            code = str(model.code)
+            approvals = {code: frozenset(str(column) for column in record["fingerprint"]["approvedColumns"])}
+            try:
+                bound = scope_resolver.resolve(user_id, namespace, approvals)
+            except SdmExecutionRefused as error:
+                logger.warning("sdm_sql_scope_refused", extra={"reason": error.reason})
+                raise
+            scope = bound[code]
+            proofs.update(scope_resolver.issue_proofs(bound))
+            pins[code] = self._scope_pin(user_id, namespace, scope)
+            manifest_entry = dict(model.manifest_entry)
+            participant = FederatedParticipant(
+                code=code,
+                manifest_entry=manifest_entry,
                 policy=SingleModelPolicy(
                     binding=self._binding,
-                    manifest_entry=model.manifest_entry,
+                    manifest_entry=manifest_entry,
                     protocol_reader=model.protocol_reader,
-                    binding_candidate=_candidate_from_record(records[model.code]),
+                    binding_candidate=_candidate_from_record(dict(record)),
                     activation_reader=model.activation_reader,
                 ),
             )
-            for model in self._federation.companions
+            return participant, scope, proofs[code]
+
+        resolver = ParticipantResolver(
+            primary=primary,
+            primary_record=records[primary_code],
+            primary_scope=scopes[primary_code],
+            primary_proof=proofs[primary_code],
+            companions=self._federation.companions,
+            record_of=trust.verify_participant,
+            bind=bind,
+            primary_candidate_reader=self._federation.primary_candidate_reader,
         )
-        candidate_readers = {
-            primary_code: self._federation.primary_candidate_reader,
-            **{model.code: model.candidate_reader for model in self._federation.companions},
-        }
-        union_authorized = frozenset().union(*(scopes[code].authorized_columns for code in approved_of))
-        union_credential = frozenset().union(*(scopes[code].credential_scope_columns for code in approved_of))
+        primary_scope = scopes[primary_code]
         return (
-            FederatedPlanPolicy(
-                primary=primary,
-                companions=companions,
-                approved_of=approved_of,
-                candidate_readers=candidate_readers,
-                binding=self._binding,
-                scopes_of=scopes,
-            ),
-            union_authorized,
-            union_credential,
+            FederatedPlanPolicy(primary=primary, resolver=resolver, binding=self._binding),
+            primary_scope.authorized_columns,
+            primary_scope.credential_scope_columns,
         )
 
     def _budget_seconds(self, context: Any) -> float:
@@ -779,35 +809,43 @@ class SqlServeApp(LocalQueryServeApp):
             ) from None
 
         namespace = payload["namespace"]
-        records: dict[str, dict[str, Any]] = {}
-        try:
-            for code in self._model_codes:
-                records[code] = self._coordinator.verify(namespace, self._source_id, code)
-        except ReadinessUnavailable as error:
-            logger.warning("sdm_sql_readiness_refused", extra={"reason": error.reason})
-            raise _DispatchError(
-                _STAGE_READINESS,
-                "not_ready",
-                DataSourceUnavailableError("The data source is not ready for queries.").to_dict(request_id),
-            ) from None
+        # EP10.1 — entry verifies the primary only. A companion's readiness,
+        # acceptance version and release evidence are verified on demand when
+        # a plan names it, so a companion that is not ready never blocks the
+        # primary's single-table path.
+        records: dict[str, dict[str, Any]] = {self._model_codes[0]: self._verify_readiness(namespace, request_id)}
         if self._acceptance_candidate_version:
-            for code in self._model_codes:
-                if str(records[code].get("publishedVersion", "")) != self._acceptance_candidate_version:
-                    logger.warning("sdm_sql_acceptance_refused", extra={"reason": "acceptance-version"})
-                    raise _DispatchError(
-                        _STAGE_DISPATCH,
-                        "AccessDeniedError",
-                        AccessDeniedError("The acceptance entry is bound to another model version.").to_dict(
-                            request_id
-                        ),
-                    ) from None
+            self._verify_acceptance_version(records[self._model_codes[0]], request_id)
         self._verify_release_evidence(namespace, records, request_id, "sdm_sql_release_refused")
+
+        def verify_participant(code: str) -> dict[str, Any]:
+            """Verify one companion the plan names; its refusal cancels the whole plan.
+
+            The refusal rides the executor's controlled failure (never a
+            dispatch-stage body): the plan is already past the entry gates.
+            """
+            record = self._verify_participant_readiness(namespace, code)
+            if self._acceptance_candidate_version and not self._at_acceptance_version(record):
+                logger.warning("sdm_sql_acceptance_refused", extra={"reason": "participant-version"})
+                raise SdmExecutionRefused("participant-version", f"model '{code}' is not at the acceptance version")
+            if self._release_gate is not None:
+                try:
+                    self._release_gate.verify(namespace, self._source_id, code, record)
+                except ReleaseEvidenceUnavailable as error:
+                    logger.warning("sdm_sql_release_refused", extra={"reason": error.reason})
+                    raise SdmExecutionRefused(
+                        "participant-release-evidence", f"model '{code}' has no valid release evidence"
+                    ) from None
+            records[code] = record
+            return record
+
         stashed = _REQUEST_TRUST.get()
         _REQUEST_TRUST.set(
             RequestTrust(
                 bearer_header=stashed.bearer_header if stashed else "",
                 record=records[self._model_codes[0]],
                 records=records,
+                verify_participant=verify_participant,
             )
         )
 
@@ -855,10 +893,11 @@ class SqlServeApp(LocalQueryServeApp):
             ) from None
 
         # Pre-delivery recheck: drift after the read stops the delivery, even
-        # though the rows are already computed. Every participant's record
-        # must still verify — one drifted model stops the whole delivery.
+        # though the rows are already computed. Every participant the approved
+        # plan bound — the primary and the companions it resolved — must still
+        # verify; one drifted model stops the whole delivery.
         try:
-            for code in self._model_codes:
+            for code in records:
                 records[code] = self._coordinator.verify(namespace, self._source_id, code)
         except ReadinessUnavailable as error:
             logger.warning("sdm_sql_delivery_refused", extra={"reason": error.reason})
@@ -870,10 +909,43 @@ class SqlServeApp(LocalQueryServeApp):
         self._verify_release_evidence(namespace, records, request_id, "sdm_sql_release_delivery_refused")
         return response.model_dump(by_alias=True, exclude_none=True, mode="json")
 
+    def _verify_readiness(self, namespace: str, request_id: str) -> dict[str, Any]:
+        """The primary model's readiness record at entry, or the controlled not-ready body."""
+        try:
+            return self._coordinator.verify(namespace, self._source_id, self._model_codes[0])
+        except ReadinessUnavailable as error:
+            logger.warning("sdm_sql_readiness_refused", extra={"reason": error.reason})
+            raise _DispatchError(
+                _STAGE_READINESS,
+                "not_ready",
+                DataSourceUnavailableError("The data source is not ready for queries.").to_dict(request_id),
+            ) from None
+
+    def _verify_participant_readiness(self, namespace: str, code: str) -> dict[str, Any]:
+        """A companion's readiness record; an unready participant fails the whole plan (EP10.1)."""
+        try:
+            return self._coordinator.verify(namespace, self._source_id, code)
+        except ReadinessUnavailable as error:
+            logger.warning("sdm_sql_participant_refused", extra={"reason": error.reason})
+            raise SdmExecutionFailed("participant-not-ready", f"model '{code}' is not ready for queries") from None
+
+    def _at_acceptance_version(self, record: Mapping[str, Any]) -> bool:
+        return str(record.get("publishedVersion", "")) == self._acceptance_candidate_version
+
+    def _verify_acceptance_version(self, record: Mapping[str, Any], request_id: str) -> None:
+        """EP9.2 — a record must still carry the acceptance entry's candidate version."""
+        if not self._at_acceptance_version(record):
+            logger.warning("sdm_sql_acceptance_refused", extra={"reason": "acceptance-version"})
+            raise _DispatchError(
+                _STAGE_DISPATCH,
+                "AccessDeniedError",
+                AccessDeniedError("The acceptance entry is bound to another model version.").to_dict(request_id),
+            ) from None
+
     def _verify_release_evidence(
         self, namespace: str, records: Mapping[str, dict[str, Any]], request_id: str, warning: str
     ) -> None:
-        """The EP9.2 gate: real-comparison evidence must still cover every model.
+        """The EP9.2 gate: real-comparison evidence must still cover every bound model.
 
         The store re-reads its file per call, so a withdrawal lands on the
         next check without a restart; missing, superseded, expired or
@@ -882,7 +954,7 @@ class SqlServeApp(LocalQueryServeApp):
         if self._release_gate is None:
             return
         try:
-            for code in self._model_codes:
+            for code in records:
                 self._release_gate.verify(namespace, self._source_id, code, records[code])
         except ReleaseEvidenceUnavailable as error:
             logger.warning(warning, extra={"reason": error.reason})

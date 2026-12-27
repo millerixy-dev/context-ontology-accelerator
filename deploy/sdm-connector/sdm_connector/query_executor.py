@@ -844,7 +844,7 @@ class SdmQueryExecutor:
                         budget=self._context.budget,
                         deadline=deadline,
                         max_full_rows=self._max_full_rows,
-                        schema_scope=self._context.credential_scope_columns,
+                        schema_scope=plan.referenced_columns,
                         probe=self._probe,
                     ),
                 )
@@ -978,7 +978,7 @@ class SdmQueryExecutor:
             statement=plan.statement,
             limit_rows=plan.max_rows + 1,
             deadline=deadline,
-            schema_scope=self._context.credential_scope_columns,
+            schema_scope=plan.referenced_columns,
         )
 
 
@@ -1119,7 +1119,9 @@ def _schema_columns(spec: ModelReadSpec, row_keys: set[str] | None, scope: froze
 
     With rows, the schema is the model's manifest columns the rowset
     actually carries, in published ordinal order. Without rows (an empty
-    rowset) the declared credential scope keeps the column structure.
+    rowset) the frozen plan's referenced columns keep the column structure:
+    they are exactly what the engine still needs to compile, and they never
+    reach beyond what the plan was approved to read.
     """
     if row_keys is None:
         return [(name, data_type) for name, data_type in spec.declared_columns if name in scope]

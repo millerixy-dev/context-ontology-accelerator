@@ -101,7 +101,10 @@ class TestPreparePhase:
         assert isinstance(execution.deadline, float) and execution.deadline > 0.0
         assert callable(execution.probe) and execution.reader is not None  # one bound page reader
         assert execution.max_full_rows == 50_000  # the executor's configured full-read cap
-        assert execution.schema_scope == AUTHORIZED_SCOPE  # the credential scope, not the grants
+        # VS-SDM-10: the frozen plan's referenced columns — what an empty rowset
+        # still needs to compile — and never wider than the credential scope.
+        assert execution.schema_scope == plan.referenced_columns == {"materials_name", "copy_cnt", "id"}
+        assert execution.schema_scope <= AUTHORIZED_SCOPE
         await execution.probe("context-check")  # the probe re-checks authorization when called
         assert not isinstance(execution, TrustedQueryContext)
         names = {entry.name for entry in fields(execution)}

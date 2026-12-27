@@ -178,7 +178,8 @@ class TestFederatedPlan:
         assert no_reads(stack)
         loopback.close()
 
-    async def test_not_activated_companion_refuses_at_dispatch(self, tmp_path) -> None:
+    async def test_not_activated_companion_refuses_the_plan_before_reads(self, tmp_path) -> None:
+        """未激活伴生模型：引用它的联合计划在读取前整体拒绝（VS-SDM-10 后由计划解析拒绝，而非入口）。"""
         loopback = QueryFixtureServer()
         loopback.httpd.rows = build_rowset(2)
         trust = FederationTrust(tmp_path, loopback.endpoint)
@@ -187,8 +188,9 @@ class TestFederatedPlan:
         body = refusal_body(await post_invoke(stack, sql_payload()))
         assert body["statusCode"] == 502
         assert body["error"] == "DataSourceUnavailableError"
-        assert stage_outcomes(stack) == [("error", "readiness")]
+        assert stage_outcomes(stack) == [("error", "dispatch")]
         assert no_reads(stack)
+        assert stack.session_factory.sessions == []
         loopback.close()
 
     async def test_single_table_replay_matches_the_federation_off_stack(self, tmp_path) -> None:
