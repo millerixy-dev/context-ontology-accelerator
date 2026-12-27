@@ -380,9 +380,18 @@ def make_named_executor(
 
 
 def write_named_trust_files(
-    tmp_path: Path, endpoint: str, entry: dict[str, Any], *, approved: tuple[str, ...]
+    tmp_path: Path,
+    endpoint: str,
+    entry: dict[str, Any],
+    *,
+    approved: tuple[str, ...],
+    companion_entry: dict[str, Any] | None = None,
 ) -> dict[str, Path]:
-    """The registry, version manifest and binding manifest one startup needs."""
+    """The registry, version manifest and binding manifest one startup needs.
+
+    With ``companion_entry``, both models are recorded — the EP6 federated
+    assembly needs each model's discovered contract and approved candidate.
+    """
     from sdm_connector.binding_manifest import BindingManifest
     from vs_sdm_05_harness import build_candidate
 
@@ -411,6 +420,11 @@ def write_named_trust_files(
     versions.record(entry)
     bindings = BindingManifest(tmp_path / "binding-manifest.json")
     bindings.record_candidate(build_candidate(entry, approved=approved))
+    if companion_entry is not None:
+        from vs_sdm_06_harness import build_companion_candidate
+
+        versions.record(companion_entry)
+        bindings.record_candidate(build_companion_candidate(companion_entry))
     return {
         "registry": registry_path,
         "versions": tmp_path / "version-manifest.json",
@@ -419,7 +433,13 @@ def write_named_trust_files(
     }
 
 
-def write_named_serve_config(tmp_path: Path, paths: dict[str, Path], *, query_auth_mode: str | None = None) -> Path:
+def write_named_serve_config(
+    tmp_path: Path,
+    paths: dict[str, Path],
+    *,
+    query_auth_mode: str | None = None,
+    federation_models: tuple[str, ...] = (),
+) -> Path:
     """The serve configuration file over the named-code trust files."""
     config: dict[str, Any] = {
         "namespaceId": NS,
@@ -433,6 +453,8 @@ def write_named_serve_config(tmp_path: Path, paths: dict[str, Path], *, query_au
     }
     if query_auth_mode is not None:
         config["queryAuthMode"] = query_auth_mode
+    if federation_models:
+        config["federationModels"] = list(federation_models)
     config_path = tmp_path / "serve-config.json"
     config_path.write_text(json.dumps(config), encoding="utf-8")
     return config_path
@@ -486,3 +508,46 @@ def stub_serve_admission(monkeypatch: Any) -> None:
         return StubValidator(), StubIdentityProvider
 
     monkeypatch.setattr(sql_serve_module, "build_http_identity", build_identity)
+
+
+def stub_replay_admission(monkeypatch: Any) -> None:
+    """Working admission stubs for /invoke replays through the real factory.
+
+    The trusted identity seam returns a fixed allowed client and a namespace-
+    bound subject; the Cedar seam allows the query action. Every other stage —
+    dispatch readiness, live protocol checks, credential selection, paged
+    reads, the engine — runs the real code paths over the recording origin.
+    """
+    from types import SimpleNamespace
+
+    import sdm_connector.sql_serve as sql_serve_module
+
+    class ReplayValidator:
+        def __init__(self) -> None:
+            self.headers: list[str] = []
+
+        def validate(self, header: str) -> Any:
+            self.headers.append(header)
+            if not header.startswith("Bearer "):
+                raise PermissionError("no bearer credential")
+            return SimpleNamespace(client_id="coa-local-mcp")
+
+    class ReplayIdentityProvider:
+        def resolve(self, token: Any) -> Any:
+            return SimpleNamespace(
+                principal=SimpleNamespace(user_id="user-sdm-07"),
+                allows_namespace=lambda namespace: namespace == NS,
+            )
+
+    class AllowCedar:
+        def __call__(self) -> AllowCedar:
+            return self
+
+        def require(self, principal: Any, action: str, namespace: str) -> Any:
+            return SimpleNamespace(allowed=True)
+
+    def build_identity(**kwargs: Any) -> tuple[Any, Any]:
+        return ReplayValidator(), ReplayIdentityProvider
+
+    monkeypatch.setattr(sql_serve_module, "build_http_identity", build_identity)
+    monkeypatch.setattr(sql_serve_module, "build_service", AllowCedar())
