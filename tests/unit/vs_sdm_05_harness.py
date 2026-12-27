@@ -333,6 +333,7 @@ class ServeStack:
         snapshot_basis: str = SNAPSHOT_BASIS,
         audit: list[dict[str, Any]] | None = None,
         validator: StubValidator | None = None,
+        backend_factory: Any | None = None,
     ) -> None:
         self.trust = trust
         self.validator = validator or StubValidator()
@@ -358,6 +359,7 @@ class ServeStack:
             activation_reader=self._active_release,
             session_factory=LocalSqlEngine,
             max_full_rows=50_000,
+            backend_factory=backend_factory,
         )
         orchestrator = Orchestrator(
             metric_resolver=DeferredDependency("metric_resolver"),

@@ -24,6 +24,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from sdm_connector.execution_backend import freeze_logical_plan
 from sdm_connector.query_executor import (
     ApprovedPlan,
     ModelReadSpec,
@@ -249,9 +250,19 @@ class FederatedPlanPolicy:
         for node in tree.find_all(exp.Table):
             node.set("db", None)
             node.set("catalog", None)
+        # EP11.1 — the caller-side plan is frozen before engine-dialect rendering.
+        logical = freeze_logical_plan(
+            tree=tree,
+            params=params,
+            column_map={table: referenced[code] for table, code in participants_by_table.items()},
+            approval={
+                participant.code: self._candidate_readers[participant.code]() or {}
+                for participant in self._participants
+            },
+        )
         final_statement = tree.sql(dialect="postgres")
         self._finalize(final_statement, referenced, participants_by_table)
-        return self._plan(final_statement, referenced, max_rows, context, activations)
+        return self._plan(final_statement, referenced, max_rows, context, activations, logical)
 
     def _check_shared_scope(
         self, context: TrustedQueryContext
@@ -409,6 +420,7 @@ class FederatedPlanPolicy:
         max_rows: int,
         context: TrustedQueryContext,
         activations: Mapping[str, tuple[dict[str, Any], tuple[str, ...]]],
+        logical: Any = None,
     ) -> ApprovedPlan:
         """Freeze the unified plan: top-level primary facts, one spec per participant."""
         specs: list[ModelReadSpec] = []
@@ -446,4 +458,5 @@ class FederatedPlanPolicy:
             max_rows=max_rows,
             declared_columns=tuple(self._primary.policy.declared_columns()),
             participants=tuple(specs),
+            logical=logical,
         )

@@ -428,6 +428,7 @@ class FederationServeStack:
         audit: list[dict[str, Any]] | None = None,
         session_factory: RecordingSessionFactory | None = None,
         max_full_rows: int = 50_000,
+        backend_factory: Any | None = None,
     ) -> None:
         self.trust = trust
         self.validator = StubValidator()
@@ -486,6 +487,7 @@ class FederationServeStack:
             session_factory=self.session_factory,
             max_full_rows=max_full_rows,
             federation=federation_arg,
+            backend_factory=backend_factory,
         )
         orchestrator = Orchestrator(
             metric_resolver=DeferredDependency("metric_resolver"),

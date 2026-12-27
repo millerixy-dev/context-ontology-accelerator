@@ -415,12 +415,15 @@ def make_executor(
     activation_reader: Any | None = None,
     max_full_rows: int = 50_000,
     resolutions: list[str] | None = None,
+    backend_factory: Any | None = None,
 ) -> Any:
     """Wire the real executor: approval, page reader, DataFusion session factory.
 
     The default approval chain cites the manifest entry's discovery digest
     with the composite key and reports ``ACTIVE_RELEASE`` as the active
-    release; tests override either to exercise refusal paths.
+    release; tests override either to exercise refusal paths. ``backend_factory``
+    (VS-SDM-11) injects the per-execution ExecutionBackend; without it the
+    executor keeps its legacy single-backend path.
     """
     entry = manifest_entry or build_manifest_entry(server.endpoint)
     candidate = build_binding_candidate(entry) if binding_candidate is _UNSET else binding_candidate
@@ -441,6 +444,7 @@ def make_executor(
         session_factory=LocalSqlEngine,
         health_reader=make_protocol_reader(server, resolutions),
         max_full_rows=max_full_rows,
+        backend_factory=backend_factory,
     )
 
 

@@ -429,6 +429,7 @@ class SdmSqlStrategy:
         budget_fallback_s: float = DEFAULT_BUDGET_FALLBACK_S,
         federation: FederatedAssembly | None = None,
         query_credential_provider: QueryCredentialProvider | None = None,
+        backend_factory: Callable[[], Any] | None = None,
     ) -> None:
         """Bind the trusted assembly inputs; nothing here touches the network."""
         self._sql_generator = sql_generator
@@ -448,6 +449,7 @@ class SdmSqlStrategy:
         self._budget_fallback_s = budget_fallback_s
         self._federation = federation
         self._query_credential_provider = query_credential_provider
+        self._backend_factory = backend_factory
 
     async def resolve(self, query: str, namespace: str, context: Any) -> Any:
         """Assemble the request executor and run the native strategy over it."""
@@ -509,6 +511,7 @@ class SdmSqlStrategy:
             session_factory=self._session_factory,
             health_reader=self._health_reader,
             max_full_rows=self._max_full_rows,
+            backend_factory=self._backend_factory,
         )
         monitored = _MonitoredExecutor(executor)
         strategy = NLtoSQLStrategy(

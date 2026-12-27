@@ -4,8 +4,8 @@
 
 ## 1. 冻结计划与接口
 
-- [ ] 1.1 对照 query_executor.py 和 federation.py 固定单表与联邦基准。为两条策略补充不可变逻辑计划，测试类型化参数、别名、列映射、参与集合及旧计划兼容。
-- [ ] 1.2 定义 ExecutionBackend，注入记录型实现。断言构造和 prepare 阶段零读，目标扩大范围或改变谓词、参数与连接语义时不调用 execute。
+- [x] 1.1 对照 query_executor.py 和 federation.py 固定单表与联邦基准。为两条策略补充不可变逻辑计划，测试类型化参数、别名、列映射、参与集合及旧计划兼容。
+- [x] 1.2 定义 ExecutionBackend，注入记录型实现。断言构造和 prepare 阶段零读，目标扩大范围或改变谓词、参数与连接语义时不调用 execute。
 
 ## 2. 复用 DataFusion
 
