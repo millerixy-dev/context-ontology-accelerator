@@ -101,6 +101,32 @@ class _Handler(BaseHTTPRequestHandler):
         stage, body = entry
         self._send(200, body)
 
+    def do_POST(self) -> None:  # noqa: N802 - stdlib name
+        server: QueryFixtureServer = self.server  # type: ignore[assignment]
+        split = urlsplit(self.path)
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            body = None
+        handler = server.sql_routes.get(split.path)
+        with server.lock:
+            server.requests.append(
+                {
+                    "path": split.path,
+                    "method": "POST",
+                    "body": body,
+                    "authorization": self.headers.get("Authorization", ""),
+                    "x_api_key": self.headers.get("X-API-Key", ""),
+                }
+            )
+        if handler is None:
+            self._send(404, {"message": "not found"})
+            return
+        status, payload = handler(body)
+        self._send(status, payload)
+
     def _send_query(self, params: dict[str, str], mode: str) -> None:
         server: _QueryHTTPServer = self.server  # type: ignore[assignment]
         if mode == "slow":
@@ -188,6 +214,7 @@ class _QueryHTTPServer(ThreadingHTTPServer):
         self.checksum = "sha256:7f3c1a09d2b64e0581f4c9de2a76b3015c8d94e7a0b2f6d35e81c4a79b6f02d1"
         self.max_page_size = 500
         self.on_page_served: Any = None
+        self.sql_routes: dict[str, Any] = {}
         protocol = json.loads((_FIXTURE_DIR / "api_protocol.json").read_text(encoding="utf-8"))
         self.routes[f"/v1/console/views/{CODE}/api-protocol"] = ("api-protocol", protocol)
         super().__init__(("127.0.0.1", 0), _Handler)

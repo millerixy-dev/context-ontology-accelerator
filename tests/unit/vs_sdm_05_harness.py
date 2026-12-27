@@ -440,6 +440,7 @@ class ServeStack:
         audit: list[dict[str, Any]] | None = None,
         validator: StubValidator | None = None,
         backend_factory: Any | None = None,
+        session_factory: Any = LocalSqlEngine,
     ) -> None:
         self.trust = trust
         self.validator = validator or StubValidator()
@@ -472,7 +473,7 @@ class ServeStack:
             page_reader_factory=make_page_reader_factory(server),
             probe_factory=self._probe_factory,
             activation_reader=self._active_release,
-            session_factory=LocalSqlEngine,
+            session_factory=session_factory,
             max_full_rows=50_000,
             backend_factory=backend_factory,
             scope_resolver=fixture_scope_resolver(self.subject_grants, self.credential_scopes),

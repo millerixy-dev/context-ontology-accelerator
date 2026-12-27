@@ -139,6 +139,7 @@ from .scope_resolution import (
     SubjectScopeStore,
 )
 from .sql_engine import LocalSqlEngine
+from .sql_pushdown import SDM_PUSHDOWN_BACKEND_NAME, SdmPushdownEngine, SdmSqlClient
 from .version_manifest import VersionManifest
 
 logger = logging.getLogger("sdm_connector.sql_serve")
@@ -874,6 +875,7 @@ class SqlServeConfig:
     federation_models: tuple[str, ...] = ()
     query_auth_mode: str = BEARER_AUTH_MODE
     execution_backend: str = ""
+    sql_query_path: str = ""
     subject_scope_path: str = ""
     credential_scope_path: str = ""
 
@@ -914,6 +916,14 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
     execution_backend = str(raw.get("executionBackend", ""))
     if execution_backend and not execution_backend.strip():
         raise SqlServeConfigError("serve config field 'executionBackend' must name a registered execution backend")
+    sql_query_path = str(raw.get("sqlQueryPath", ""))
+    if sql_query_path and not _is_sql_path(sql_query_path.strip()):
+        raise SqlServeConfigError("serve config field 'sqlQueryPath' must be a usable path on the approved origin")
+    if execution_backend.strip() == SDM_PUSHDOWN_BACKEND_NAME and not sql_query_path.strip():
+        raise SqlServeConfigError(
+            "serve config field 'sqlQueryPath' must name the approved SQL service path when the pushdown "
+            "backend is selected"
+        )
     subject_scope_path = str(raw.get("subjectScopePath", ""))
     if subject_scope_path and not subject_scope_path.strip():
         raise SqlServeConfigError("serve config field 'subjectScopePath' must name a subject scope store file")
@@ -937,10 +947,18 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
         federation_models=tuple(federation_models),
         query_auth_mode=auth_mode,
         execution_backend=execution_backend.strip(),
+        sql_query_path=sql_query_path.strip(),
         subject_scope_path=subject_scope_path.strip(),
         credential_scope_path=credential_scope_path.strip(),
         **values,
     )
+
+
+def _is_sql_path(sql_path: str) -> bool:
+    """Whether the configured SQL service path is a usable path on one origin."""
+    import re
+
+    return bool(re.fullmatch(r"/[A-Za-z0-9._~/-]+", sql_path)) and "//" not in sql_path
 
 
 def sources_reader_from_env() -> Callable[[str, str], dict[str, Any] | None]:
@@ -1140,14 +1158,30 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
     query_credentials = select_query_credential_provider(
         config.query_auth_mode, resolver=resolver, ref=binding.query_credential_ref
     )
-    try:
-        backend_factory = (
-            resolve_execution_backend_factory(config.execution_backend) if config.execution_backend else None
-        )
-    except ValueError as error:
-        raise SqlServeConfigError(
-            f"serve config field 'executionBackend' names no registered backend: {error}"
-        ) from None
+    backend_factory: Callable[[], Any] | None = None
+    if config.execution_backend:
+        if config.execution_backend == SDM_PUSHDOWN_BACKEND_NAME:
+            # EP12.1 — the pushdown engine speaks to the deployment-configured
+            # SQL path on the approved origin with the same EP7.3 credential
+            # provider the paged reader uses; the pairing itself is validated
+            # at config load.
+            sql_client = SdmSqlClient(
+                binding.endpoint,
+                config.sql_query_path,
+                credential_provider=query_credentials,
+            )
+
+            def build_pushdown_backend() -> Any:
+                return SdmPushdownEngine(client=sql_client)
+
+            backend_factory = build_pushdown_backend
+        else:
+            try:
+                backend_factory = resolve_execution_backend_factory(config.execution_backend)
+            except ValueError as error:
+                raise SqlServeConfigError(
+                    f"serve config field 'executionBackend' names no registered backend: {error}"
+                ) from None
     # EP8.1 — the two scope evidence stores are independent sources; both or
     # neither. A half-configured deployment would refuse every query at
     # resolution time, so the misconfiguration surfaces at startup instead.

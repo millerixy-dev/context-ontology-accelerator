@@ -21,6 +21,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 
@@ -84,6 +85,54 @@ def read_sdm_json(endpoint: str, path: str, stage: str, *, headers: dict[str, st
         endpoint + path,
         headers={"Accept": "application/json", **headers},
         method="GET",
+    )
+    try:
+        with urllib.request.build_opener(_RejectRedirect()).open(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise SdmApiError(stage, exc.code, "SDM rejected the request") from None
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        raise SdmApiError(stage, 0, "SDM transport or response decoding failed") from None
+
+
+def post_sdm_json(
+    endpoint: str,
+    path: str,
+    stage: str,
+    *,
+    headers: dict[str, str],
+    timeout: float,
+    body: Mapping[str, object],
+) -> object:
+    """POST a JSON body to an SDM path on the configured origin without redirects.
+
+    The same URL guards as :func:`read_sdm_json` apply; a redirect is refused
+    so the credential never leaves the configured origin, and failures raise
+    the same :class:`SdmApiError` taxonomy with the caller's stage.
+    """
+    base = urllib.parse.urlsplit(endpoint)
+    target = urllib.parse.urlsplit(path)
+    if (
+        base.scheme not in ("http", "https")
+        or not base.hostname
+        or base.username is not None
+        or base.query
+        or base.fragment
+        or target.scheme
+        or target.netloc
+        or target.fragment
+        or not re.fullmatch(r"/[A-Za-z0-9._~/-]+", target.path)
+        or "//" in target.path
+        or {".", ".."} & set(target.path.split("/"))
+        or any(ord(character) < 32 or character == " " for character in path)
+    ):
+        raise SdmContractError(stage, "endpoint or request path is outside the allowed SDM URL format")
+
+    request = urllib.request.Request(
+        endpoint + path,
+        data=json.dumps(dict(body), ensure_ascii=False).encode("utf-8"),
+        headers={"Accept": "application/json", "Content-Type": "application/json", **headers},
+        method="POST",
     )
     try:
         with urllib.request.build_opener(_RejectRedirect()).open(request, timeout=timeout) as response:
