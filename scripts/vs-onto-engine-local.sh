@@ -48,7 +48,7 @@
 # Ports are dedicated to this change and never overlap earlier rounds:
 #   3035 Fuseki (dataset coa), 8333 SeaweedFS S3, 9333 master,
 #   8182 neptune adapter, 8183 embed server, 8334 eventbridge, 8335 vkg
-#   consumer, 8336 vkg demo, 9200 OpenSearch (profile), 8001 Engine,
+#   consumer, 8336 native vkg, 9200 OpenSearch (profile), 8001 Engine,
 #   8337 ApiGatewayEventAdapter entry, 8339 secrets compat, 8340 datazone
 #   compat, 8341 data catalog, 15432 jdbc-postgres (vs-jdbc-source-local).
 # 3031-3034 and 18080 belong to vs-onto01 / vs-console01 and are untouched.
@@ -854,6 +854,7 @@ cmd_sources_ddb_cases() {
 case "${1:-}" in
   up) cmd_up "${2:-}" ;;
   down) cmd_down ;;
+  native-vkg-cases) uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_native_vkg.py" "${@:2}" ;;
   status) cmd_status ;;
   env) cmd_env ;;
   authz-seed) cmd_authz_seed ;;

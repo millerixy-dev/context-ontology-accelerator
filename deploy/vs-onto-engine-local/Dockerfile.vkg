@@ -1,0 +1,3 @@
+FROM coa-vkg:self-hosted
+COPY --chown=ontop:ontop vkg_runtime.py /app/vkg_runtime.py
+ENTRYPOINT ["python3", "-u", "/app/vkg_runtime.py"]

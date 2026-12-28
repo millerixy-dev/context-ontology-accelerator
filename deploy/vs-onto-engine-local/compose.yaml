@@ -109,7 +109,7 @@ services:
     volumes:
       - ./vkg_consumer.py:/opt/coa/vkg_consumer.py:ro
     environment:
-      VKG_DEMO_URL: http://vkg-demo:8336
+      VKG_RELOAD_URL: http://vkg:8336
       AWS_ENDPOINT_URL_DYNAMODB: http://host.docker.internal:18080
       DYNAMODB_TABLE: vs-onto-engine-local-ontology
       DYNAMODB_REGION: us-east-1
@@ -119,23 +119,31 @@ services:
       ONTOLOGY_ARTIFACTS_BUCKET: coa-ontology-artifacts-local
       NO_PROXY: "*"
     depends_on:
-      - vkg-demo
+      - vkg
     restart: unless-stopped
 
-  vkg-demo:
-    build: { context: ., dockerfile: Dockerfile.sidecars }
-    command: ["python3", "-u", "/opt/coa/vkg_demo.py"]
+  vkg:
+    build: { context: ., dockerfile: Dockerfile.vkg }
+    init: true
     ports:
       - "127.0.0.1:8336:8336"
-    volumes:
-      - ./vkg_demo.py:/opt/coa/vkg_demo.py:ro
     environment:
-      VKG_DEMO_NAMESPACE: ${VKG_DEMO_NAMESPACE:-}
-      ONTOLOGY_ARTIFACTS_BUCKET: coa-ontology-artifacts-local
+      NAMESPACE: ${VKG_NAMESPACE:-33333333-3333-4333-8333-333333333333}
+      ONTOLOGY_BUCKET: coa-ontology-artifacts-local
+      VERSION: latest
       AWS_ENDPOINT_URL_S3: http://seaweedfs:8333
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_EC2_METADATA_DISABLED: "true"
       AWS_ACCESS_KEY_ID: demo
       AWS_SECRET_ACCESS_KEY: demo
       NO_PROXY: "*"
+      ONTOP_JAVA_ARGS: -Xmx512m -Dserver.address=127.0.0.1
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8336/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 180s
+      retries: 6
     depends_on:
       - seaweedfs
     restart: unless-stopped

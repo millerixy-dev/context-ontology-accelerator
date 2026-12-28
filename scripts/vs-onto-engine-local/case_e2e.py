@@ -83,7 +83,7 @@ from case_api_entry import Case, _session, login  # noqa: E402
 STATE_DIR = Path(os.getenv("COA_VS_ONTO_ENGINE_STATE", str(Path.home() / ".coa-vs-onto-engine-local")))
 ENTRY = os.getenv("ENTRY_URL", "http://127.0.0.1:8337")
 ENGINE = "http://127.0.0.1:8001"
-VKG_DEMO = "http://127.0.0.1:8336"
+VKG_URL = "http://127.0.0.1:8336"
 NS_A = "33333333-3333-4333-8333-333333333333"
 S3_BUCKET = os.getenv("VS_ONTO_ENGINE_S3_BUCKET", "coa-ontology-artifacts-local")
 ONTOLOGY_URI = "http://coa.local/pc#"
@@ -161,9 +161,13 @@ def latest_ontology_version() -> str | None:
 
 
 def vkg_reload_and_version() -> str | None:
-    resp = _session.post(VKG_DEMO + "/reload", json={"namespace": NS_A}, timeout=30)
-    resp.raise_for_status()
-    return resp.json().get("ontologyVersion")
+    # Observe the deployment event; a manual reload would hide broken wiring.
+    return poll(
+        lambda: _session.get(VKG_URL + "/health", timeout=10).json(),
+        until=lambda h: h.get("status") == "healthy" and h.get("ontologyVersion") == latest_ontology_version(),
+        timeout_s=240,
+        description="native VKG event reload",
+    ).get("ontologyVersion")
 
 
 def graph_search(token: str, query: str) -> list:

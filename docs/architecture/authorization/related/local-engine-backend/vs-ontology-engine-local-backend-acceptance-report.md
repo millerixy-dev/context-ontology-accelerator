@@ -103,3 +103,27 @@ DynamoDB（ExtendDB `AWS_ENDPOINT_URL_DYNAMODB`）与 S3（SeaweedFS `AWS_ENDPOI
 ./scripts/vs-onto-engine-local.sh e2e-rebuild     # 4.2（R01–R04）
 pnpm exec openspec validate vs-ontology-engine-local-backend --strict
 ```
+
+## 8. 原生 VKG 补验（2026-12-28）
+
+本轮按用户指定使用自托管 SeaweedFS 4.59（`60e76eee9`，linux arm64），替换旧 `vkg-demo`。原生 VKG 由 `packages/vkg/Dockerfile` 构建，Ontop 5.5.0、H2 2.2.224、Java 17；原生 VKG 和 Engine 源码在本轮无修改。外围 `Dockerfile.vkg` 和 `vkg_runtime.py` 负责原生进程组重启与 HTTP 代理，功能健康、版本和 SQL 均来自原生 facade。服务地址 `http://127.0.0.1:8336`，SeaweedFS 桶 `coa-ontology-artifacts-local`。
+
+### 事件时序修复与验证
+
+原生 notify 先于 `DEPLOYED` 记录提交。旧消费者同步检查会丢弃新事件，旧 E2E 脚本通过手动 `/reload` 掩盖问题。本轮先确认事件入队、后台等待完成记录，再串行核对部署与重载；失败不计成功去重。E2E 改为仅轮询原生健康和版本，不再触发手动重载。
+
+真实原生 VKG 的事件回归 10/10 通过：原生事件受理、成功重载、重复去重、迟到不回退、后续版本加载、消费者不可用及恢复、VKG 停止后的失败记录、缺失制品拒绝。`events-cases.jsonl` 记录该轮结果。单测及原生 VKG 回归 169 passed、4 skipped（原套件的环境依赖跳过）；Ruff、shell 语法、差异检查和 OpenSpec 严格校验另行复核。
+
+### 历史 v2 不兼容及独立测试版本
+
+真实 Ontop 加载历史 v2 时报告 `MappingOntologyMismatchException`：`http://coa.local/pc#claim_catastropheIdentifier` 在本体为对象属性，但映射将它作为字符串属性。健康返回 503，此版本未通过真实 VKG 验收。原生部署成功不代表 VKG 就绪。该问题由本轮真实加载发现，早期替身的版本读回不能作为翻译成功证据。
+
+保留 v2 快照，通过原生 SDK 创建合成提案 `native-vkg-18e409a60baf4f1d8f45dd30cc1bf9e9`，经受认证的原生 Studio API 删除新草稿中的冲突属性，使用 `deploy:false` 接受并发布 v4。仅发布后 VKG 仍为 v1。准备程序为 `scripts/vs-onto-engine-local/prepare_native_vkg.py`；这是减少一个测试属性后的有效测试模型，不是历史 v2 修复。历史 v2 冲突字段仍需单独治理。
+
+最终串行验收命令为 `./scripts/vs-onto-engine-local.sh native-vkg-cases --b-version 4`。部署 A=v1、B=v4、A=v1 后，各自要求原生状态 `DEPLOYED`、`partial=false`，事件自动重载后功能健康，翻译响应版本和源表引用正确；未调用手动重载。查询 `AgreementPartyRole` 类生成访问 `Agreement_Party_Role` 的 SQL，路由指向 `ds-pc-insurance-mock`、`pc_insurance`。完整部署 ID 和 SQL 证据落盘 `~/.coa-vs-onto-engine-local/evidence/native-vkg.jsonl`。
+
+### 边界
+
+本轮验证查询翻译，不执行业务行查询。固定实例只服务配置的 Namespace，其他域的翻译和重载返回 409。重载期间允许 503；消费者队列和去重表为内存实现，进程中断后需重放事件，未验证集群高可用或持久总线。原生默认启动与现有原生测试复用，本轮没有重跑历史 656 项 Engine 或 353 项控制面回归。客户 S3 未指定，3.4、3.5 保持未完成；不以 SeaweedFS 结果替代现场验收，change 保持活动。
+
+最终结果：三次部署与翻译均通过，部署 ID 依次为 `20261228T073241Z-6cb57bd1`（v1）、`20261228T073258Z-7edf9e4e`（v4）、`20261228T073316Z-d5c8a0e2`（v1）。消费者日志对三次事件分别记录 `reloaded`，最终 `/health` 返回 200、`status=healthy`、`ontologyVersion=v1`。跨 Namespace 翻译返回 409。本轮 `git diff --exit-code HEAD -- packages/vkg packages/ontology-engine/src` 通过，原生实现无修改。

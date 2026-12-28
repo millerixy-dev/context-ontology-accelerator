@@ -12,8 +12,8 @@
 | SeaweedFS 4.59 | 127.0.0.1:8333（S3，path-style）、9333 | compose（chrislusf/seaweedfs） | S3 替身；桶 `coa-ontology-artifacts-local`。**必须 ≥4.59**：3.80 对 `IfNoneMatch: *` 静默覆盖（实测缺口，见 inventory §3） |
 | embed server | 127.0.0.1:8183 | compose（挂载 `embed_server.py`） | Bedrock Runtime `invoke_model` 兼容（Cohere `texts[]` 与 Titan 双契约），端点经 `AWS_ENDPOINT_URL_BEDROCK_RUNTIME` |
 | EventBridge PutEvents 端点 | 127.0.0.1:8334 | compose（挂载 `eventbridge_endpoint.py`） | `X-Amz-Target: AmazonEventBridge.PutEvents` REST 契约 → 转发消费者；消费者不可达按条 `FailedEntryCount`（原生 notify 重试语义实测复验） |
-| VKG reload consumer | 127.0.0.1:8335 | compose（挂载 `vkg_consumer.py`） | `KubernetesVkgReloadConsumer` 本地形态：读原生部署表 + `HeadObject` 核对 `latest/` → 触发 `vkg-demo` 重载；幂等键 `(namespace, deploymentId)` |
-| vkg-demo | 127.0.0.1:8336 | compose（挂载 `vkg_demo.py`） | VKG entrypoint 交接替身：`GET /health`、`POST /reload`，`ontologyVersion` 取自 `latest/ontology.ttl` 的 `owl:versionInfo` |
+| VKG reload consumer | 127.0.0.1:8335 | compose（挂载 `vkg_consumer.py`） | `KubernetesVkgReloadConsumer` 本地形态：读原生部署表 + `HeadObject` 核对 `latest/` → 触发原生 VKG 重载；幂等键 `(namespace, deploymentId)` |
+| 原生 VKG | 127.0.0.1:8336 | compose（原生镜像 + `Dockerfile.vkg`） | 原生 `packages/vkg`（Ontop 5.5.0）+ 外围进程重启入口；`GET /health`、`POST /sparql/translate`，版本与健康由原生翻译服务返回 |
 | OpenSearch 2.19.1 | 127.0.0.1:9200 | compose（profile `vector`） | AOSS 替身。`DISABLE_SECURITY_PLUGIN=true` 才是真禁 TLS；Engine 进程以 `os_compat/sitecustomize.py`（`OSS_INSECURE=true`）重包装 AOSS 传输（实测缺口，见 inventory §5） |
 | ApiGatewayEventAdapter | 127.0.0.1:8337 | 本机进程（`api_entry.py`） | 本地 HTTP 入口：REQUEST authorizer 事件 → 原生授权器 + Lambda proxy 事件 → 原生代理（同进程装配），路由表直接取自代理 `_PATH_MAP` |
 | 原生 Engine FastAPI | 127.0.0.1:8001 | 本机进程（uvicorn `coa_ontology.main:app`，`WORKBENCH_BACKEND=opensearch_neptune`） | 原生引擎原样启动；`build_stores` 于 import 时执行，缺配置快速失败（阻止就绪） |
@@ -227,3 +227,24 @@ uv run --no-sync python scripts/vs-onto-engine-local/case_e2e.py close-extension
 - **description_llm**：readiness 探针调 Bedrock `converse`（`us.anthropic.claude-sonnet-4-6`）。本装配未实现 converse 兼容端点，探针为 error。该调用只属于 Studio 归纳（LLM 描述生成/重排），**不在发布与部署链上**；发布/部署所需的 invoke_model（嵌入）已由 embed server 覆盖。
 - 引擎进程读取 `packages/tests/.../pc_insurance.json`（12 表子集，见上）；`packages/ontology-engine/tests/fixtures` 原生 fixture 保持原样。
 - 3.2 的控制台验收复用本入口；`ALLOWED_ORIGIN` 需按控制台来源设置（默认空）。
+
+## 原生 VKG 与 SeaweedFS
+
+先构建原生基础镜像，再启动独立外围入口。原生代码无需修改，实例默认服务验收 Namespace `33333333-3333-4333-8333-333333333333`；其他 Namespace 需单独实例，通过 `VKG_NAMESPACE` 配置。
+
+```bash
+docker build -t coa-vkg:self-hosted packages/vkg
+# 首次从旧装配升级，先移除占用 8336 的旧替身（保留数据卷）：
+docker rm -f coa-vs-onto-engine-local-vkg-demo-1
+docker compose -f deploy/vs-onto-engine-local/compose.yaml up -d --build vkg vkg-consumer eventbridge
+curl --fail http://127.0.0.1:8336/health
+./scripts/vs-onto-engine-local.sh native-vkg-cases --b-version 4
+```
+
+若旧替身仍占用 8336，先移除它，再启动新服务。基础镜像从原生 entrypoint 通过 `AWS_ENDPOINT_URL_S3=http://seaweedfs:8333` 读取桶的固定键，包含 ontology、R2RML 和可选 schema。无制品或无有效映射时原生功能健康检查返回 503。
+
+外围 `vkg_runtime.py` 管理原生进程组，重载时清理实例内旧制品并重新运行原生 entrypoint；对外代理原生翻译结果。`POST /reload` 属于外围运维入口，仅发布到宿主机回环地址，接收 `namespace` 和可选 `version`。重载以真实 Ontop 查询重写健康检查和版本一致为成功条件。禁止向此实例提交其他 Namespace 的翻译和重载。
+
+事件消费者先接收 `ontology.deployed`，等待 Engine 提交 `DEPLOYED` 后核对当前部署和制品，再重启 VKG。原生部署完成与 VKG 就绪分别观测；重载期间查询可能返回 503。消费者是演示用内存队列，重启后需要重放尚未确认的事件，生产环境应接入持久事件服务。消费者仅在成功后去重，失败事件可再次提交。
+
+`native-vkg-cases --b-version N` 经原生 API 重部署已有的 v1、vN、v1，自动等待事件重载，并对每个版本发出映射类查询，断言 SQL 含真实源表且版本正确；证据写入 `~/.coa-vs-onto-engine-local/evidence/native-vkg.jsonl`。它不重新发布已有快照，也不查询业务行。历史 v2 存在对象属性与文字值映射冲突，不能用于原生 Ontop 成功验收；本轮经设计器删除新提案中的冲突属性并发布 v4，用 v4 作为 B。夹具准备可通过 `uv run python scripts/vs-onto-engine-local/prepare_native_vkg.py` 重现（会创建新的提案和发布版本，输出实际版本号，再传给 `--b-version`）。此夹具是显式减少一项测试映射，不能视为修复历史 v2 或验证该冲突字段。客户 S3 尚未指定，本轮使用 SeaweedFS，现场任务 3.4、3.5 继续单独跟踪。

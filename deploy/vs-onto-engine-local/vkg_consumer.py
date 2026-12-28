@@ -1,31 +1,9 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""VKG demo service + KubernetesVkgReloadConsumer for vs-ontology-engine-local-backend.
+"""Consume deployment events and restart the native VKG via its outer adapter.
 
-Two cooperating pieces (compose services `vkg-demo` and `vkg-consumer`):
-
-``vkg-demo`` (port 8336) stands in for the native VKG service for the artifact
-hand-over contract only: the real VKG entrypoint reads ``latest/`` once at task
-start (vkg-stack.ts semantics). It exposes:
-
-    GET  /health   -> {"ontologyVersion": "<vN>"|null, "namespace": ...}
-    POST /reload   -> re-reads latest/manifest.json (+ ontology.ttl digest) and
-                      reports the version it now serves.
-
-``vkg-consumer`` (port 8335) is the local form of ``KubernetesVkgReloadConsumer``
-(the one planned new responsibility, design.md Decision 3): it receives
-``ontology.deployed`` events from the PutEvents adapter and, per event,
-
-  1. verifies against the CURRENT native state — the DEPLOY row must still be
-     ``DEPLOYED`` and must still be this namespace's most recent deployment,
-     and ``latest/manifest.json`` must exist (late/duplicate/revoked events are
-     dropped, never rolling VKG back);
-  2. triggers the reload action (HTTP POST /reload here; a K8s deployment
-     restart in the cluster form) with retries;
-  3. confirms via the reload response's ``ontologyVersion``.
-
-Idempotent per (namespace, deploymentId). Stdlib only, save boto3 for the
-registry check.
+The native service reads artifacts once at startup. Reload confirmation comes
+from its functional translation health endpoint, never from S3 metadata alone.
 """
 
 from __future__ import annotations
@@ -40,7 +18,7 @@ from urllib.request import Request, urlopen
 
 CONSUMER_HOST = os.getenv("VKG_CONSUMER_HOST", "0.0.0.0")
 CONSUMER_PORT = int(os.getenv("VKG_CONSUMER_PORT", "8335"))
-VKG_DEMO_URL = os.getenv("VKG_DEMO_URL", "http://vkg-demo:8336")
+VKG_RELOAD_URL = os.getenv("VKG_RELOAD_URL", "http://vkg:8336")
 RELOAD_ATTEMPTS = int(os.getenv("VKG_RELOAD_ATTEMPTS", "3"))
 RELOAD_BACKOFF_S = float(os.getenv("VKG_RELOAD_BACKOFF_S", "1"))
 
@@ -56,6 +34,7 @@ _os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYE
 
 events_seen: dict[str, dict] = {}
 events_lock = threading.Lock()
+_reload_lock = threading.Lock()
 _consumer_log: list[dict] = []
 
 
@@ -122,25 +101,29 @@ def _check_native_state(namespace: str, deployment_id: str, version: str | None 
         return False, f"event is stale: latest deployment is {latest.get('deployment_id')}"
     if latest.get("status") != "DEPLOYED":
         return False, f"event deployment status is {latest.get('status')}, not DEPLOYED"
+    if version is not None and str(latest.get("version")).removeprefix("v") != str(version).removeprefix("v"):
+        return False, "event version does not match deployment"
     manifest_ok, manifest_reason = _latest_artifacts_ok(namespace)
     if not manifest_ok:
         return False, f"latest/ check: {manifest_reason}"
     return True, "ok"
 
 
-def _reload_vkg(namespace: str) -> tuple[bool, str | None]:
+def _reload_vkg(namespace: str, version: str, deployment_id: str) -> tuple[bool, str | None]:
     """Trigger the reload action; return (ok, ontologyVersion)."""
     for attempt in range(RELOAD_ATTEMPTS):
+        if not _check_native_state(namespace, deployment_id, version)[0]:
+            return False, None
         try:
             req = Request(
-                f"{VKG_DEMO_URL}/reload",
-                data=json.dumps({"namespace": namespace}).encode(),
+                f"{VKG_RELOAD_URL}/reload",
+                data=json.dumps({"namespace": namespace, "version": version}).encode(),
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urlopen(req, timeout=30) as resp:
+            with urlopen(req, timeout=240) as resp:
                 body = json.loads(resp.read())
-            if resp.status == 200 and body.get("reloaded"):
+            if resp.status == 200 and body.get("reloaded") and body.get("ontologyVersion") == version:
                 return True, body.get("ontologyVersion")
             last_error = f"reload response {resp.status}: {body}"
         except Exception as e:  # noqa: BLE001 — retried, then recorded
@@ -151,6 +134,12 @@ def _reload_vkg(namespace: str) -> tuple[bool, str | None]:
 
 
 def handle_event(event: dict) -> dict:
+    """Serialize validation and reload so a late event cannot overtake a new one."""
+    with _reload_lock:
+        return _handle_event(event)
+
+
+def _handle_event(event: dict) -> dict:
     """Dedupe one ontology.deployed event, verify native state, then reload VKG."""
     source = event.get("source")
     detail = event.get("detail") or {}
@@ -182,10 +171,11 @@ def handle_event(event: dict) -> dict:
         _consumer_log.append(record)
         return record
 
-    reloaded, ontology_version = _reload_vkg(namespace)
+    reloaded, ontology_version = _reload_vkg(namespace, f"v{str(version).removeprefix('v')}", deployment_id)
     action = "reloaded" if reloaded else "reload-failed"
-    with events_lock:
-        events_seen[key] = {"ontologyVersion": ontology_version}
+    if reloaded:
+        with events_lock:
+            events_seen[key] = {"ontologyVersion": ontology_version}
     record = {
         "key": key,
         "action": action,
@@ -195,6 +185,27 @@ def handle_event(event: dict) -> dict:
     }
     _consumer_log.append(record)
     return record
+
+
+def process_queued_event(event: dict) -> None:
+    """Wait for native notify -> DEPLOYED commit before checking the event.
+
+    PutEvents must acknowledge intake before the Engine can commit DEPLOYED.
+    Waiting inside the HTTP response would deadlock that ordering.
+    """
+    detail = event.get("detail") or {}
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        ok, reason = _check_native_state(
+            str(detail.get("namespace", "")), str(detail.get("deploymentId", "")), detail.get("version")
+        )
+        if not ok and ("not DEPLOYED" in reason or "registry read failed" in reason):
+            if "DEPLOY_FAILED" in reason:
+                break
+            time.sleep(1)
+            continue
+        break
+    handle_event(event)
 
 
 class ConsumerHandler(BaseHTTPRequestHandler):
@@ -231,19 +242,23 @@ class ConsumerHandler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             self._send(400, {"error": "bad json"})
             return
+        if event.get("detailType") == "ontology.deployed" and (event.get("detail") or {}).get("deploymentId"):
+            threading.Thread(target=process_queued_event, args=(event,), daemon=True).start()
+            self._send(202, {"action": "queued"})
+            return
         result = handle_event(event)
         print(
             f"    consumer: {result.get('action')} {result.get('key', '')} {result.get('reason', '')} "
             f"{result.get('ontologyVersion', '')}"
         )
-        self._send(200, result)
+        self._send(503 if result.get("action") == "reload-failed" else 200, result)
 
 
 def main() -> None:
     """Start the consumer HTTP server and serve until interrupted."""
     server = ThreadingHTTPServer((CONSUMER_HOST, CONSUMER_PORT), ConsumerHandler)
     server.daemon_threads = True
-    print(f"vkg consumer (KubernetesVkgReloadConsumer local form): :{CONSUMER_PORT}, reload target {VKG_DEMO_URL}")
+    print(f"vkg consumer (KubernetesVkgReloadConsumer local form): :{CONSUMER_PORT}, reload target {VKG_RELOAD_URL}")
     server.serve_forever()
 
 
