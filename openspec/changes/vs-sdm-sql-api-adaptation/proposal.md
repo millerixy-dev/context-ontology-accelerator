@@ -4,6 +4,12 @@
 
 VS-SDM-014 把执行入口统一到 SDM 正式 SQL API，其连接器实现按当时推定的夹具契约锁定：提交体 `{statement, participants, maxRows}`，响应要求 `columns + columnTypes + rows（对象行）+ hasMore + participants 回显`。2026-12-28 对真实服务定位并实测了正式 SQL API `POST /v1/sql/query`（证据见 vs-sdm-09 的 upstream-feedback「2026-12-28 补充」）：请求体为 `{sql}` 或 `{model}` 二选一；响应仅回显 `columns/rows（数组行）/row_count/sql/semantic_sql/mode/timings/query_id`，无 `columnTypes`、无 `hasMore`、无 `participants` 回显；服务端追加硬性 `LIMIT 500` 且语句自带 LIMIT 被覆盖。按既有信封校验，连接器对真实服务整体 fail-closed 拒绝（`sql-result-columns`/`sql-result-end`/`sql-result-echo`），这使 vs-sdm-09 任务 2.2 的闭环真实 Serve 交付及其后的 3.2、4.1–4.3 全部硬阻塞，SDM-10 依赖 09 的真实单模型验收记录。用户已确认推进路径：先适配解除阻塞，同时把上游确认项作为并行跟进登记（不作为本变更的前置依赖）。
 
+## 关联 VS
+
+- [VS-SDM-09 真实模型验收](../vs-sdm-09-real-model-acceptance/proposal.md)：**阻塞修复**。本变更适配真实 `/v1/sql/query` 契约，解除其任务 2.2 闭环 Serve 交付被推定夹具契约硬阻塞的状态；真实 Serve 交付验收仍由 09 执行，本变更不替代其验收。
+- [VS-SDM-10 联邦隔离](../vs-sdm-10-federation-isolation/proposal.md)：**前置**。10 的联邦实施依赖本变更的真实契约提交路径、数组行归一化与联邦类型合并语义。
+- [VS 台账](../../../docs/vertical-slices/registry.md)：本变更作为非 VS 支撑 change 登记，阻塞修复与前置关系见 SDM-09/10 行及非 VS change 表。
+
 ## What Changes
 
 - 自托管 SDM 连接器（`deploy/sdm-connector`）的 SQL 下推执行路径适配真实 `POST /v1/sql/query` 契约：
