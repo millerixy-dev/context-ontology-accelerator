@@ -11,6 +11,6 @@
   "releaseEvidencePath": "/etc/coa/sdm/release-evidence.json",
   "snapshotBasis": "REPLACE_APPROVED_SNAPSHOT_BASIS",
   "queryAuthMode": "bearer",
-  "sqlQueryPath": "REPLACE_APPROVED_SDM_SQL_PATH",
+  "sqlQueryPath": "/v1/sql/query",
   "federationModels": []
 }

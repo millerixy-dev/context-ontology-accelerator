@@ -108,7 +108,7 @@
 
 [SDM-014](../../openspec/changes/vs-sdm-014-sdm-only-execution/design.md) 的目标是仅由 SDM 计算。当前 13 版本仍接受双路径。下列模板可用于预先切换到 SQL，彻底移除旧实现与依赖需完成 014。以上登记用的兼容端点和环境变量不能作为 SQL 服务地址。
 
-使用 [sql-serve.example.json](sql-serve.example.json) 另存部署配置，替换所有 `REPLACE_` 值和示例文件位置。`sqlQueryPath` 故意使用不能通过加载的占位符。填写已批准注册源同源的正式 SQL 服务路径（以单个 `/` 开头），禁止使用完整 URL、控制台试算或模型行集端点。现有加载器只校验路径格式，投产前必须核对批准记录。示例中的 `item_impl_detail` 与 `bearer` 仅作格式演示，须按批准清单设置。凭据由注册表引用和独立提供方解析，不写入 JSON。初始关闭联邦，不设置受控验收身份。
+使用 [sql-serve.example.json](sql-serve.example.json) 另存部署配置，替换所有 `REPLACE_` 值和示例文件位置。`sqlQueryPath` 示例值为自托管 SDM SQL 服务实测的正式提交路径 `/v1/sql/query`（2026-12-28 契约实测），仍须按批准记录核对同源与路径后再投产。填写已批准注册源同源的正式 SQL 服务路径（以单个 `/` 开头），禁止使用完整 URL、控制台试算或模型行集端点。现有加载器只校验路径格式。示例中的 `item_impl_detail` 与 `bearer` 仅作格式演示，须按批准清单设置。凭据由注册表引用和独立提供方解析，不写入 JSON。初始关闭联邦，不设置受控验收身份。
 
 | 现有 executionBackend | 操作与 014 行为 |
 |---|---|
