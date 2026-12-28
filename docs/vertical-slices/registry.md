@@ -63,7 +63,7 @@ VS 状态按 AGENTS.md 定义；“已完成”限于验收记录明确的交付
 ### VS-SDM-014　唯一 SDM SQL 执行入口
 
 - 状态为规划中。编号在 dev/v0.4.0 工作树暂定，来源为用户确认的 SDM 统一计算决策，负责人待确认。
-- 实施 change 为 [vs-sdm-014-sdm-only-execution](../../openspec/changes/vs-sdm-014-sdm-only-execution/proposal.md)（活动）。[vs-semantic-model-sql-view](../../openspec/changes/vs-semantic-model-sql-view/design.md#vs-sdm-014) 总体覆盖。
+- 实施 change 为 [vs-sdm-014-sdm-only-execution](../../openspec/changes/archive/2026-12-28-vs-sdm-014-sdm-only-execution/proposal.md)（已归档，2026-12-28）。[vs-semantic-model-sql-view](../../openspec/changes/vs-semantic-model-sql-view/design.md#vs-sdm-014) 总体覆盖。
 - 07、08、11、12、13 提供实施前置。04、04A、05、06 提供回归基线。014 验收唯一 SQL 入口、旧配置拒绝与依赖清理，09、10 分别验收真实单模型与关联。已归档的 13 保留历史配置行为记录。
 
 ## 查询规划中的其他历史编号
