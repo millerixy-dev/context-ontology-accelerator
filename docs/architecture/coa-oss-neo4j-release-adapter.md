@@ -98,7 +98,7 @@
 
 扩展依赖方向为“适配器 → 原生只读 API / 自托管模型管理库”和“独立查询入口 → 状态检查 / 现有 Serve”。原生 Engine 无需依赖 Neo4j，也无需为此增加 Smithy 操作、Cedar 动作、快照字段或默认策略。配置按 Namespace 和图源显式启用。停用时撤下该查询入口与适配器，保留原生服务入口及已有部署。自托管目录兼容性和通用归纳自动化另行验收，首期从现有原生已发布版本开始。
 
-[原生后端兼容部署设计](../../openspec/changes/vs-ontology-engine-local-backend/design.md) · [VS01 发布入口](../../packages/ontology-engine/src/coa_ontology/local/cli.py) · [自托管制品库](../../libs/model-runtime/src/coa_model_runtime/artifacts.py) · [Serve 装配](../../packages/context-manager/src/coa_serve/local_serve.py)
+[原生后端兼容部署设计](../../openspec/changes/archive/2026-12-28-vs-ontology-engine-local-backend/design.md) · [VS01 发布入口](../../packages/ontology-engine/src/coa_ontology/local/cli.py) · [自托管制品库](../../libs/model-runtime/src/coa_model_runtime/artifacts.py) · [Serve 装配](../../packages/context-manager/src/coa_serve/local_serve.py)
 
 ## 3. 交割格式与版本映射
 

@@ -20,4 +20,4 @@
 - [ ] 复跑原生 A→B→A 和真实 VKG 查询翻译，保留现场数据重建服务后读回快照与当前状态。
 - [ ] 排除配置问题后，仅在实测确认必要协议缺口时评估外围适配；事务原子性不可降低，复验原生代码零差异。
 
-已有证据及未验证限制见 [自托管验收报告](../../../docs/architecture/authorization/related/local-engine-backend/vs-ontology-engine-local-backend-acceptance-report.md)。演示环境未开启的安全措施和开发镜像结果，不构成以上项目通过的依据。
+已有证据及未验证限制见 [自托管验收报告](../../../../docs/architecture/authorization/related/local-engine-backend/vs-ontology-engine-local-backend-acceptance-report.md)。演示环境未开启的安全措施和开发镜像结果，不构成以上项目通过的依据。

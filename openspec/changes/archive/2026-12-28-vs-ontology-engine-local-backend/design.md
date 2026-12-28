@@ -2,9 +2,9 @@
 
 ## Context
 
-[VS-ONTOLOGY-01 浏览器验收](../../../docs/architecture/authorization/related/ontology-management/vs-ontology-01-acceptance-report.md)提供 ExtendDB、SeaweedFS 和 Fuseki/TDB2 的操作证据。已有 ExtendDB 验收覆盖参考登记、导入任务、幂等和相关条件写，原生版本事务及部署锁须单独验证。本 change 推荐 SeaweedFS + ExtendDB 作为自托管验收组件，客户现场标准版和 PostgreSQL 拓扑及存储替换另行适配。
+[VS-ONTOLOGY-01 浏览器验收](../../../../docs/architecture/authorization/related/ontology-management/vs-ontology-01-acceptance-report.md)提供 ExtendDB、SeaweedFS 和 Fuseki/TDB2 的操作证据。已有 ExtendDB 验收覆盖参考登记、导入任务、幂等和相关条件写，原生版本事务及部署锁须单独验证。本 change 推荐 SeaweedFS + ExtendDB 作为自托管验收组件，客户现场标准版和 PostgreSQL 拓扑及存储替换另行适配。
 
-原生 COA 0.4 基线为 `9318d98a`。接受提案进入 [`publish_version`](../../../packages/ontology-engine/src/coa_ontology/versions/publish.py)，发布整数版本与不可变快照。[原生部署器](../../../packages/ontology-engine/src/coa_ontology/versions/deploy.py)依次执行 `stage → swap → embeddings → registry → latest → notify`，在图切换后写入 `ACTIVE`，在事件提交后记录任务完成。[原生 Smithy 契约](../../../models/src/main/smithy/ontology-graph.smithy)通过再次部署指定历史版本实现回滚。
+原生 COA 0.4 基线为 `9318d98a`。接受提案进入 [`publish_version`](../../../../packages/ontology-engine/src/coa_ontology/versions/publish.py)，发布整数版本与不可变快照。[原生部署器](../../../../packages/ontology-engine/src/coa_ontology/versions/deploy.py)依次执行 `stage → swap → embeddings → registry → latest → notify`，在图切换后写入 `ACTIVE`，在事件提交后记录任务完成。[原生 Smithy 契约](../../../../models/src/main/smithy/ontology-graph.smithy)通过再次部署指定历史版本实现回滚。
 
 ## Goals / Non-Goals
 
@@ -16,7 +16,7 @@
 
 ### 1. 原生入口与外围接入
 
-原生控制台通过既有 Web 运行配置访问原生 Smithy HTTP 路径。原生网关由 CDK 创建为 AWS 托管的 `SpecRestApi`，并调用原生授权器和 Ontology API 代理。允许使用 AWS 托管入口的部署继续复用该网关。纯自托管验收使用现有 HTTP 入口，优先验证能否通过 COA 已支持的配置项复用原生 OpenAPI 路由、授权器和代理处理器。实测确认入口存在 API Gateway 事件或上下文转换缺口时，才增加外围适配器，可与现有入口或处理器运行装配同进程部署。独立网关服务由实际部署拓扑决定。 [原生 API CDK 装配](../../../infra/lib/stacks/services/api-stack.ts#L598) · [原生代理处理器](../../../packages/ontology-engine/src/coa_ontology/api_proxy_handler.py#L405)
+原生控制台通过既有 Web 运行配置访问原生 Smithy HTTP 路径。原生网关由 CDK 创建为 AWS 托管的 `SpecRestApi`，并调用原生授权器和 Ontology API 代理。允许使用 AWS 托管入口的部署继续复用该网关。纯自托管验收使用现有 HTTP 入口，优先验证能否通过 COA 已支持的配置项复用原生 OpenAPI 路由、授权器和代理处理器。实测确认入口存在 API Gateway 事件或上下文转换缺口时，才增加外围适配器，可与现有入口或处理器运行装配同进程部署。独立网关服务由实际部署拓扑决定。 [原生 API CDK 装配](../../../../infra/lib/stacks/services/api-stack.ts#L598) · [原生代理处理器](../../../../packages/ontology-engine/src/coa_ontology/api_proxy_handler.py#L405)
 
 在两类部署中均保留原生 Cedar 策略、Action 映射、受信 Namespace 与主体传递、请求校验和审计。验证 Keycloak/OIDC 配置与控制台实际发送的令牌是否满足原生授权入口，记录配置缺口。Engine 仅接受经过原生授权链的可信代理流量。
 
@@ -104,7 +104,7 @@ flowchart LR
 | 原生复用 | 原生控制台、Smithy 路由、授权与代理处理器、发布与部署函数、图和向量客户端、VKG，按原有入口运行 |
 | 部署配置 | 仅使用 COA 已支持的配置项，将现有 HTTP 入口、OIDC 和服务端点接入自托管装配，并绑定对应的表、桶、服务身份和单个 TDB2 数据集。无新增类 |
 | 按需协议适配 | 实测确认 COA 已支持的配置项与现成兼容服务仍无法满足具体原生操作时，才在 Engine 进程外增加适配器，补齐请求、响应或失败语义 |
-| 新增组件 | K8s VKG 重载接入消费原生部署事件，按 Namespace 验证目标版本并触发重载。原生 AWS 路径由其 ECS 重载 Lambda 处理。[原生事件接线](../../../infra/lib/stacks/services/vkg-stack.ts#L580) |
+| 新增组件 | K8s VKG 重载接入消费原生部署事件，按 Namespace 验证目标版本并触发重载。原生 AWS 路径由其 ECS 重载 Lambda 处理。[原生事件接线](../../../../infra/lib/stacks/services/vkg-stack.ts#L580) |
 
 **条件新增**表示先用 COA 已支持的配置和现有兼容组件验证原生调用。只有实测发现必需操作的请求、响应或失败语义仍存在缺口时，才新增对应的外围适配类。配置验证通过时，该类无需实现。
 
@@ -130,7 +130,7 @@ SPARQL 查询用于读取 RDF，SPARQL Update 用于更新数据集内的图。G
 | GSP 写图 | `POST /sparql/gsp/?graph=<编码后的图 IRI>`，请求体为 `text/turtle` | `POST /coa/data?graph=<编码后的图 IRI>`，验证原生 POST 写入语义、图名、内容类型和状态码 |
 | GSP 读图 | `GET /sparql/gsp/?graph=<编码后的图 IRI>`，请求 Turtle | `GET /coa/get?graph=<编码后的图 IRI>`，验证读回内容，并区分图不存在、权限拒绝与后端故障 |
 
-仓库既有 Fuseki 配置可作为 `/coa/query`、`/coa/data` 和 `/coa/get` 的路径参考。上述映射属于本切片的待验证方案。先用部署配置核对能否接通，证实有缺口后才做外围转换。适配器须保留请求方法、图 IRI、失败语义和单数据集 `MOVE` 的原子性。 [原生 SPARQL 调用](../../../packages/ontology-engine/src/coa_ontology/stores/neptune_db_graph.py#L238) · [原生 GSP 调用](../../../packages/ontology-engine/src/coa_ontology/stores/neptune_db_graph.py#L314) · [Fuseki 端点配置](../../../deploy/vs-onto01/fuseki/coa-deploy.ttl#L27)
+仓库既有 Fuseki 配置可作为 `/coa/query`、`/coa/data` 和 `/coa/get` 的路径参考。上述映射属于本切片的待验证方案。先用部署配置核对能否接通，证实有缺口后才做外围转换。适配器须保留请求方法、图 IRI、失败语义和单数据集 `MOVE` 的原子性。 [原生 SPARQL 调用](../../../../packages/ontology-engine/src/coa_ontology/stores/neptune_db_graph.py#L238) · [原生 GSP 调用](../../../../packages/ontology-engine/src/coa_ontology/stores/neptune_db_graph.py#L314) · [Fuseki 端点配置](../../../../deploy/vs-onto01/fuseki/coa-deploy.ttl#L27)
 
 #### UML 类图 · 外围适配与新增类
 
@@ -190,13 +190,13 @@ classDiagram
     style OntologyDeployedEvent fill:#F3F4F6,stroke:#6B7280,color:#111827
 ```
 
-`ApiGatewayEventAdapter` 对接的是原生授权与代理的 `handler` 函数。`EventBridgePutEventsAdapter` 的调用端是原生 `emit_ontology_deployed` 函数，消费者经事件传输接收消息。 [原生授权处理器](../../../packages/control-plane/src/coa_control_plane/authorization/handler.py#L963) · [原生代理处理器](../../../packages/ontology-engine/src/coa_ontology/api_proxy_handler.py#L405) · [原生事件发布函数](../../../packages/ontology-engine/src/coa_ontology/versions/deploy.py#L769)
+`ApiGatewayEventAdapter` 对接的是原生授权与代理的 `handler` 函数。`EventBridgePutEventsAdapter` 的调用端是原生 `emit_ontology_deployed` 函数，消费者经事件传输接收消息。 [原生授权处理器](../../../../packages/control-plane/src/coa_control_plane/authorization/handler.py#L963) · [原生代理处理器](../../../../packages/ontology-engine/src/coa_ontology/api_proxy_handler.py#L405) · [原生事件发布函数](../../../../packages/ontology-engine/src/coa_ontology/versions/deploy.py#L769)
 
 ### 4. 验收与恢复
 
 本 change 在 SeaweedFS + ExtendDB 自托管组合上执行 A→B→A 验收；客户现场组合另按独立跟踪清单执行。每轮使用同一 Namespace、同一本体的两个可部署整数版本，A 与 B 各有可区分的 RDF 声明和 VKG 映射结果。经原生控制台执行，记录数据库和对象存储的端点及版本、表和桶、API 请求、提案与版本号、部署 ID、原生部署阶段、锁归属、制品摘要、事件及读端结果。记录整个流程使用的唯一 TDB2 数据集、在线命名图和各次部署的候选命名图。
 
-在原生提案确认对话框取消勾选立即部署，确认发出 `deploy: false`，再从原生 Versions 页面选择要部署的版本。此交互已有[原生控制台测试](../../../packages/web-app/src/pages/ontology/induce/ProposalDetail.deploy.test.tsx)。
+在原生提案确认对话框取消勾选立即部署，确认发出 `deploy: false`，再从原生 Versions 页面选择要部署的版本。此交互已有[原生控制台测试](../../../../packages/web-app/src/pages/ontology/induce/ProposalDetail.deploy.test.tsx)。
 
 #### UML 时序图 · A→B→A
 

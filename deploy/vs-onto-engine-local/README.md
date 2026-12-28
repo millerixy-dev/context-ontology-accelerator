@@ -1,6 +1,6 @@
 # vs-ontology-engine-local-backend 装配说明
 
-本目录是 `vs-ontology-engine-local-backend` 变更的独立自托管装配（OpenSpec tasks 3.1）：以 COA 0.4 原生发布与部署链为主干（基线 `9318d98a`，原生代码零改动），只在外围替换专属云服务。全部外围组件、实测缺口与证据清单见
+本目录是已归档 `vs-ontology-engine-local-backend` 变更的独立自托管装配（OpenSpec tasks 3.1）：以 COA 0.4 原生发布与部署链为主干（基线 `9318d98a`，原生代码零改动），只在外围替换专属云服务。全部外围组件、实测缺口与证据清单见
 [外围操作盘点](../../docs/architecture/authorization/related/local-engine-backend/vs-ontology-engine-local-backend-inventory.md)。
 
 ## 组件与端口
@@ -247,4 +247,6 @@ curl --fail http://127.0.0.1:8336/health
 
 事件消费者先接收 `ontology.deployed`，等待 Engine 提交 `DEPLOYED` 后核对当前部署和制品，再重启 VKG。原生部署完成与 VKG 就绪分别观测；重载期间查询可能返回 503。消费者是演示用内存队列，重启后需要重放尚未确认的事件，生产环境应接入持久事件服务。消费者仅在成功后去重，失败事件可再次提交。
 
-`native-vkg-cases --b-version N` 经原生 API 重部署已有的 v1、vN、v1，自动等待事件重载，并对每个版本发出映射类查询，断言 SQL 含真实源表且版本正确；证据写入 `~/.coa-vs-onto-engine-local/evidence/native-vkg.jsonl`。它不重新发布已有快照，也不查询业务行。历史 v2 存在对象属性与文字值映射冲突，不能用于原生 Ontop 成功验收；本轮经设计器删除新提案中的冲突属性并发布 v4，用 v4 作为 B。夹具准备可通过 `uv run python scripts/vs-onto-engine-local/prepare_native_vkg.py` 重现（会创建新的提案和发布版本，输出实际版本号，再传给 `--b-version`）。此夹具是显式减少一项测试映射，不能视为修复历史 v2 或验证该冲突字段。推荐 SeaweedFS + ExtendDB 作为自托管验收组件。客户现场适配另按 [独立跟踪清单](../../openspec/changes/vs-ontology-engine-local-backend/customer-site-adaptation.md) 执行，不作为本 change 的完成前置。
+`native-vkg-cases --b-version N` 经原生 API 重部署已有的 v1、vN、v1，自动等待事件重载，并对每个版本发出映射类查询，断言 SQL 含真实源表且版本正确；证据写入 `~/.coa-vs-onto-engine-local/evidence/native-vkg.jsonl`。它不重新发布已有快照，也不查询业务行。历史 v2 存在对象属性与文字值映射冲突，不能用于原生 Ontop 成功验收；本轮经设计器删除新提案中的冲突属性并发布 v4，用 v4 作为 B。夹具准备可通过 `uv run python scripts/vs-onto-engine-local/prepare_native_vkg.py` 重现（会创建新的提案和发布版本，输出实际版本号，再传给 `--b-version`）。此夹具是显式减少一项测试映射，不能视为修复历史 v2 或验证该冲突字段。推荐 SeaweedFS + ExtendDB 作为自托管验收组件。客户现场适配另按 [独立跟踪清单](../../openspec/changes/archive/2026-12-28-vs-ontology-engine-local-backend/customer-site-adaptation.md) 执行，不作为本 change 的完成前置。
+
+现行行为契约见 [自托管本体引擎主规格](../../openspec/specs/local-ontology-engine-backend/spec.md)。

@@ -44,7 +44,7 @@
 
 002 可先用只读 API 契约和固定响应样例验收。003、004、007、008 在隔离环境消费稳定部署，换版期间关闭受管入口。005 验证运行中切换后，006 才移除对应配置的双槽依赖。各节验收均为拟验证条件。
 
-**当前排期风险**　003 依赖的[引擎后端](../../openspec/changes/vs-ontology-engine-local-backend/tasks.md)已按 SeaweedFS + ExtendDB 自托管组件验收范围推进，客户现场适配另行进行；归档与已知限制以验收报告为准。[VS02A](../../openspec/changes/vs02a-authorized-first-order-query/tasks.md)仍是活动 change，仅作为 007 的前置。008 的真实行集验证与 [VS-SDM-09](../../openspec/changes/vs-sdm-09-real-model-acceptance/acceptance.md) 关联，单独追踪。开始对应切片前复核前置实施范围的归档与主规格。
+**当前排期风险**　003 依赖的[引擎后端](../../openspec/changes/archive/2026-12-28-vs-ontology-engine-local-backend/tasks.md)已完成 SeaweedFS + ExtendDB 自托管组件验收并归档，客户现场适配另行进行；已知限制以验收报告为准。[VS02A](../../openspec/changes/vs02a-authorized-first-order-query/tasks.md)仍是活动 change，仅作为 007 的前置。008 的真实行集验证与 [VS-SDM-09](../../openspec/changes/vs-sdm-09-real-model-acceptance/acceptance.md) 关联，单独追踪。开始对应切片前复核前置实施范围的归档与主规格。
 
 <a id="vs-ontology-002"></a>
 

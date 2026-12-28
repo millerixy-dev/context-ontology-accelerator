@@ -130,7 +130,7 @@ pnpm exec openspec validate vs-ontology-engine-local-backend --strict
 
 ## 推荐组件与范围调整（2026-12-28）
 
-根据用户决定，以 **SeaweedFS + ExtendDB** 作为推荐的自托管验收组件，客户现场适配另行进行。任务 3.4、3.5 已按此范围重写并完成证据归纳；此前现场范围不再构成本 change 的完成条件，详见 [独立跟踪清单](../../../../../openspec/changes/vs-ontology-engine-local-backend/customer-site-adaptation.md)。
+根据用户决定，以 **SeaweedFS + ExtendDB** 作为推荐的自托管验收组件，客户现场适配另行进行。任务 3.4、3.5 已按此范围重写并完成证据归纳；此前现场范围不再构成本 change 的完成条件，详见 [独立跟踪清单](../../../../../openspec/changes/archive/2026-12-28-vs-ontology-engine-local-backend/customer-site-adaptation.md)。
 
 | 推荐组件 | 已验证依据 | 实测边界 |
 | --- | --- | --- |
@@ -138,3 +138,7 @@ pnpm exec openspec validate vs-ontology-engine-local-backend --strict
 | ExtendDB | 2.1/2.6 DynamoDB 套件 25/25，版本事务、锁与强一致读；原有保留数据重启读回和无 AWS 端点证据；第 5 组真实部署登记 | 现有运行实例为 `vs-console01-extenddb`，开发镜像基线见组件盘点及存储验证报告；本轮不声称标准版 + 独立 PostgreSQL 已验收，未模拟客户数据库恢复 |
 
 本次修改仅调整交付边界和证据索引，没有新增运行时测试。历史结果保留其原始环境和覆盖范围。原生默认回归、浏览器交互阻断、历史 v2 映射冲突和事件队列持久性限制仍按报告前文记录，不因任务重写而成为已验证能力。
+
+## 归档记录（2026-12-28）
+
+按用户指令归档为 `2026-12-28-vs-ontology-engine-local-backend`，当前自托管交付范围对应 20/20 任务；9 条长期要求同步至 [主规格](../../../../../openspec/specs/local-ontology-engine-backend/spec.md)。[台账](../../../../vertical-slices/registry.md)将 VS 标记为已完成并保留边界说明。客户现场适配在归档目录独立清单中继续保持待验证。归档前变更严格校验通过，主规格校验 37/37，归档后全量严格校验 45/45；本次归档仅变更文档与路径，没有重新运行部署测试。

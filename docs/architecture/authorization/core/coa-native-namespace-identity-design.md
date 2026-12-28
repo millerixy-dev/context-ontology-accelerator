@@ -168,7 +168,7 @@ sequenceDiagram
 
 ## 6. 与现有本体装配衔接
 
-复用 [vs-ontology-engine-local-backend](../../../../openspec/changes/vs-ontology-engine-local-backend/design.md) 的原生 API 及数据表、S3、Fuseki 和事件装配。Namespace 创建后必须由原生 `GET /namespaces/{namespaceId}`、角色与授权 API、原生 Engine 读到同一 UUID。新建域无需另行执行 `seed_authz.py` 或向 `coa-local-api` 登记 UUID。验收前检查 Engine 是否仍存在预置 Namespace/fixture 限制，逐项核对授权、图名和 S3 键是否随实际 UUID 生成。
+复用 [vs-ontology-engine-local-backend](../../../../openspec/changes/archive/2026-12-28-vs-ontology-engine-local-backend/design.md) 的原生 API 及数据表、S3、Fuseki 和事件装配。Namespace 创建后必须由原生 `GET /namespaces/{namespaceId}`、角色与授权 API、原生 Engine 读到同一 UUID。新建域无需另行执行 `seed_authz.py` 或向 `coa-local-api` 登记 UUID。验收前检查 Engine 是否仍存在预置 Namespace/fixture 限制，逐项核对授权、图名和 S3 键是否随实际 UUID 生成。
 
 已有 VKG 仅验证了制品交接替身，且真实多 Namespace VKG 重载部署尚未验证。第一期在新建域验证本体发布/部署 API、在线图与 `latest/`、事件交接，若使用替身则明确记录。Scan、真实 VKG 和多域并行查询另立验收，保持现有单 Fuseki 实例、单 TDB2 数据集的原生后端方案。演示使用 SeaweedFS，政务现场优先客户已准入的 S3 兼容存储。
 

@@ -2,11 +2,11 @@
 
 ## Context
 
-在[前次评审设计](../../../docs/architecture/authorization/core/coa-native-namespace-identity-design.md)基础上收窄 Namespace 一期范围，以本文的无状态兼容与持久化验收方案为准。复用 [vs-ontology-engine-local-backend](../../vs-ontology-engine-local-backend/design.md) 已装配的原生授权器、Ontology API 代理及 Engine。其[演示验收报告](../../../docs/architecture/authorization/related/local-engine-backend/vs-ontology-engine-local-backend-acceptance-report.md)记录了原生 API 层 A→B→A 与依赖兼容证据，原生 UI 浏览器交互及政务现场仍待验证。本切片的 Namespace 创建必须由真实浏览器驱动，验收需要使用运行时实际配置和新生成 UUID。
+在[前次评审设计](../../../../docs/architecture/authorization/core/coa-native-namespace-identity-design.md)基础上收窄 Namespace 一期范围，以本文的无状态兼容与持久化验收方案为准。复用 [vs-ontology-engine-local-backend](../2026-12-28-vs-ontology-engine-local-backend/design.md) 已装配的原生授权器、Ontology API 代理及 Engine。其[演示验收报告](../../../../docs/architecture/authorization/related/local-engine-backend/vs-ontology-engine-local-backend-acceptance-report.md)记录了原生 API 层 A→B→A 与依赖兼容证据，原生 UI 浏览器交互及政务现场仍待验证。本切片的 Namespace 创建必须由真实浏览器驱动，验收需要使用运行时实际配置和新生成 UUID。
 
-当前 [api_entry.py](../../../deploy/vs-onto-engine-local/api_entry.py) 从原生 Ontology 代理 `_PATH_MAP` 取得路由，控制面请求未被分派，未命中路径返回 403 `Missing Authentication Token`。原生 [IdentityPage](../../../packages/web-app/src/pages/IdentityPage.tsx) 通过 `GET /roles` 填充平台角色下拉框，通过 `GET /grants` 读取成员，因而出现截图中的空列表错误。原生 [NamespacePermissions](../../../packages/web-app/src/pages/NamespacePermissions.tsx) 使用域角色及授权列表。已有 `seed_authz.py` 定义平台和域内角色种子，Namespaces 表当前仅建 PK/SK，原生创建所需 `NameByIndex` 尚需核对。
+当前 [api_entry.py](../../../../deploy/vs-onto-engine-local/api_entry.py) 从原生 Ontology 代理 `_PATH_MAP` 取得路由，控制面请求未被分派，未命中路径返回 403 `Missing Authentication Token`。原生 [IdentityPage](../../../../packages/web-app/src/pages/IdentityPage.tsx) 通过 `GET /roles` 填充平台角色下拉框，通过 `GET /grants` 读取成员，因而出现截图中的空列表错误。原生 [NamespacePermissions](../../../../packages/web-app/src/pages/NamespacePermissions.tsx) 使用域角色及授权列表。已有 `seed_authz.py` 定义平台和域内角色种子，Namespaces 表当前仅建 PK/SK，原生创建所需 `NameByIndex` 尚需核对。
 
-原生基线 `9318d98a` 的 `CreateNamespace` 根据显示名推导机器名，使用当前登录邮箱作为 Owner，经原生确认对话框提交。原生后端 [NamespaceService](../../../packages/control-plane/src/coa_control_plane/namespace/service.py) 负责名称预留、DataZone 项目、服务成员登记、可选 Athena workgroup 与控制面数据写入。当前工作树中 `localProfile` / `localNamespaceManagement` 属于既有独立自托管路径，和原生控制面行为及数据归属分别验收。
+原生基线 `9318d98a` 的 `CreateNamespace` 根据显示名推导机器名，使用当前登录邮箱作为 Owner，经原生确认对话框提交。原生后端 [NamespaceService](../../../../packages/control-plane/src/coa_control_plane/namespace/service.py) 负责名称预留、DataZone 项目、服务成员登记、可选 Athena workgroup 与控制面数据写入。当前工作树中 `localProfile` / `localNamespaceManagement` 属于既有独立自托管路径，和原生控制面行为及数据归属分别验收。
 
 ## Goals / Non-Goals
 
@@ -62,7 +62,7 @@ flowchart TB
 | Profile / 选择器 / UI 权限 | `GET /principals/{principalId}/grants`（原生 SELF 参数）、上述列表与详情 | 原生本人授权查询等 handlers |
 | 本体页面 | 既有 Ontology API 路由 | 原生 API 代理与 Engine |
 
-[Namespace 分派器](../../../packages/control-plane/src/coa_control_plane/namespace/namespace_api_handler.py) · [原生动作映射](../../../packages/control-plane/src/coa_control_plane/authorization/handler.py) · [角色契约](../../../models/src/main/smithy/role.smithy) · [授权契约](../../../models/src/main/smithy/grant.smithy)。
+[Namespace 分派器](../../../../packages/control-plane/src/coa_control_plane/namespace/namespace_api_handler.py) · [原生动作映射](../../../../packages/control-plane/src/coa_control_plane/authorization/handler.py) · [角色契约](../../../../models/src/main/smithy/role.smithy) · [授权契约](../../../../models/src/main/smithy/grant.smithy)。
 
 通过原生 Web 的 `authority`、`clientId`、`scope`、`region` 和 `apiEndpoint` 连接 Keycloak 和现有 HTTP 入口。使用原生默认分支行为，禁用旧 `localProfile` / `localNamespaceManagement` 等路径开关。原生生成控制面客户端使用 ID token，通过 `JWKS_ISSUER`、`JWKS_URI`、`CLIENT_ID` 和所需 group claim 配置接入原生授权器。必须使用浏览器实测 token 类型、签名、受众、邮箱主键、会话切换和原生回调。不得将前序扩展的 access-token／稳定主体绑定逻辑直接套入该原生入口。
 
@@ -96,9 +96,9 @@ sequenceDiagram
     Note over UI,DB: 正常重启后读回同一 UUID 与授权
 ```
 
-复用原生 [create_handler](../../../packages/control-plane/src/coa_control_plane/namespace/create_handler.py) 和 NamespaceService。原生名称预留及可选 `clientToken` 的语义维持现状。原生 UI 基线不显式传入 `clientToken`，实际生成客户端可能填充，验收记录实际请求，不将另一条 UI 扩展的重试策略强加到这里。一期核对原生重名拒绝、原生 201 响应和新 UUID 的 `namespace-owner` 授权，正常运行与重启后的读回作为基本验收。
+复用原生 [create_handler](../../../../packages/control-plane/src/coa_control_plane/namespace/create_handler.py) 和 NamespaceService。原生名称预留及可选 `clientToken` 的语义维持现状。原生 UI 基线不显式传入 `clientToken`，实际生成客户端可能填充，验收记录实际请求，不将另一条 UI 扩展的重试策略强加到这里。一期核对原生重名拒绝、原生 201 响应和新 UUID 的 `namespace-owner` 授权，正常运行与重启后的读回作为基本验收。
 
-DataZone 项目和 SSM 参数均为创建流程的必需调用，依据 [SMUSClient](../../../libs/common/src/coa_common/metadata_store/smus.py) 与 NamespaceService 的真实 SDK 请求验证 `AWS_ENDPOINT_URL_DATAZONE` / `AWS_ENDPOINT_URL_SSM` 是否可配置接入已有服务。仅在实际缺口时追加以下操作，两个协议入口可用同一私有 HTTP 地址和同一进程，分别匹配各 SDK 的请求和响应。该私有监听地址限于现有自托管装配内部，验证原生创建调用可正常完成以及访问隔离。
+DataZone 项目和 SSM 参数均为创建流程的必需调用，依据 [SMUSClient](../../../../libs/common/src/coa_common/metadata_store/smus.py) 与 NamespaceService 的真实 SDK 请求验证 `AWS_ENDPOINT_URL_DATAZONE` / `AWS_ENDPOINT_URL_SSM` 是否可配置接入已有服务。仅在实际缺口时追加以下操作，两个协议入口可用同一私有 HTTP 地址和同一进程，分别匹配各 SDK 的请求和响应。该私有监听地址限于现有自托管装配内部，验证原生创建调用可正常完成以及访问隔离。
 
 | 操作 | 一期必要语义 |
 | --- | --- |
@@ -109,7 +109,7 @@ DataZone 项目和 SSM 参数均为创建流程的必需调用，依据 [SMUSCli
 
 **一期简化：无项目表、无成员表。** 兼容入口只处理原生创建实际经过的四种 SDK 操作。返回的兼容项目标识由 Namespace UUID 派生，原生 NamespaceService 将其保存到原有 `Namespaces` 记录的 `dataZoneProjectId`，这是唯一需要保存的项目引用。SSM 值来自部署配置，服务身份仅作为协议参数，不等于人员成员或业务授权。项目和服务成员响应是明确的创建流程兼容确认，不表示真实 DataZone 项目、资产目录或云端权限存在。只接受允许的操作、域与合法参数，其他操作返回不支持或协议错误。后续若接入 Scan/OM 或真实 DataZone 管理能力，再独立设计项目与成员的持久化及迁移。
 
-`ATHENA_RESULTS_BUCKET_SSM` 不配置，原生 `_create_athena_workgroup` 返回 None，`athenaWorkgroupName` 不写入。`VKG_CLUSTER_ARN` 不配置，原生 Namespace 详情返回 `UNKNOWN` 健康状态，沿用 [vkg_health](../../../packages/control-plane/src/coa_control_plane/namespace/vkg_health.py) 的缺配置行为。无需 Athena、ECS 兼容入口。不得用伪造的健康值表示实际翻译服务可用。
+`ATHENA_RESULTS_BUCKET_SSM` 不配置，原生 `_create_athena_workgroup` 返回 None，`athenaWorkgroupName` 不写入。`VKG_CLUSTER_ARN` 不配置，原生 Namespace 详情返回 `UNKNOWN` 健康状态，沿用 [vkg_health](../../../../packages/control-plane/src/coa_control_plane/namespace/vkg_health.py) 的缺配置行为。无需 Athena、ECS 兼容入口。不得用伪造的健康值表示实际翻译服务可用。
 
 ### 3. 原生状态归属与基本持久化
 
@@ -122,7 +122,7 @@ DataZone 项目和 SSM 参数均为创建流程的必需调用，依据 [SMUSCli
 | 本体提案、版本、部署任务、锁、ACTIVE、快照与 latest/ | 原生 Engine 及本体装配中的原生表、S3 键布局和单 TDB2 数据集 |
 | 既有自托管 Release 与域键 | 原有 `coa-local-api`、SQLite 与其专属制品，不与原生状态混写 |
 
-沿用 `AWS_ENDPOINT_URL_DYNAMODB`、`NAMESPACES_TABLE`、`ROLES_TABLE`、`RESOURCE_ROLE_MAPPINGS_TABLE`、`IDEMPOTENCY_TABLE` 及前序装配表名。按 [原生 CDK](../../../infra/lib/stacks/services/namespace-stack.ts) 核对 Namespaces 的 `NameByIndex`（name HASH、ALL 投影）及 `ttl`，RRM 的 `PrincipalIndex`、`NamespaceGrantsIndex`，原生 PK/SK、条件写及相关分页。现有 seed 需核对实际表与索引，先在隔离验收表验证。按实际 ExtendDB 支持能力配置必需索引，复核已存在名称与预留键，保留现有持久卷和有效记录。政务现场选型仍采用标准版 ExtendDB + 客户 PostgreSQL，现场部署与验收另行开展。
+沿用 `AWS_ENDPOINT_URL_DYNAMODB`、`NAMESPACES_TABLE`、`ROLES_TABLE`、`RESOURCE_ROLE_MAPPINGS_TABLE`、`IDEMPOTENCY_TABLE` 及前序装配表名。按 [原生 CDK](../../../../infra/lib/stacks/services/namespace-stack.ts) 核对 Namespaces 的 `NameByIndex`（name HASH、ALL 投影）及 `ttl`，RRM 的 `PrincipalIndex`、`NamespaceGrantsIndex`，原生 PK/SK、条件写及相关分页。现有 seed 需核对实际表与索引，先在隔离验收表验证。按实际 ExtendDB 支持能力配置必需索引，复核已存在名称与预留键，保留现有持久卷和有效记录。政务现场选型仍采用标准版 ExtendDB + 客户 PostgreSQL，现场部署与验收另行开展。
 
 原生 `_finalize` 依次写 ACTIVE 元数据、确认名称预留、复制角色副本、写初始 Owner 授权。保留其分步写入与错误行为。一期只要求 UI 创建成功、名称唯一、原生列表与详情和人员授权读回、正常重启后同一 UUID 与原有内容仍可用。使用既有持久卷和 PostgreSQL，不引入额外激活事务、补偿状态机、项目审计表或故障恢复服务。数据库写入失败须按原生行为报告，不返回虚假成功；如果实际出现不完整记录，暂停使用受影响域，由运维人员核对原生记录后处置。高可用、故障注入矩阵、自动接管、灾备和复杂事务恢复不作为一期 Namespace 验收门槛。
 
