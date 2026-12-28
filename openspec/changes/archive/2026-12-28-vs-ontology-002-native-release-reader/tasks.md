@@ -2,7 +2,7 @@
 
 ## 1. 识别原生部署
 
-- [x] 1.1 在 `coa-model-runtime` 增加只读部署判定，用[原生路由测试](../../../packages/ontology-engine/tests/unit/test_versions_router.py)对应的固定响应验证 A 生效、B 仅发布、A 不在首页及 B 切图前失败时仍选择 A。
+- [x] 1.1 在 `coa-model-runtime` 增加只读部署判定，用[原生路由测试](../../../../packages/ontology-engine/tests/unit/test_versions_router.py)对应的固定响应验证 A 生效、B 仅发布、A 不在首页及 B 切图前失败时仍选择 A。
 - [x] 1.2 用参数化测试验证无部署 ID、非发布状态、退役、部署中、详情冲突、部分失败后又提前失败均返回不可用，不下载文件。
 
 ## 2. 校验并交付本体

@@ -1,6 +1,6 @@
 # Acceptance
 
-验收范围按[规划](../../../docs/vertical-slices/model-serve-native-release.md#vs-ontology-002)约定：002 用原生 API 只读契约与固定响应样例验收，不要求真实环境往返。
+验收范围按[规划](../../../../docs/vertical-slices/model-serve-native-release.md#vs-ontology-002)约定：002 用原生 API 只读契约与固定响应样例验收，不要求真实环境往返。
 
 ## 已执行检查
 
