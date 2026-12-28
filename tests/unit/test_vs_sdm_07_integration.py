@@ -11,7 +11,13 @@ the Cedar decision seam (``build_service``) and the SQL writer seam the
 deployment's LLM factory normally fills. Everything between admission and the
 engine — dispatch readiness (including the sources-table read, served by moto
 while the replay runs), live protocol reads per viewId, credential selection,
-paged reads, federation planning, the DataFusion session — runs real.
+the whole-plan SQL submission, federation planning — runs real.
+
+VS-SDM-014 — every approved plan is ONE whole-plan SQL submission to the
+formal SQL path on the approved origin: the single-model replay submits once
+with its own participant binding, the federated JOIN submits once with both
+participant bindings echoed back, and the model rowset GET path is never read
+on any path. There is no session and no in-process compute.
 
 The replay proves the handoff facts 08 and 12 consume: the shared credential
 references (``sdm-metadata`` / ``sdm-query``), the per-model published-version
@@ -31,17 +37,27 @@ import pytest
 # isort: off
 
 # The harnesses put deploy/sdm-connector on sys.path before sdm_connector imports.
-from vs_sdm_04_harness import ARN, DATABASE, DETAIL_COLUMNS, DETAIL_SQL, GROUP_COLUMN, NS, SRC
+from vs_sdm_04_harness import (
+    ARN,
+    DATABASE,
+    DETAIL_COLUMNS,
+    DETAIL_SQL,
+    GROUP_COLUMN,
+    NS,
+    QUERY_VALUE,
+    SRC,
+    SQL_PATH,
+    SqlFixtureService,
+    sql_envelope,
+)
 from vs_sdm_05_harness import SERVE_ORIGIN, SERVE_PORT, SNAPSHOT_BASIS, TEST_TOKEN_VALUE, StubSqlWriter
 from vs_sdm_06_harness import (
     COMPANION_APPROVED,
-    COMPANION_CHECKSUM,
     COMPANION_CODE,
-    COMPANION_QUERY_PATH,
+    COMPANION_TABLE,
     COMPANION_VERSION,
     JOIN_INNER_SQL,
     build_companion_entry,
-    build_companion_rowset,
     companion_protocol,
 )
 from vs_sdm_07_harness import (
@@ -49,11 +65,8 @@ from vs_sdm_07_harness import (
     METADATA_REF,
     METADATA_VALUE,
     NAMED_CODE,
-    NAMED_QUERY_PATH,
-    NAMED_SORT,
     NAMED_VIEW_ID,
     QUERY_REF,
-    QUERY_VALUE,
     ContractRecordingServer,
     admit_named_source_in_dynamo,
     build_named_entry,
@@ -81,6 +94,14 @@ CONSOLE_PROTOCOL_PATHS = (
     f"/v1/console/views/{NAMED_VIEW_ID}/api-protocol",
     f"/v1/console/views/{COMPANION_CODE}/api-protocol",
 )
+COMPANION_QUERY_PATH = companion_protocol()["apiProtocol"]["queryPath"]
+NAMED_PARTICIPANTS = [{"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS}]
+# The 06 harness's join_participants() echoes the 04 same-name code (S00017H); the
+# named-code primary here is published as item_material_requirement.
+FEDERATED_PARTICIPANTS = [
+    *NAMED_PARTICIPANTS,
+    {"code": COMPANION_CODE, "publishedVersion": COMPANION_VERSION, "snapshot": SNAPSHOT_BASIS},
+]
 
 
 def prepare_replay_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -96,6 +117,13 @@ def prepare_replay_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
 
 
+def attach_sql_service(server: ContractRecordingServer) -> SqlFixtureService:
+    """A canned SQL service on the formal path; the rowset GET path is never read."""
+    service = SqlFixtureService()
+    server.attach_sql_service(service.handle)
+    return service
+
+
 def write_federated_files(server: ContractRecordingServer, tmp_path: Path) -> tuple[Path, dict[str, Path]]:
     """The two-model trust files and their serve configuration file."""
     entry = build_named_entry(server.endpoint)
@@ -107,7 +135,6 @@ def write_federated_files(server: ContractRecordingServer, tmp_path: Path) -> tu
         write_named_serve_config(
             tmp_path,
             paths,
-            execution_backend="datafusion",
             federation_models=(COMPANION_CODE,),
             scope_columns={NAMED_CODE: DETAIL_GRANT, COMPANION_CODE: COMPANION_APPROVED},
         ),
@@ -172,24 +199,25 @@ def replay_env(monkeypatch: pytest.MonkeyPatch) -> None:
 class TestFederatedReplayThroughRealFactory:
     """4.1 — the single-table and companion models replay through the factory."""
 
-    async def test_the_join_replays_over_both_models_with_shared_references(
+    async def test_the_join_replays_over_both_models_with_one_submission(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
     ) -> None:
         from moto import mock_aws
 
         server = ContractRecordingServer(
-            row_count=2,
             route_console_for={NAMED_VIEW_ID: named_protocol_doc(), COMPANION_CODE: companion_protocol()},
-            query_specs={
-                COMPANION_QUERY_PATH: {
-                    "rows": build_companion_rowset(),
-                    "sort": "id:asc",
-                    "batch": SNAPSHOT_BASIS,
-                    "version": COMPANION_VERSION,
-                    "checksum": COMPANION_CHECKSUM,
-                    "max_page_size": 500,
-                }
-            },
+        )
+        service = attach_sql_service(server)
+        service.respond_default(
+            200,
+            sql_envelope(
+                ("id", "materials_id", "materials_name"),
+                [
+                    {"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"},
+                    {"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"},
+                ],
+                participants=FEDERATED_PARTICIPANTS,
+            ),
         )
         config_path, paths = write_federated_files(server, tmp_path)
         args = build_parser().parse_args(["--config", str(config_path), "--port", str(SERVE_PORT)])
@@ -210,16 +238,25 @@ class TestFederatedReplayThroughRealFactory:
                 assert sorted(request["path"] for request in server.console_requests()) == sorted(
                     CONSOLE_PROTOCOL_PATHS
                 )
-                # business reads address each approved query path with the approved facts
-                primary_reads = server.business_requests(NAMED_QUERY_PATH)
-                companion_reads = server.business_requests(COMPANION_QUERY_PATH)
-                assert len(primary_reads) == 1 and len(companion_reads) == 1
-                for request in [*primary_reads, *companion_reads]:
-                    assert request["authorization"] == f"Bearer {QUERY_VALUE}"
-                    assert request["api_key"] == ""
-                    assert request["params"]["batch"] == SNAPSHOT_BASIS
-                assert primary_reads[0]["params"]["sort"] == NAMED_SORT
-                assert companion_reads[0]["params"]["sort"] == "id:asc"
+                # VS-SDM-014 — the whole federated plan is ONE SQL submission
+                # addressing both models by their published codes; the rowset
+                # path of neither model is ever read
+                submissions = server.sql_requests()
+                assert len(submissions) == 1
+                submission = submissions[0]
+                assert submission["path"] == SQL_PATH
+                assert submission["authorization"] == f"Bearer {QUERY_VALUE}"
+                assert submission["api_key"] == ""
+                assert submission["body"]["participants"] == [
+                    {"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS},
+                    {"code": COMPANION_CODE, "publishedVersion": COMPANION_VERSION, "snapshot": SNAPSHOT_BASIS},
+                ]
+                assert submission["body"]["maxRows"] == 10_001  # the serve's default maxResults (10000) + 1
+                statement = submission["body"]["statement"]
+                assert COMPANION_TABLE in statement and NAMED_CODE in statement and DATABASE not in statement
+                assert server.business_requests() == []
+                assert server.business_requests(COMPANION_QUERY_PATH) == []
+                assert len(service.requests) == 1
                 # the credential references and version boundaries 08 and 12 consume
                 assert strategy._binding.query_credential_ref == QUERY_REF
                 assert strategy._binding.metadata_credential_ref == METADATA_REF
@@ -228,17 +265,70 @@ class TestFederatedReplayThroughRealFactory:
         finally:
             server.close()
 
+    async def test_a_service_fault_on_the_federated_plan_delivers_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
+    ) -> None:
+        """502 on the one federated submission: controlled 502, no empty result, no rowset fallback."""
+        from vs_sdm_05_harness import refusal_body
+
+        from moto import mock_aws
+
+        server = ContractRecordingServer(
+            route_console_for={NAMED_VIEW_ID: named_protocol_doc(), COMPANION_CODE: companion_protocol()},
+        )
+        service = attach_sql_service(server)
+        service.respond_default(502, {"message": "injected fault"})
+        config_path, paths = write_federated_files(server, tmp_path)
+        args = build_parser().parse_args(["--config", str(config_path), "--port", str(SERVE_PORT)])
+        stub_replay_admission(monkeypatch)
+        try:
+            with mock_aws():
+                admit_named_source_in_dynamo(SOURCES_TABLE)
+                activate_models(paths, (NAMED_CODE, COMPANION_CODE))
+                app = build_sql_serve_runtime(args)
+                strategy = app._deps.orchestrator._structured_query_tier._strategies[0]
+                strategy._sql_generator = StubSqlWriter(JOIN_INNER_SQL)
+                body = refusal_body(await invoke(app, sql_payload()))
+                assert body["statusCode"] == 502
+                assert body["error"] == "DataSourceUnavailableError"
+                assert "result" not in body
+                # the plan reached the approved service and the failure never fell
+                # back to a rowset read or another path. The native NL→SQL shot
+                # loop retries a failing plan once (max_shots=2): two submissions,
+                # both to the formal SQL path, zero delivered.
+                submissions = server.sql_requests()
+                assert len(submissions) == 2
+                assert all(submission["path"] == SQL_PATH for submission in submissions)
+                assert all(submission["body"]["participants"] == FEDERATED_PARTICIPANTS for submission in submissions)
+                assert server.business_requests() == []
+                assert server.business_requests(COMPANION_QUERY_PATH) == []
+                assert QUERY_VALUE not in json.dumps(body)
+        finally:
+            server.close()
+
 
 class TestSingleTableApiKeyReplay:
     """The api-key deployment replays one model through the same factory."""
 
-    async def test_the_replay_reads_with_the_api_key_header_only(
+    async def test_the_replay_submits_once_with_the_api_key_header_only(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
     ) -> None:
         from moto import mock_aws
 
         monkeypatch.setenv("SDM_CREDENTIAL_SDM_QUERY", API_KEY_VALUE)
-        server = ContractRecordingServer(row_count=2)
+        server = ContractRecordingServer()
+        service = attach_sql_service(server)
+        service.respond_default(
+            200,
+            sql_envelope(
+                DETAIL_COLUMNS,
+                [
+                    {"materials_name": "材料-0001", "copy_cnt": 2, "material_necessity": True},
+                    {"materials_name": "材料-0002", "copy_cnt": 2, "material_necessity": True},
+                ],
+                participants=NAMED_PARTICIPANTS,
+            ),
+        )
         entry = build_named_entry(server.endpoint)
         paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
         config_path = write_named_serve_config(
@@ -246,7 +336,6 @@ class TestSingleTableApiKeyReplay:
             paths,
             query_auth_mode="api_key",
             scope_columns={NAMED_CODE: DETAIL_GRANT},
-            execution_backend="datafusion",
         )
         args = build_parser().parse_args(["--config", str(config_path), "--port", str(SERVE_PORT)])
         stub_replay_admission(monkeypatch)
@@ -260,15 +349,23 @@ class TestSingleTableApiKeyReplay:
                 body = serve_body(await invoke(app, sql_payload()))
                 rows = body["result"]["resultRows"]
                 assert len(rows) == 2
-                requests = server.business_requests()
-                assert len(requests) == 1
-                request = requests[0]
-                assert request["path"] == NAMED_QUERY_PATH
-                assert request["api_key"] == API_KEY_VALUE
-                assert request["authorization"] == ""  # the API key never travels via Authorization
+                # VS-SDM-014 — one SQL submission on the formal path; the API key
+                # never travels via Authorization and the rowset path is never read
+                submissions = server.sql_requests()
+                assert len(submissions) == 1
+                submission = submissions[0]
+                assert submission["path"] == SQL_PATH
+                assert submission["api_key"] == API_KEY_VALUE
+                assert submission["authorization"] == ""
+                assert submission["body"]["participants"] == NAMED_PARTICIPANTS
+                assert server.business_requests() == []
                 assert [entry_["path"] for entry_ in server.console_requests()] == [
                     f"/v1/console/views/{NAMED_VIEW_ID}/api-protocol"
                 ]
+                for request in server.console_requests():
+                    assert request["authorization"] == f"Bearer {METADATA_VALUE}"
+                    assert request["api_key"] == ""
+                assert len(service.requests) == 1
         finally:
             server.close()
 
@@ -281,11 +378,11 @@ class TestDisabledExtension:
     ) -> None:
         from moto import mock_aws
 
-        server = ContractRecordingServer(row_count=2)
+        server = ContractRecordingServer()
         entry = build_named_entry(server.endpoint)
         paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
         paths["registry"].write_text(json.dumps({"connectors": {}}), encoding="utf-8")
-        config_path = write_named_serve_config(tmp_path, paths, execution_backend="datafusion")
+        config_path = write_named_serve_config(tmp_path, paths)
         args = build_parser().parse_args(["--config", str(config_path), "--port", str(SERVE_PORT)])
         stub_replay_admission(monkeypatch)
         try:

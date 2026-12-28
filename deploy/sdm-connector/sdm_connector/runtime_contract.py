@@ -9,8 +9,7 @@ the *approved* runtime contract — the only facts a query execution may address
 This module is the one place that turns an approved snapshot into:
 
 * the frozen :class:`ModelRuntimeContract` a plan may cite (the approved query
-  path, page ceiling and page-end semantics — never re-derived from a live
-  read), and
+  path — never re-derived from a live read), and
 * the live api-protocol reader that polls the console **by the trusted
   ``viewId``**, so a model whose published code differs from its resource id
   (S00017H vs ``item_material_requirement``) is still audited at its own
@@ -41,10 +40,9 @@ class ModelRuntimeContract:
 
     ``view_id`` is the console resource id the metadata reads poll;
     ``code`` is the published code the business query path is addressed by.
-    ``query_path``, ``max_page_size`` and ``page_end_semantics`` come from the
-    discovery snapshot's recorded declaration — the plan cites them as the
-    approved read surface, and the live protocol is only ever compared
-    against them, never substituted for them.
+    ``query_path`` comes from the discovery snapshot's recorded declaration —
+    the plan cites it as the approved read surface, and the live protocol is
+    only ever compared against it, never substituted for it.
     """
 
     namespace_id: str
@@ -57,8 +55,6 @@ class ModelRuntimeContract:
     checksum: str
     contract_digest: str
     query_path: str
-    max_page_size: int
-    page_end_semantics: str
 
 
 class RuntimeContractResolver:
@@ -111,18 +107,6 @@ class RuntimeContractResolver:
                 "missing-approved-query-path",
                 f"model {code!r} carries an approved query path that is not a usable path",
             )
-        max_page_size = approved.get("maxPageSize")
-        if not isinstance(max_page_size, int) or isinstance(max_page_size, bool) or not 1 <= max_page_size <= 1000:
-            raise SdmExecutionRefused(
-                "missing-approved-page-size",
-                f"model {code!r} carries no approved page ceiling in its query declaration",
-            )
-        page_end = approved.get("pageEndSemantics")
-        if not str(page_end or "").strip():
-            raise SdmExecutionRefused(
-                "missing-approved-page-end",
-                f"model {code!r} carries no approved page-end semantics in its query declaration",
-            )
         return ModelRuntimeContract(
             namespace_id=self._namespace_id,
             source_id=self._source_id,
@@ -134,8 +118,6 @@ class RuntimeContractResolver:
             checksum=str(entry.get("checksum", "")),
             contract_digest=str(entry["contractDigest"]),
             query_path=query_path,
-            max_page_size=max_page_size,
-            page_end_semantics=str(page_end),
         )
 
     def protocol_reader(self, code: str) -> Callable[[], Any]:

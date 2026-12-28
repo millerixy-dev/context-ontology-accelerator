@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """VS-SDM-11 — 任务 1.2：ExecutionBackend 协议与执行器复核边界。
 
-注入记录型后端重放已授权查询：prepare 只收到一次冻结计划与只读上下文，
+VS-SDM-014 之后一次执行只有一次整体下推：注入记录型后端重放已授权查询，
+prepare 只收到一次冻结计划，execute 只被调用一次并携带只读上下文（批准计划、
+参与模型绑定、请求截止时间），无论成功、失败或交付前撤权，引擎都只释放一次；
 构造与 prepare 阶段零业务读取；目标扩大字段范围、改变谓词、参数、连接或
-排序语义时，执行器在任何业务请求前拒绝并只释放一次资源。
+排序语义时，执行器在任何业务请求前拒绝。
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from vs_sdm_04_harness import (
     NS,
     QUERY_BEARER,
     RequestBudget,
+    RevocationProbe,
     SRC,
     TABLE,
     make_context,
@@ -35,7 +38,7 @@ from vs_sdm_11_harness import (
     tampered_target,
 )
 from sdm_connector.execution_backend import ExecutionBackend
-from sdm_connector.query_executor import ModelReadSpec, SdmExecutionRefused, TrustedQueryContext
+from sdm_connector.query_executor import ModelReadSpec, SdmExecutionFailed, SdmExecutionRefused, TrustedQueryContext
 
 pytestmark = pytest.mark.unit
 
@@ -63,7 +66,7 @@ class TestBackendProtocol:
 
 
 class TestPreparePhase:
-    """The recording backend receives one frozen plan and reads nothing."""
+    """The recording backend receives one frozen plan, executes once and reads nothing."""
 
     async def test_prepare_receives_the_frozen_plan_once_without_any_business_read(self) -> None:
         server = make_server()
@@ -77,18 +80,22 @@ class TestPreparePhase:
         logical = backend.prepared[0]
         assert "WHERE id = 10" in logical.normalized_statement  # the frozen bound text
         assert not server.business_requests()  # zero reads through construction and prepare
-        assert len(backend.executions) == 1
+        assert len(backend.executions) == 1  # exactly one execution per request
         assert backend.closed == 1
 
     async def test_the_execution_context_is_read_only_and_carries_the_plan_once(self) -> None:
         server = make_server()
-        budget = RequestBudget(wall_clock_seconds=60.0)
+        # A budget shorter than the per-execution timeout: the deadline the context
+        # carries must be the request's fixed one, never a renewed per-execution one.
+        budget = RequestBudget(wall_clock_seconds=2.5)
+        probe = RevocationProbe()
         backend = RecordingBackend()
-        executor = make_recording_executor(server, backend, budget=budget)
+        executor = make_recording_executor(server, backend, budget=budget, probe=probe)
         try:
             await executor.execute(PARAM_SQL, namespace=NS, data_source_id=SRC, params=dict(PARAM_VALUES), max_rows=100)
         finally:
             server.close()
+        assert len(backend.executions) == 1  # the backend is called once per request
         target, execution = backend.executions[0]
         plan = execution.plan
         assert plan.logical is backend.prepared[0]  # the handed plan is the frozen one
@@ -97,17 +104,17 @@ class TestPreparePhase:
         assert isinstance(specs, tuple) and len(specs) == 1
         assert isinstance(specs[0], ModelReadSpec)
         assert specs[0].relation == TABLE and specs[0].model_code == CODE
-        assert execution.budget is budget  # the request's shared budget, not a copy
-        assert isinstance(execution.deadline, float) and execution.deadline > 0.0
-        assert callable(execution.probe) and execution.reader is not None  # one bound page reader
-        assert execution.max_full_rows == 50_000  # the executor's configured full-read cap
+        assert execution.deadline == pytest.approx(budget.started_at + budget.wall_clock_seconds)
+        assert probe.calls == 2  # one probe before the submission, one before delivery
         # VS-SDM-10: the frozen plan's referenced columns — what an empty rowset
-        # still needs to compile — and never wider than the credential scope.
-        assert execution.schema_scope == plan.referenced_columns == {"materials_name", "copy_cnt", "id"}
-        assert execution.schema_scope <= AUTHORIZED_SCOPE
-        await execution.probe("context-check")  # the probe re-checks authorization when called
+        # still needs to compile — never wider than the credential scope.
+        assert plan.referenced_columns == {"materials_name", "copy_cnt", "id"}
+        assert plan.referenced_columns <= AUTHORIZED_SCOPE
         assert not isinstance(execution, TrustedQueryContext)
+        # VS-SDM-014: the context carries exactly the plan, its bindings and the
+        # deadline — no page reader, probe, budget copy or credential crosses into it.
         names = {entry.name for entry in fields(execution)}
+        assert names == {"plan", "specs", "deadline"}
         assert "query_bearer" not in names and "credential" not in " ".join(names)
         carried = {str(getattr(execution, entry.name)) for entry in fields(execution)}
         assert QUERY_BEARER not in carried  # the context never carries the query credential
@@ -177,6 +184,54 @@ class TestPrepareFailure:
         finally:
             server.close()
         assert backend.executions == [] and backend.closed == 1
+        assert not server.business_requests()
+
+
+class TestExecuteFailure:
+    """A failing execution or a delivery-time revocation releases the backend once and delivers nothing."""
+
+    async def test_a_failing_execution_propagates_and_releases_once(self) -> None:
+        server = make_server()
+        backend = RecordingBackend(execute_raises=SdmExecutionFailed("sql-service-unavailable", "HTTP 502"))
+        executor = make_recording_executor(server, backend)
+        try:
+            with pytest.raises(SdmExecutionFailed) as excinfo:
+                await executor.execute(
+                    PARAM_SQL, namespace=NS, data_source_id=SRC, params=dict(PARAM_VALUES), max_rows=100
+                )
+        finally:
+            server.close()
+        assert excinfo.value.reason == "sql-service-unavailable"
+        assert len(backend.executions) == 1 and backend.closed == 1  # the engine is closed even on failure
+        assert not server.business_requests()
+
+    async def test_a_revocation_before_delivery_discards_the_result_and_releases_once(self) -> None:
+        server = make_server()
+
+        class DeliveryProbe:
+            """Authorized through the submission; revoked at the delivery gate."""
+
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def __call__(self) -> None:
+                self.calls += 1
+                if self.calls >= 2:  # probe 1 passes before the submission, probe 2 is the delivery gate
+                    raise PermissionError("grant withdrawn")
+
+        delivery_probe = DeliveryProbe()
+        backend = RecordingBackend()
+        executor = make_recording_executor(server, backend, probe=delivery_probe)
+        try:
+            with pytest.raises(SdmExecutionFailed) as excinfo:
+                await executor.execute(
+                    PARAM_SQL, namespace=NS, data_source_id=SRC, params=dict(PARAM_VALUES), max_rows=100
+                )
+        finally:
+            server.close()
+        assert excinfo.value.reason == "revoked" and "before-delivery" in excinfo.value.message
+        assert delivery_probe.calls == 2
+        assert len(backend.executions) == 1 and backend.closed == 1  # the computed result is never delivered
         assert not server.business_requests()
 
 

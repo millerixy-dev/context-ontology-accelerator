@@ -49,8 +49,10 @@ from vs_sdm_04_harness import (  # noqa: E402
     METADATA_REF,
     NS,
     ORDER_KEYS,
+    SQL_PATH,
     SRC,
     build_rowset,
+    make_query_credentials,
 )
 from vs_sdm_05_harness import SCOPE_POLICY_REF, SCOPE_VALID_UNTIL  # noqa: E402
 
@@ -162,6 +164,29 @@ class _RecordingHandler(BaseHTTPRequestHandler):
         status, body = entry
         self._send(status, body)
 
+    def do_POST(self) -> None:  # noqa: N802 - stdlib name
+        server: _RecordingHTTPServer = self.server  # type: ignore[assignment]
+        split = urlsplit(self.path)
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length else b"{}"
+        body: Any = json.loads(raw.decode("utf-8")) if raw else None
+        with server.lock:
+            server.requests.append(
+                {
+                    "path": split.path,
+                    "params": {},
+                    "authorization": self.headers.get("Authorization", ""),
+                    "api_key": self.headers.get("X-API-Key", ""),
+                    "body": body,
+                }
+            )
+        handler = server.sql_routes.get(split.path)
+        if handler is None:
+            self._send(404, {"message": "not found"})
+            return
+        status, response = handler(body)
+        self._send(status, response)
+
     def _send_query_page(self, path: str, params: dict[str, str], server: _RecordingHTTPServer) -> None:
         """One paged model query answer over the approved snapshot contract."""
         rows = server.rows_by_path[path]
@@ -216,6 +241,7 @@ class _RecordingHTTPServer(ThreadingHTTPServer):
     rows_by_path: dict[str, list[dict[str, Any]]]
     query_specs: dict[str, dict[str, Any]]
     requests: list[dict[str, Any]]
+    sql_routes: dict[str, Any]
     lock: threading.Lock
 
     def __init__(
@@ -233,6 +259,7 @@ class _RecordingHTTPServer(ThreadingHTTPServer):
         self.query_specs = dict(query_specs)
         self.query_paths = set(rows_by_path)
         self.fault_statuses = dict(fault_statuses)
+        self.sql_routes: dict[str, Any] = {}
         super().__init__(("127.0.0.1", 0), _RecordingHandler)
 
     def fault_for_request(self, path: str, params: dict[str, str]) -> int | None:
@@ -322,6 +349,15 @@ class ContractRecordingServer:
         """The recorded requests that hit the approved model query path."""
         return [request for request in self.served_paths() if request["path"] == query_path]
 
+    def attach_sql_service(self, service: Any, *, path: str = SQL_PATH) -> None:
+        """Register a canned SQL service on the formal pushdown path."""
+        handler = getattr(service, "handle", None)
+        self.httpd.sql_routes[path] = service if callable(service) else handler
+
+    def sql_requests(self) -> list[dict[str, Any]]:
+        """The recorded SQL submissions with their credential headers."""
+        return [request for request in self.served_paths() if "body" in request]
+
     def close(self) -> None:
         self.httpd.shutdown()
         self.httpd.server_close()
@@ -332,20 +368,21 @@ def make_named_executor(
     context: Any,
     *,
     versions: VersionManifest,
-    page_reader_factory: Any | None = None,
+    backend_factory: Any | None = None,
+    sql_path: str = SQL_PATH,
+    credential_provider: Any | None = None,
 ) -> Any:
     """The real executor over the named-code contract and the recording origin.
 
-    ``page_reader_factory`` defaults to a plain bearer client; the credential
-    suites pass :class:`~sdm_connector.query_credentials.QueryClientFactory`
-    so the outbound header is whatever the selected provider resolves.
+    VS-SDM-014 — the execution route is the whole-plan pushdown backend; the
+    default client submits to the formal SQL path with the harness bearer
+    credential, and the credential suites inject their own provider.
     """
     from sdm_connector.api_client import SdmApiClient
-    from sdm_connector.query_client import SdmQueryClient
     from sdm_connector.query_executor import SdmQueryExecutor, SingleModelPolicy
     from sdm_connector.registry import ConnectorBinding
     from sdm_connector.runtime_contract import RuntimeContractResolver
-    from sdm_connector.sql_engine import LocalSqlEngine
+    from sdm_connector.sql_pushdown import SdmPushdownEngine, SdmSqlClient
 
     entry = versions.entry(NS, SRC, NAMED_CODE)
     assert entry is not None
@@ -372,14 +409,14 @@ def make_named_executor(
         binding_candidate=build_named_candidate(entry),
         activation_reader=lambda: NAMED_ACTIVE_RELEASE,
     )
-    return SdmQueryExecutor(
-        context=context,
-        policy=policy,
-        page_reader_factory=page_reader_factory
-        or (lambda bearer: SdmQueryClient(server.endpoint, bearer=bearer, timeout=10.0)),
-        session_factory=LocalSqlEngine,
-        max_full_rows=50_000,
-    )
+    if backend_factory is None:
+        sql_client = SdmSqlClient(
+            server.endpoint,
+            sql_path,
+            credential_provider=credential_provider or make_query_credentials(),
+        )
+        backend_factory = lambda: SdmPushdownEngine(client=sql_client)  # noqa: E731 — one backend per execution
+    return SdmQueryExecutor(context=context, policy=policy, backend_factory=backend_factory)
 
 
 def write_named_trust_files(
@@ -496,6 +533,9 @@ def write_named_serve_config(
         "bindingManifestPath": str(paths["bindings"]),
         "readinessStorePath": str(paths["readiness"]),
         "snapshotBasis": "batch-2026-12-26",
+        # VS-SDM-014 — the formal SQL path is required; suites override it for
+        # the misconfiguration refusals.
+        "sqlQueryPath": SQL_PATH,
     }
     if query_auth_mode is not None:
         config["queryAuthMode"] = query_auth_mode

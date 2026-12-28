@@ -1,49 +1,50 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Request-scoped query executor over SDM rowsets (VS-SDM-04, EP4).
+"""Request-scoped query executor over the approved SDM SQL service (VS-SDM-04, EP4).
 
 Implements the native :class:`~coa_serve.clients.base.QueryExecutor` protocol
-against the self-hosted SDM assembly: the approved outer SQL runs in a
-request-level DataFusion session over the full, authorized rowsets the SDM
-model APIs returned in pages — one model for a single-model plan, one
-participant rowset per model for a federated plan (EP6). The native method
-signature, keyword arguments and :class:`~coa_serve.clients.base.QueryResult`
-are unchanged — callers never gain an identity parameter.
+against the self-hosted SDM assembly: SQL is computed only by the approved
+SDM SQL service — the executor submits each approved plan exactly once,
+whole, and never downloads model detail rows to compute locally. One model
+for a single-model plan, every participant of the plan for a federated plan
+(EP6). The native method signature, keyword arguments and
+:class:`~coa_serve.clients.base.QueryResult` are unchanged — callers never
+gain an identity parameter.
 
 Identity and authorization live in an immutable
 :class:`TrustedQueryContext` the assembly injects at construction, one per
 user request. The executor never reads identity from user SQL, tool
 arguments or globals. Every execution re-approves the final plan through the
 injected :class:`PlanPolicy` (correction and probe requests share the
-request's budget), re-checks authorization per page and again before
-delivery, and fails the whole query — never a partial success — on drift,
-revocation, timeout, protocol breaks or resource overrun.
+request's budget), re-checks authorization before the submission and again
+before delivery, and fails the whole query — never a partial success — on
+drift, revocation, timeout, protocol breaks or resource overrun. There is no
+second business submission: a failed execution is never replayed on another
+path.
 
 Error contract: :class:`SdmExecutionRefused` is raised before any business
-read (zero SDM ``/query`` requests happened); :class:`SdmExecutionFailed`
-aborts an in-flight read and releases the request's session and data. Both
-carry a stable ``reason`` and a caller-safe message — no row values, no
-credential values, no endpoint.
+read (zero SDM requests happened); :class:`SdmExecutionFailed` aborts an
+in-flight submission and releases the request's data. Both carry a stable
+``reason`` and a caller-safe message — no row values, no credential values,
+no endpoint.
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from coa_serve.clients.base import QueryResult
 
-from sdm_connector.envelope import PAGE_END_SEMANTICS
 from sdm_connector.registry import ConnectorBinding
 
 if TYPE_CHECKING:
     from sdm_connector.execution_backend import CompiledTarget, ExecutionBackend, LogicalPlan
 
 MAX_TIMEOUT_SECONDS = 300
-DEFAULT_MAX_FULL_ROWS = 50_000
 
 _AGGREGATE_FUNCTIONS = {"count", "sum", "avg", "min", "max"}
 _SCALAR_FUNCTIONS = {
@@ -59,8 +60,6 @@ _SCALAR_FUNCTIONS = {
     "concat",
     "nullif",
 }
-
-QUERY_PAGE_END_SEMANTICS = PAGE_END_SEMANTICS
 
 
 class SdmExecutionRefused(RuntimeError):
@@ -98,44 +97,30 @@ class ExecutorUnavailable(RuntimeError):
 
 @dataclass
 class RequestBudget:
-    """The wall-clock and read budget one user request shares across executions.
+    """The wall-clock budget one user request shares across executions.
 
     Correction and probe executions of the same user request spend the same
-    budget: the deadline is fixed at request start and the cumulative SDM row
-    counter only grows. Neither is renewable.
+    budget: the deadline is fixed at request start and is never renewable.
     """
 
     wall_clock_seconds: float
-    max_total_rows: int = 200_000
     started_at: float = field(default_factory=time.monotonic)
-    rows_read: int = 0
-    pages_read: int = 0
 
     def remaining_seconds(self) -> float:
         """Seconds left before the request deadline passes."""
         return self.wall_clock_seconds - (time.monotonic() - self.started_at)
 
-    def record_read(self, rows: int) -> None:
-        """Count one delivered page; refuse the request once rows run out."""
-        self.pages_read += 1
-        self.rows_read += rows
-        if self.rows_read > self.max_total_rows:
-            raise SdmExecutionFailed("budget-exhausted", "the request's cumulative SDM read budget is exhausted")
-
-
-PROOF_PATH_COMPUTATION = "sql-computation"
-PROOF_PATH_DETAIL = "detail-fetch"
-
 
 @dataclass(frozen=True)
 class ModelScopeProof:
-    """One participant's scope qualification across execution paths (EP8.4).
+    """One participant's scope qualification evidence (EP8.4).
 
     Issued by the resolver from the request's evidence and carried by the
-    request context. A computation permission (running the approved SQL over
-    the registered rowsets) never implies permission to download detail rows:
-    the detail-fetch path additionally requires the participant's grant to
-    allow it.
+    request's scope pins: a readable-column grant proves SQL computation over
+    the model's data, fetching its detail rows does not — the detail-fetch
+    eligibility rides the participant's own grant and stays evidence for the
+    independently approved baseline and row-key tooling only. The SQL serve
+    never fetches detail rows, so the proof gates no execution path.
     """
 
     model_code: str
@@ -144,42 +129,6 @@ class ModelScopeProof:
     credential_version: str
     row_policy_ref: str
     detail_fetch_allowed: bool
-
-
-def execution_path(tree: Any) -> str:
-    """Which path the parsed statement runs: in-engine computation or detail fetch.
-
-    Statements with aggregates, grouping or having compute over the registered
-    rowsets; every other statement delivers rows drawn from the source.
-    """
-    from sqlglot import exp
-
-    if tree.find(exp.AggFunc) is not None or tree.find(exp.Group) is not None or tree.find(exp.Having) is not None:
-        return PROOF_PATH_COMPUTATION
-    return PROOF_PATH_DETAIL
-
-
-def verify_scope_path(proofs: Mapping[str, ModelScopeProof], model_code: str, path: str) -> None:
-    """One participant must qualify for the executed path (EP8.4).
-
-    Contexts assembled without scope proofs keep the column-level checks only;
-    the serve always issues proofs. The detail-fetch path refuses unless the
-    participant's own evidence grants detail reads — a computation permission
-    is not one, and another model's permission says nothing about this model.
-    """
-    if not proofs:
-        return
-    proof = proofs.get(model_code)
-    if proof is None:
-        raise SdmExecutionRefused(
-            "scope-path-unproven",
-            f"model {model_code!r} carries no scope proof for the executed path",
-        )
-    if path == PROOF_PATH_DETAIL and not proof.detail_fetch_allowed:
-        raise SdmExecutionRefused(
-            "detail-fetch-unproven",
-            f"model {model_code!r} grants SQL computation only; its detail rows may not be fetched",
-        )
 
 
 @dataclass(frozen=True)
@@ -194,7 +143,7 @@ class TrustedQueryContext:
     actually return. Both come from independent scope evidence (EP8.1), and
     the resolver proves ``credential_scope_columns ⊆ authorized_columns``
     before the request runs: the credential cannot reach beyond the grant, so
-    fetched rows are already limited to the authorized columns and no
+    submitted rows are already limited to the authorized columns and no
     post-filtering of wider data happens. Every referenced column must sit
     inside BOTH scopes (EP8.2).
     """
@@ -204,35 +153,25 @@ class TrustedQueryContext:
     source_id: str
     authorized_columns: frozenset[str]
     credential_scope_columns: frozenset[str]
-    query_bearer: str
     snapshot_basis: str
     authorization_probe: Callable[[], None]
     budget: RequestBudget
-    scope_proofs: Mapping[str, ModelScopeProof] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class ModelReadSpec:
-    """One participant model's read instructions inside an approved plan (EP6).
+    """One participant model's read binding inside an approved plan (EP6).
 
     A single-model plan derives exactly one spec from its own fields; a
-    federated plan carries one per participant. The executor reads every
-    participant's rowset page by page under its own approved order, then
-    registers each logical relation exactly once before running the plan's
-    final statement.
+    federated plan carries one per participant. The spec binds the logical
+    relation to its published code, version and snapshot basis — the facts
+    the SQL service must echo back for the result to be accepted.
     """
 
     relation: str
     model_code: str
     published_version: str
-    checksum: str
-    query_path: str
-    sort: str
-    order_keys: tuple[str, ...]
-    page_size: int
     snapshot_basis: str
-    referenced_columns: frozenset[str]
-    declared_columns: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True)
@@ -240,14 +179,12 @@ class ApprovedPlan:
     """The immutable execution plan an approval produced, checked before reads.
 
     ``statement`` is the exact text the engine runs: parameters bound, the
-    catalog-qualified table rewritten to the bare logical name the DataFusion
-    session registers, and the whole thing rendered in the engine dialect.
-    ``order_keys`` is the approved composite total order — the verified key
-    the binding recorded, never the Hub declaration alone. ``participants``
-    lists the per-model read specs of a federated plan (EP6); a single-model
-    plan leaves it empty and :meth:`read_specs` derives the one spec.
-    ``logical`` is the EP11.1 frozen caller-side plan (EP11) when the policy
-    supports it; plans without one keep the existing single-backend path.
+    catalog-qualified table rewritten to the bare logical name, and the whole
+    thing rendered in the submission dialect. ``participants`` lists the
+    per-model read bindings of a federated plan (EP6); a single-model plan
+    leaves it empty and :meth:`read_specs` derives the one spec. ``logical``
+    is the EP11.1 frozen caller-side plan (EP11) — SQL execution requires it:
+    a plan without one refuses before any submission.
     """
 
     statement: str
@@ -256,18 +193,14 @@ class ApprovedPlan:
     published_version: str
     checksum: str
     query_path: str
-    sort: str
-    order_keys: tuple[str, ...]
-    page_size: int
     snapshot_basis: str
     referenced_columns: frozenset[str]
     max_rows: int
-    declared_columns: tuple[tuple[str, str], ...] = ()
     participants: tuple[ModelReadSpec, ...] = ()
     logical: LogicalPlan | None = None
 
     def read_specs(self) -> tuple[ModelReadSpec, ...]:
-        """One read spec per participating model, primary first."""
+        """One read binding per participating model, primary first."""
         if self.participants:
             return self.participants
         return (
@@ -275,14 +208,7 @@ class ApprovedPlan:
                 relation=self.relation,
                 model_code=self.model_code,
                 published_version=self.published_version,
-                checksum=self.checksum,
-                query_path=self.query_path,
-                sort=self.sort,
-                order_keys=self.order_keys,
-                page_size=self.page_size,
                 snapshot_basis=self.snapshot_basis,
-                referenced_columns=self.referenced_columns,
-                declared_columns=self.declared_columns,
             ),
         )
 
@@ -299,10 +225,6 @@ class PlanPolicy(Protocol):
         context: TrustedQueryContext,
     ) -> ApprovedPlan:
         """Approve the final plan, or raise :class:`SdmExecutionRefused`."""
-        ...
-
-    def declared_columns(self) -> list[tuple[str, str]]:
-        """The published (name, data-type) pairs, in manifest ordinal order."""
         ...
 
 
@@ -353,10 +275,8 @@ class SingleModelPolicy:
         self._check_approval()
         self._check_scope(context)
         approved = self._check_live_protocol()
-        order_keys = self._order_keys(context)
         tree, columns = self._parse_and_audit(statement, params, context)
-        verify_scope_path(context.scope_proofs, str(self._manifest["code"]), execution_path(tree))
-        # EP11.1 — the caller-side plan is frozen before engine-dialect rendering.
+        # EP11.1 — the caller-side plan is frozen before dialect rendering.
         from sdm_connector.execution_backend import freeze_logical_plan
 
         logical = freeze_logical_plan(
@@ -373,38 +293,32 @@ class SingleModelPolicy:
             published_version=str(self._manifest["publishedVersion"]),
             checksum=str(self._manifest.get("checksum", "")),
             query_path=str(approved["queryPath"]),
-            sort=",".join(f"{column}:asc" for column in order_keys),
-            order_keys=order_keys,
-            page_size=int(approved["maxPageSize"]),
             snapshot_basis=context.snapshot_basis,
             referenced_columns=final_columns,
             max_rows=max_rows,
-            declared_columns=tuple(self.declared_columns()),
             logical=logical,
         )
 
-    def verify_activation(self, context: TrustedQueryContext) -> tuple[dict[str, Any], tuple[str, ...]]:
+    def verify_activation(self, context: TrustedQueryContext) -> dict[str, Any]:
         """The per-model activation a federated plan checks before any read.
 
-        Federation entry point (EP6): the approval chain, the approved query
-        declaration the live protocol must still match, and the approved order
-        keys of ONE participant. The caller-side statement checks stay with
-        the federated policy; the default :meth:`approve` keeps its own check
-        order for the single-model path. The returned declaration is the
-        approved one — the federated plan cites it, never the live document.
+        Federation entry point (EP6): the approval chain and the approved
+        query declaration the live protocol must still match. The caller-side
+        statement checks stay with the federated policy; the default
+        :meth:`approve` keeps its own check order for the single-model path.
+        The returned declaration is the approved one — the federated plan
+        cites it, never the live document.
         """
         self._check_approval()
-        approved = self._check_live_protocol()
-        order_keys = self._order_keys(context)
-        return approved, order_keys
+        return self._check_live_protocol()
 
     def _check_approval(self) -> None:
         """The recorded binding candidate must cite this exact contract, actively.
 
         A missing candidate, a cross-domain or cross-source record, a version
-        drift, a missing or stale discovery-snapshot reference, a key outside
-        the published contract, or a release that is not the currently active
-        one all refuse before any business read.
+        drift, a missing or stale discovery-snapshot reference, or a release
+        that is not the currently active one all refuse before any business
+        read.
         """
         candidate = self._candidate
         if not candidate:
@@ -433,18 +347,6 @@ class SingleModelPolicy:
             raise SdmExecutionRefused(
                 "approval-reference-drift",
                 "the recorded approval cites a different discovery snapshot; rescan and re-review",
-            )
-        key_columns = tuple(str(column) for column in candidate.get("primaryKey") or ())
-        if not key_columns:
-            raise SdmExecutionRefused(
-                "no-approved-order-key",
-                "the recorded binding candidate carries no approved key columns",
-            )
-        public = self._public_columns()
-        if any(column not in public for column in key_columns):
-            raise SdmExecutionRefused(
-                "approval-key-out-of-contract",
-                "the approved key reaches columns outside the published contract",
             )
         active = self._read_active_release()
         if active != str(candidate.get("release", "")):
@@ -487,8 +389,8 @@ class SingleModelPolicy:
         if not context.snapshot_basis:
             raise SdmExecutionRefused(
                 "no-snapshot-basis",
-                "no snapshot basis was declared; a multi-page full rowset needs a fixed batch, "
-                "a repeatable snapshot or a proven read-only window",
+                "no snapshot basis was declared; the submitted SQL needs a fixed read-scope binding the "
+                "service can echo back",
             )
 
     def _check_live_protocol(self) -> dict[str, Any]:
@@ -497,12 +399,13 @@ class SingleModelPolicy:
         The approved declaration comes from the discovery snapshot the
         approval chain cites — it is validated locally first, so a manifest
         without one refuses before any request is sent. The live document is
-        then checked for the same identity discovery enforced, compared field
-        by field against the approved declaration — a same-version path,
-        pagination, page-end or sort change refuses before any value is
-        interpreted and before any page is read — and only then re-checked for
-        the usable read surface. The approved declaration — never the live
-        one — is what the plan cites.
+        then checked for the same identity discovery enforced and compared
+        field by field against the approved declaration — a same-version path
+        or read-scope change refuses before any value is interpreted and
+        before any business request is sent. Model rowset paging fields
+        (sort key, page length, page end) are independent evidence for the
+        baseline tooling and never gate a SQL submission. The approved
+        declaration — never the live one — is what the plan cites.
         """
         approved = self._approved_declaration()
         try:
@@ -535,15 +438,6 @@ class SingleModelPolicy:
         query_path = api_protocol.get("queryPath")
         if not isinstance(query_path, str) or not query_path.startswith("/"):
             raise SdmExecutionRefused("protocol-incomplete", "the live api-protocol's queryPath is not a path")
-        if api_protocol.get("sortRequired") is not True:
-            raise SdmExecutionRefused("protocol-incomplete", "the live api-protocol does not require a sort key")
-        if api_protocol.get("pageEndSemantics") != QUERY_PAGE_END_SEMANTICS:
-            raise SdmExecutionRefused(
-                "protocol-incomplete", f"the live api-protocol's page-end semantics is not '{QUERY_PAGE_END_SEMANTICS}'"
-            )
-        max_page_size = api_protocol.get("maxPageSize")
-        if not isinstance(max_page_size, int) or isinstance(max_page_size, bool) or not 1 <= max_page_size <= 1000:
-            raise SdmExecutionRefused("protocol-incomplete", "the live api-protocol's maxPageSize is not a page size")
         return approved
 
     def _approved_declaration(self) -> dict[str, Any]:
@@ -551,9 +445,8 @@ class SingleModelPolicy:
 
         Raises:
             SdmExecutionRefused: the manifest entry carries no query
-                declaration, or the declaration is not a usable approved read
-                surface. The policy never guesses an address from the live
-                service.
+                declaration, or the declaration carries no usable query path.
+                The policy never guesses an address from the live service.
         """
         approved = self._manifest.get("queryProtocol")
         if not isinstance(approved, dict) or not isinstance(approved.get("queryPath"), str):
@@ -566,15 +459,6 @@ class SingleModelPolicy:
             raise SdmExecutionRefused(
                 "missing-approved-query-path",
                 "the approved query declaration carries no usable query path",
-            )
-        max_page_size = approved.get("maxPageSize")
-        if not isinstance(max_page_size, int) or isinstance(max_page_size, bool) or not 1 <= max_page_size <= 1000:
-            raise SdmExecutionRefused(
-                "missing-approved-page-size", "the approved query declaration carries no page ceiling"
-            )
-        if not str(approved.get("pageEndSemantics") or "").strip():
-            raise SdmExecutionRefused(
-                "missing-approved-page-end", "the approved query declaration carries no page-end semantics"
             )
         return approved
 
@@ -689,7 +573,10 @@ class SingleModelPolicy:
                     "'*' needs the caller's grant to cover the whole published contract",
                 )
             referenced |= self._public_columns()
-        if not referenced:
+        if not referenced and not any(True for _ in tree.find_all(exp.AggFunc)):
+            # VS-SDM-014 — COUNT(*) alone is an approved projection: it counts
+            # rows without reading any column value. A statement with neither
+            # a readable column nor an aggregate still refuses.
             raise SdmExecutionRefused("no-columns", "the statement references no readable column")
         return frozenset(referenced)
 
@@ -725,49 +612,21 @@ class SingleModelPolicy:
         self._check_functions(final_tree)
         return final_statement, columns
 
-    def _order_keys(self, context: TrustedQueryContext) -> tuple[str, ...]:
-        """The approved composite key backs the verified total order for paging.
-
-        The order is the recorded candidate's approved key — never the Hub
-        declaration alone — and every key column must sit inside the query
-        credential's scope, or the page order cannot be verified for this
-        request. The caller's grant is covered transitively: the scope check
-        already refuses a credential reaching beyond the grant, so any key
-        inside the scope is inside the grant.
-        """
-        order_keys = tuple(str(column) for column in (self._candidate or {}).get("primaryKey") or ())
-        if not order_keys:
-            raise SdmExecutionRefused(
-                "no-approved-order-key",
-                "the approval records no key columns; a stable total order cannot be established",
-            )
-        outside_scope = [column for column in order_keys if column not in context.credential_scope_columns]
-        if outside_scope:
-            raise SdmExecutionRefused(
-                "order-key-out-of-scope",
-                "the approved key is outside the query credential's scope; the page order cannot be verified",
-            )
-        return order_keys
-
     def _public_columns(self) -> frozenset[str]:
         """The manifest's public column names."""
         return frozenset(str(column["name"]) for column in self._manifest.get("columns", []))
 
-    def declared_columns(self) -> list[tuple[str, str]]:
-        """The published (name, data-type) pairs, in manifest ordinal order."""
-        columns = sorted(self._manifest.get("columns", []), key=lambda column: int(column["ordinal"]))
-        return [(str(column["name"]), str(column["dataType"])) for column in columns]
-
 
 class SdmQueryExecutor:
-    """Execute approved SQL over the full authorized SDM rowsets.
+    """Execute approved SQL through the approved SDM SQL service.
 
-    One instance serves one user request: the context, page-reader factory
-    and session factory arrive at construction. Each :meth:`execute` call
-    re-approves the plan, reads every participant's pages under the shared
-    request budget, registers each logical relation once, runs the final
-    statement in an exclusive DataFusion session and always closes that
-    session — on success, failure and cancellation alike.
+    One instance serves one user request: the context and the backend factory
+    arrive at construction. Each :meth:`execute` call re-approves the plan,
+    re-verifies the backend's compiled target, probes authorization before
+    the single submission and again before delivery, and always closes the
+    backend — on success, failure and cancellation alike. Every approved plan
+    is submitted to the SQL service exactly once; there is no fallback read,
+    no session and no retry on any other path.
     """
 
     def __init__(
@@ -775,25 +634,22 @@ class SdmQueryExecutor:
         *,
         context: TrustedQueryContext,
         policy: PlanPolicy,
-        page_reader_factory: Callable[[str], Any],
-        session_factory: Callable[[], Any],
+        backend_factory: Callable[[], ExecutionBackend] | None,
         health_reader: Callable[[], Any] | None = None,
-        max_full_rows: int = DEFAULT_MAX_FULL_ROWS,
-        backend_factory: Callable[[], ExecutionBackend] | None = None,
     ) -> None:
-        """Bind the request's trusted context and the injected dependencies.
+        """Bind the request's trusted context and the injected backend factory.
 
         ``backend_factory`` (EP11.2) builds the ExecutionBackend each
-        execution delegates to; without it, or for plans the policy froze no
-        logical plan for, the executor keeps its existing single-backend path.
+        execution delegates to. A deployment without one refuses here, before
+        any request can exist — the assembly always injects the SDM pushdown
+        backend.
         """
+        if backend_factory is None:
+            raise ValueError("an execution backend factory is required; SQL executes only through the approved service")
         self._context = context
         self._policy = policy
-        self._page_reader_factory = page_reader_factory
-        self._session_factory = session_factory
-        self._health_reader = health_reader
-        self._max_full_rows = max_full_rows
         self._backend_factory = backend_factory
+        self._health_reader = health_reader
         self._closed = False
 
     async def execute(
@@ -824,31 +680,27 @@ class SdmQueryExecutor:
             )
         deadline = self._deadline_for(timeout_seconds)
         plan = self._policy.approve(sql, params, max_rows, self._context)
-        backend: Any = None
+        if plan.logical is None:
+            raise SdmExecutionRefused(
+                "execution-plan-missing",
+                "the approved plan carries no frozen logical plan for SQL execution",
+            )
+        backend: Any = self._backend_factory()
         try:
-            if self._backend_factory is None or plan.logical is None:
-                columns, column_types, result_rows = await self._run_legacy(plan, deadline)
-            else:
-                from sdm_connector.execution_backend import BackendExecutionContext
+            from sdm_connector.execution_backend import BackendExecutionContext
 
-                backend = self._backend_factory()
-                target = await asyncio.to_thread(backend.prepare, plan.logical)
-                self._verify_target(plan.logical, target)
-                await self._probe("before-first-read")
-                result = await backend.execute(
-                    target,
-                    BackendExecutionContext(
-                        plan=plan,
-                        specs=plan.read_specs(),
-                        reader=self._page_reader_factory(self._context.query_bearer),
-                        budget=self._context.budget,
-                        deadline=deadline,
-                        max_full_rows=self._max_full_rows,
-                        schema_scope=plan.referenced_columns,
-                        probe=self._probe,
-                    ),
-                )
-                columns, column_types, result_rows = result.columns, result.column_types, result.rows
+            target = await asyncio.to_thread(backend.prepare, plan.logical)
+            self._verify_target(plan.logical, target)
+            await self._probe("before-first-read")
+            result = await backend.execute(
+                target,
+                BackendExecutionContext(
+                    plan=plan,
+                    specs=plan.read_specs(),
+                    deadline=deadline,
+                ),
+            )
+            columns, column_types, result_rows = result.columns, result.column_types, result.rows
             await self._probe("before-delivery")
             truncated = len(result_rows) > plan.max_rows
             capped = result_rows[: plan.max_rows]
@@ -863,17 +715,7 @@ class SdmQueryExecutor:
                 column_types=column_types,
             )
         finally:
-            if backend is not None:
-                await backend.aclose()
-
-    async def _run_legacy(
-        self, plan: ApprovedPlan, deadline: float
-    ) -> tuple[list[str], dict[str, str], list[dict[str, Any]]]:
-        """The existing single-backend path: probe, read pages, run the session."""
-        specs = plan.read_specs()
-        await self._probe("before-first-read")
-        rows_by_relation = await self._read_pages(specs, deadline)
-        return await self._run_session(plan, specs, rows_by_relation, deadline)
+            await backend.aclose()
 
     def _verify_target(self, logical: LogicalPlan, target: CompiledTarget) -> None:
         """EP11.2 — re-verify the backend's compiled target before any read.
@@ -951,188 +793,6 @@ class SdmQueryExecutor:
         except Exception as exc:  # noqa: BLE001 — any probe failure is a revocation
             raise SdmExecutionFailed("revoked", f"authorization failed at {stage}: {_brief(exc)}") from exc
 
-    async def _read_pages(self, specs: tuple[ModelReadSpec, ...], deadline: float) -> dict[str, list[dict[str, Any]]]:
-        """Read every participant's full authorized rowset page by page."""
-        reader = self._page_reader_factory(self._context.query_bearer)
-        return await read_all_pages(
-            reader,
-            specs,
-            budget=self._context.budget,
-            deadline=deadline,
-            max_full_rows=self._max_full_rows,
-            probe=self._probe,
-        )
-
-    async def _run_session(
-        self,
-        plan: ApprovedPlan,
-        specs: tuple[ModelReadSpec, ...],
-        rows_by_relation: dict[str, list[dict[str, Any]]],
-        deadline: float,
-    ) -> tuple[list[str], dict[str, str], list[dict[str, Any]]]:
-        """Register each participant's rowset once and run the final plan."""
-        return await register_and_run(
-            session_factory=self._session_factory,
-            specs=specs,
-            rows_by_relation=rows_by_relation,
-            statement=plan.statement,
-            limit_rows=plan.max_rows + 1,
-            deadline=deadline,
-            schema_scope=plan.referenced_columns,
-        )
-
-
-async def read_all_pages(
-    reader: Any,
-    specs: tuple[ModelReadSpec, ...],
-    *,
-    budget: RequestBudget,
-    deadline: float,
-    max_full_rows: int,
-    probe: Callable[[str], Awaitable[None]],
-) -> dict[str, list[dict[str, Any]]]:
-    """Read every participant's full authorized rowset page by page (EP11 shared path).
-
-    One reader (one query credential) serves all participants. Every page
-    re-checks its model's approved version, batch echo, page echo, column
-    shape and the strictly ascending approved order tuple — rows that
-    share a Hub value but differ in the next key column stay in place, on
-    one page and across page boundaries alike. Any break fails the whole
-    query. Page end follows the published ``page-returned-rows``
-    semantics: a short page terminates a participant's read. The request
-    budget is shared: a multi-model read spends exactly one budget.
-    """
-    collected: dict[str, list[dict[str, Any]]] = {}
-    for spec in specs:
-        collected[spec.relation] = await read_participant_pages(
-            reader, spec, budget=budget, deadline=deadline, max_full_rows=max_full_rows, probe=probe
-        )
-    return collected
-
-
-async def read_participant_pages(
-    reader: Any,
-    spec: ModelReadSpec,
-    *,
-    budget: RequestBudget,
-    deadline: float,
-    max_full_rows: int,
-    probe: Callable[[str], Awaitable[None]],
-) -> list[dict[str, Any]]:
-    """One participant's paged read under its own approved total order."""
-    collected: list[dict[str, Any]] = []
-    row_keys: set[str] | None = None
-    last_key: tuple[Any, ...] | None = None
-    page = 1
-    while True:
-        _check_deadline(deadline)
-        page_data = await asyncio.to_thread(
-            reader.read_page,
-            spec.query_path,
-            page=page,
-            page_size=spec.page_size,
-            sort=spec.sort,
-            batch=spec.snapshot_basis,
-        )
-        _check_deadline(deadline)
-        if str(page_data.get("version", "")) != spec.published_version:
-            raise SdmExecutionFailed(
-                "version-drift",
-                f"page {page} reports version '{page_data.get('version')}', not the approved one",
-            )
-        if str(page_data.get("batch", "")) != spec.snapshot_basis:
-            raise SdmExecutionFailed("snapshot-basis-changed", f"page {page} did not echo the approved batch")
-        page_echo = page_data.get("page")
-        if page_echo is not None and page_echo != page:
-            raise SdmExecutionFailed("query-page", f"page {page} was answered with page {page_echo}")
-        rows = page_data["rows"]
-        count = len(rows)
-        if count > spec.page_size:
-            raise SdmExecutionFailed("query-page", f"page {page} returned {count} rows over the page size")
-        if rows:
-            keys = set(rows[0])
-            if row_keys is None:
-                row_keys = keys
-            elif keys != row_keys:
-                raise SdmExecutionFailed("rowset-drift", f"page {page} changed the rowset's column shape")
-            missing = spec.referenced_columns - keys
-            if missing:
-                raise SdmExecutionFailed(
-                    "missing-columns", f"page {page} lacks approved columns: {', '.join(sorted(missing))}"
-                )
-            page_keys = [_order_tuple(row, spec.order_keys, page) for row in rows]
-            try:
-                if last_key is not None and page_keys[0] <= last_key:
-                    raise SdmExecutionFailed(
-                        "duplicate-page", f"page {page} repeats or reorders the approved order key"
-                    )
-                if any(later <= earlier for earlier, later in zip(page_keys, page_keys[1:], strict=False)):
-                    raise SdmExecutionFailed("duplicate-page", f"page {page} is not in the approved order key order")
-            except TypeError as exc:
-                raise SdmExecutionFailed(
-                    "order-key-type", f"page {page} carries order-key values that cannot be compared"
-                ) from exc
-            last_key = page_keys[-1]
-        budget.record_read(count)
-        if budget.rows_read > max_full_rows:
-            raise SdmExecutionFailed(
-                "resource-limit", f"the full rowset exceeds this executor's {max_full_rows}-row budget"
-            )
-        collected.extend(rows)
-        await probe(f"between-pages-{page}")
-        if count < spec.page_size:
-            return collected
-        page += 1
-
-
-async def register_and_run(
-    *,
-    session_factory: Callable[[], Any],
-    specs: tuple[ModelReadSpec, ...],
-    rows_by_relation: dict[str, list[dict[str, Any]]],
-    statement: str,
-    limit_rows: int,
-    deadline: float,
-    schema_scope: frozenset[str],
-) -> tuple[list[str], dict[str, str], list[dict[str, Any]]]:
-    """Register each participant's rowset once and run the final plan (EP11 shared path).
-
-    The session is exclusive to this execution and always closes — on
-    success, failure and cancellation alike.
-    """
-    session = session_factory()
-    try:
-        for spec in specs:
-            rows = rows_by_relation[spec.relation]
-            row_keys = {key for row in rows for key in row} if rows else None
-            await asyncio.to_thread(
-                session.register, spec.relation, _schema_columns(spec, row_keys, schema_scope), rows
-            )
-        result = await asyncio.to_thread(session.execute, statement, limit_rows=limit_rows, deadline=deadline)
-        return result.columns, result.column_types, result.rows
-    finally:
-        session.close()
-
-
-def _schema_columns(spec: ModelReadSpec, row_keys: set[str] | None, scope: frozenset[str]) -> list[tuple[str, str]]:
-    """The Arrow schema for one participant's registered relation.
-
-    With rows, the schema is the model's manifest columns the rowset
-    actually carries, in published ordinal order. Without rows (an empty
-    rowset) the frozen plan's referenced columns keep the column structure:
-    they are exactly what the engine still needs to compile, and they never
-    reach beyond what the plan was approved to read.
-    """
-    if row_keys is None:
-        return [(name, data_type) for name, data_type in spec.declared_columns if name in scope]
-    return [(name, data_type) for name, data_type in spec.declared_columns if name in row_keys]
-
-
-def _check_deadline(deadline: float) -> None:
-    """Abort once the effective deadline has passed."""
-    if time.monotonic() > deadline:
-        raise SdmExecutionFailed("timeout", "the execution deadline passed before the query completed")
-
 
 def _check_allowed_functions(tree: Any) -> None:
     """Only the approved aggregate and scalar functions may appear in the tree."""
@@ -1166,16 +826,6 @@ def _bind_placeholders(tree: Any, params: Mapping[str, Any] | None) -> None:
         if name not in params:
             raise SdmExecutionRefused("param-missing", f"parameter '{name}' was not supplied")
         placeholder.replace(_literal_for(name, params[name]))
-
-
-def _order_tuple(row: Mapping[str, Any], order_keys: tuple[str, ...], page: int) -> tuple[Any, ...]:
-    """The comparable order tuple one row contributes, or a whole-query failure."""
-    values: list[Any] = []
-    for column in order_keys:
-        if column not in row or row[column] is None:
-            raise SdmExecutionFailed("order-key-null", f"page {page} carries a missing or null order key")
-        values.append(row[column])
-    return tuple(values)
 
 
 def _literal_for(name: str, value: Any) -> Any:

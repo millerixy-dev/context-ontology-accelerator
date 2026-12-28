@@ -1,18 +1,19 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Shared harness for the VS-SDM-04 test files.
+"""Shared harness for the VS-SDM-04 test files (SDM-only execution).
 
 Not collected by pytest (the module name does not start with ``test_``). It
 carries the pieces every SDM-04 suite needs over real code paths:
 
 * :class:`QueryFixtureServer` — a loopback HTTP server serving the published
-  S00017H v3 api-protocol document plus the paged model query endpoint, so
-  approval, page reads and error statuses all run over real sockets. Fault
-  modes (502, version drift, duplicate page, reorder, slow pages, type
-  anomalies) are settable per test; every request is recorded with its query
-  string and Authorization header for zero-read and credential-separation
-  assertions.
+  S00017H v3 api-protocol document, a canned record-type SQL service on the
+  formal submission path, and (for zero-read assertions) the legacy rowset
+  GET endpoint, which an SDM-only execution must never touch. Every request
+  is recorded with its query string, body and Authorization header.
+* :class:`SqlFixtureService` / :func:`sql_envelope` — the record-type SDM
+  SQL service the suites attach to the loopback server: one canned response
+  per call, request-checked against the EP12 submission contract.
 * :func:`build_rowset` — the deterministic 501-row authorized snapshot: the
   first 500 rows are type A, the last row type B, every ``copy_cnt`` is 2, a
   row pair repeats (materials_name, copy_cnt, material_necessity) with
@@ -22,7 +23,9 @@ carries the pieces every SDM-04 suite needs over real code paths:
   documents SDM-02 discovered.
 * :func:`make_context` / :func:`make_executor` — a trusted context for a
   subject with explicit column grants, and an executor wired with the real
-  LocalSqlEngine and real page reader over the loopback server.
+  :class:`~sdm_connector.sql_pushdown.SdmPushdownEngine` over the loopback
+  server. SQL computes only in the approved SDM service; no in-process
+  engine exists anymore.
 """
 
 from __future__ import annotations
@@ -44,14 +47,15 @@ if str(_SDM_DIR) not in sys.path:
     sys.path.insert(0, str(_SDM_DIR))
 
 from coa_serve.clients.base import QueryResult  # noqa: F401 — suites assert the native result shape
-from sdm_connector.query_client import SdmQueryClient
+from sdm_connector.credentials import SdmCredentialResolver
+from sdm_connector.query_credentials import ApiKeyQueryCredentialProvider, BearerQueryCredentialProvider
 from sdm_connector.query_executor import (
     RequestBudget,
     SdmQueryExecutor,
     SingleModelPolicy,
     TrustedQueryContext,
 )
-from sdm_connector.sql_engine import LocalSqlEngine
+from sdm_connector.sql_pushdown import SdmPushdownEngine, SdmSqlClient
 from sdm_connector.version_manifest import contract_digest
 
 NS = "11111111-1111-4111-8111-111111111111"
@@ -64,6 +68,7 @@ QUERY_VALUE = "query-credential-123456"
 DATABASE = "sdm_gz"
 TABLE = "item_material_requirement"
 QUERY_PATH = "/api/v1/semantic/item_material_requirement/query"
+SQL_PATH = "/api/v1/sql/query"
 ARN = "arn:aws:lambda:us-east-1:000000000000:function:sdm-gz"
 
 METADATA_BEARER = f"Bearer {METADATA_VALUE}"
@@ -137,10 +142,6 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._send(400, {"message": "page and page_size must be integers"})
             return
-        fault = server.fault_for_page(page)
-        if mode == "http_502" and fault:
-            self._send(502, {"message": "bad gateway"})
-            return
         if page < 1 or not 1 <= page_size <= server.max_page_size:
             self._send(400, {"message": "page/page_size out of range"})
             return
@@ -150,31 +151,14 @@ class _Handler(BaseHTTPRequestHandler):
         if params.get("batch") != server.batch:
             self._send(400, {"message": "batch must be the declared snapshot basis"})
             return
-        if mode == "duplicate_page" and fault:
-            served = server.page_rows(1)
-        elif mode == "reorder" and fault:
-            served = list(reversed(server.page_rows(page)))
-        elif mode == "type_anomaly" and fault:
-            served = [dict(row, copy_cnt="2") for row in server.page_rows(page)]
-        elif mode == "missing_columns" and fault:
-            served = [{k: v for k, v in row.items() if k != server.order_columns[0]} for row in server.page_rows(page)]
-        elif mode == "extra_columns" and fault:
-            served = [dict(row, secret_column="x") for row in server.page_rows(page)]
-        else:
-            served = server.page_rows(page)
-        version = server.drift_version if mode == "version_drift" and fault else server.version
-        batch = server.drift_batch if mode == "snapshot_drift" and fault else server.batch
         payload = {
-            "version": version,
+            "version": server.version,
             "checksum": server.checksum,
-            "batch": batch,
+            "batch": server.batch,
             "page": page,
             "pageSize": page_size,
-            "rows": served,
+            "rows": server.page_rows(page),
         }
-        with server.lock:
-            if server.on_page_served is not None:
-                server.on_page_served(page)
         self._send(200, payload)
 
     def _send(self, status: int, body: dict[str, Any]) -> None:
@@ -202,15 +186,12 @@ class _QueryHTTPServer(ThreadingHTTPServer):
         self.routes = {}
         self.rows: list[dict[str, Any]] = []
         self.mode = "normal"
-        self.fault_from_page = 2
         self.slow_seconds = 0.0
         self.batch = "batch-2026-12-26"
         self.expected_sort = EXPECTED_SORT
         self.sort_column = ORDER_KEYS[0]
         self.order_columns = ORDER_KEYS
         self.version = "v3"
-        self.drift_version = "v2"
-        self.drift_batch = "batch-other-snapshot"
         self.checksum = "sha256:7f3c1a09d2b64e0581f4c9de2a76b3015c8d94e7a0b2f6d35e81c4a79b6f02d1"
         self.max_page_size = 500
         self.on_page_served: Any = None
@@ -219,10 +200,6 @@ class _QueryHTTPServer(ThreadingHTTPServer):
         self.routes[f"/v1/console/views/{CODE}/api-protocol"] = ("api-protocol", protocol)
         super().__init__(("127.0.0.1", 0), _Handler)
 
-    def fault_for_page(self, page: int) -> bool:
-        """Whether the active fault mode applies to ``page``."""
-        return self.fault_from_page <= page
-
     def page_rows(self, page: int) -> list[dict[str, Any]]:
         """The rowslice for ``page`` under the current page size."""
         start = (page - 1) * self.max_page_size
@@ -230,7 +207,12 @@ class _QueryHTTPServer(ThreadingHTTPServer):
 
 
 class QueryFixtureServer:
-    """Loopback SDM model query API over the desensitized S00017H v3 contract."""
+    """Loopback SDM SQL service and metadata API over the S00017H v3 contract.
+
+    The rowset GET endpoint still answers so suites can prove an SDM-only
+    execution never reads it; every business read is one POST to the formal
+    SQL path.
+    """
 
     def __init__(self) -> None:
         """Start the loopback server and its serving thread."""
@@ -256,8 +238,12 @@ class QueryFixtureServer:
             return list(self.httpd.requests)
 
     def business_requests(self) -> list[dict[str, Any]]:
-        """The recorded requests that hit the model query path."""
+        """The recorded requests that hit the model rowset path."""
         return [request for request in self.served_paths() if request["path"] == QUERY_PATH]
+
+    def sql_requests(self) -> list[dict[str, Any] | None]:
+        """The recorded SQL submissions so far."""
+        return [request for request in self.served_paths() if request["path"] == SQL_PATH]
 
     def close(self) -> None:
         self.httpd.shutdown()
@@ -387,8 +373,8 @@ def make_context(
 ) -> TrustedQueryContext:
     """A trusted context for the fixed test subject over the loopback server.
 
-    The default grant covers the approved order key columns: the pagination
-    protocol reads them to verify the composite total order.
+    The credential resolves per submission in the EP7.3 provider; the context
+    carries only the read-scope evidence the approval chain checks.
     """
     scope = scope or authorized
     return TrustedQueryContext(
@@ -397,25 +383,33 @@ def make_context(
         source_id=SRC,
         authorized_columns=frozenset(authorized),
         credential_scope_columns=frozenset(scope),
-        query_bearer=QUERY_BEARER,
         snapshot_basis="batch-2026-12-26",
         authorization_probe=probe or RevocationProbe(),
         budget=budget or RequestBudget(wall_clock_seconds=60.0),
     )
 
 
-def make_page_reader_factory(server: QueryFixtureServer) -> Any:
-    """A factory handing each execution a real query client for the server."""
-    counters: dict[str, int] = {}
+def make_query_credentials(value: str = QUERY_VALUE, *, kind: str = "bearer") -> Any:
+    """An EP7.3 provider resolving the fixed test credential from the env."""
+    resolver = SdmCredentialResolver(environ={"SDM_CREDENTIAL_SDM_QUERY": value})
+    if kind == "bearer":
+        return BearerQueryCredentialProvider(resolver=resolver, ref=QUERY_REF)
+    return ApiKeyQueryCredentialProvider(resolver=resolver, ref=QUERY_REF)
 
-    def factory(bearer: str) -> SdmQueryClient:
-        if bearer != QUERY_BEARER:
-            raise AssertionError("the executor must hand the query credential to the page reader")
-        counters["constructed"] = counters.get("constructed", 0) + 1
-        return SdmQueryClient(server.endpoint, bearer=bearer, timeout=10.0)
 
-    factory.counters = counters  # type: ignore[attr-defined]
-    return factory
+def make_sql_client(
+    server: QueryFixtureServer,
+    *,
+    value: str = QUERY_VALUE,
+    kind: str = "bearer",
+    sql_path: str = SQL_PATH,
+) -> SdmSqlClient:
+    """A real pushdown client over the loopback origin with the harness credential."""
+    return SdmSqlClient(
+        server.endpoint,
+        sql_path,
+        credential_provider=make_query_credentials(value, kind=kind),
+    )
 
 
 def make_protocol_reader(server: QueryFixtureServer, resolutions: list[str] | None = None) -> Any:
@@ -440,17 +434,18 @@ def make_executor(
     manifest_entry: dict[str, Any] | None = None,
     binding_candidate: Any = _UNSET,
     activation_reader: Any | None = None,
-    max_full_rows: int = 50_000,
     resolutions: list[str] | None = None,
-    backend_factory: Any | None = None,
+    backend_factory: Any = _UNSET,
+    sql_path: str = SQL_PATH,
 ) -> Any:
-    """Wire the real executor: approval, page reader, DataFusion session factory.
+    """Wire the real executor: approval chain, frozen plans and the pushdown backend.
 
     The default approval chain cites the manifest entry's discovery digest
     with the composite key and reports ``ACTIVE_RELEASE`` as the active
-    release; tests override either to exercise refusal paths. ``backend_factory``
-    (VS-SDM-11) injects the per-execution ExecutionBackend; without it the
-    executor keeps its legacy single-backend path.
+    release; tests override either to exercise refusal paths. The default
+    backend is the real :class:`SdmPushdownEngine` submitting to the formal
+    SQL path on the loopback origin; suites inject recording stand-ins via
+    ``backend_factory``. There is no in-process engine to fall back to.
     """
     entry = manifest_entry or build_manifest_entry(server.endpoint)
     candidate = build_binding_candidate(entry) if binding_candidate is _UNSET else binding_candidate
@@ -464,14 +459,14 @@ def make_executor(
         binding_candidate=candidate,
         activation_reader=activation_reader,
     )
+    if backend_factory is _UNSET:
+        client = make_sql_client(server, sql_path=sql_path)
+        backend_factory = lambda: SdmPushdownEngine(client=client)  # noqa: E731 — one backend per execution
     return SdmQueryExecutor(
         context=context,
         policy=policy,
-        page_reader_factory=make_page_reader_factory(server),
-        session_factory=LocalSqlEngine,
-        health_reader=make_protocol_reader(server, resolutions),
-        max_full_rows=max_full_rows,
         backend_factory=backend_factory,
+        health_reader=make_protocol_reader(server, resolutions),
     )
 
 
@@ -480,3 +475,71 @@ AGGREGATE_SQL = (
     f"SELECT materials_type, COUNT(*) AS material_count FROM {DATABASE}.{TABLE} "
     "GROUP BY materials_type ORDER BY material_count DESC, materials_type"
 )
+
+
+class SqlFixtureService:
+    """A record-type SDM SQL service: one canned response per call, request-checked."""
+
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any] | None] = []
+        self.responses: list[tuple[int, dict[str, Any]]] = []
+        self.default: tuple[int, dict[str, Any]] | None = None
+        self.by_statement: dict[str, tuple[int, dict[str, Any]]] = {}
+        self.by_fragment: list[tuple[str, tuple[int, dict[str, Any]]]] = []
+        self.on_submit: Any = None
+
+    def attach(self, server: QueryFixtureServer, path: str = SQL_PATH) -> None:
+        server.httpd.sql_routes[path] = self.handle
+
+    def handle(self, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        self.requests.append(body)
+        if self.on_submit is not None:
+            self.on_submit()
+        if self.responses:
+            return self.responses.pop(0)
+        statement = str(body.get("statement", "")) if body else ""
+        if statement in self.by_statement:
+            return self.by_statement[statement]
+        for fragment, response in self.by_fragment:
+            if fragment in statement:
+                return response
+        if self.default is None:
+            return 500, {"message": "no canned SQL response"}
+        return self.default
+
+    def respond(self, status: int, payload: dict[str, Any]) -> None:
+        self.responses.append((status, payload))
+
+    def respond_default(self, status: int, payload: dict[str, Any]) -> None:
+        self.default = (status, payload)
+
+    def respond_for(self, statement: str, payload: dict[str, Any]) -> None:
+        self.by_statement[statement] = (200, payload)
+
+    def respond_matching(self, fragment: str, payload: dict[str, Any]) -> None:
+        """Answer any submission whose statement carries ``fragment``."""
+        self.by_fragment.append((fragment, (200, payload)))
+
+
+def sql_envelope(
+    columns: tuple[str, ...],
+    rows: list[dict[str, Any]],
+    *,
+    types: dict[str, str] | None = None,
+    has_more: bool = False,
+    participants: list[dict[str, Any]] | None = None,
+    resolved_sql: str | None = None,
+) -> dict[str, Any]:
+    """The record-type result envelope the pushdown contract locks."""
+    payload: dict[str, Any] = {
+        "columns": list(columns),
+        "columnTypes": types if types is not None else {column: "Utf8" for column in columns},
+        "rows": rows,
+        "hasMore": has_more,
+        "participants": participants
+        if participants is not None
+        else [{"code": CODE, "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}],
+    }
+    if resolved_sql is not None:
+        payload["resolvedSql"] = resolved_sql
+    return payload

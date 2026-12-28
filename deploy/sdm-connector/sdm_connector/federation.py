@@ -5,17 +5,19 @@
 A decorator over the EP4 :class:`SingleModelPolicy`: a single-table statement
 delegates to the wrapped policy unchanged, a multi-table statement is approved
 as one federated plan. Before any business read, the policy verifies for every
-participant the approval chain, the live api-protocol, the approved order keys
-and the column grants, and validates the join structure — exactly one explicit
-equi-join (INNER or LEFT) between exactly two distinct approved logical tables
-of the same trusted source, backed by foreign-key evidence recorded in either
-participant's approved binding candidate. Same-name columns never imply a
-relation: without declared evidence the plan is refused.
+participant the approval chain, the live api-protocol and the column grants,
+and validates the join structure — exactly one explicit equi-join (INNER or
+LEFT) between exactly two distinct approved logical tables of the same trusted
+source, backed by foreign-key evidence recorded in either participant's
+approved binding candidate. Same-name columns never imply a relation: without
+declared evidence the plan is refused.
 
 The policy returns the same :class:`ApprovedPlan` the EP4 policy returns, with
-one read spec per participant; the executor, the native strategy loop and the
-MCP tool surface stay untouched. Any participant failure, revocation, drift or
-overrun cancels the whole request — partial results are never delivered.
+one read binding per participant; the executor, the native strategy loop and
+the MCP tool surface stay untouched. The whole federated plan is submitted to
+the approved SQL service once — any participant failure, revocation, drift or
+overrun cancels the whole request; the plan is never split into per-model
+reads and partial results are never delivered.
 
 EP10.1 (VS-SDM-10): participants are resolved per plan. The policy is seeded
 with the primary the dispatch verified and binds a companion only when the
@@ -39,8 +41,6 @@ from sdm_connector.query_executor import (
     _bind_placeholders,
     _brief,
     _check_allowed_functions,
-    execution_path,
-    verify_scope_path,
 )
 from sdm_connector.registry import ConnectorBinding
 from sdm_connector.scope_resolution import ModelScopeEvidence
@@ -210,7 +210,7 @@ class ParticipantResolver:
 
     Seeded with the primary participant the dispatch verified at entry. A
     companion is bound only when a plan names its table: its readiness record
-    is re-verified through ``record_of`` and its policy, scope and proof bound
+    is re-verified through ``record_of`` and its policy and scope bound
     through ``bind`` — either hook refusing cancels the whole plan before any
     read. Nothing is cached across plans: a corrected plan re-resolves every
     participant it names, so a model withdrawn between two attempts of the
@@ -223,10 +223,9 @@ class ParticipantResolver:
         primary: FederatedParticipant,
         primary_record: Mapping[str, Any],
         primary_scope: ModelScopeEvidence,
-        primary_proof: Any,
         companions: tuple[CompanionModel, ...],
         record_of: Callable[[str], Mapping[str, Any]],
-        bind: Callable[[CompanionModel, Mapping[str, Any]], tuple[FederatedParticipant, ModelScopeEvidence, Any]],
+        bind: Callable[[CompanionModel, Mapping[str, Any]], tuple[FederatedParticipant, ModelScopeEvidence]],
         primary_candidate_reader: Callable[[], Any],
     ) -> None:
         """Seed the primary's verified facts; companions stay unbound until a plan names them."""
@@ -234,7 +233,6 @@ class ParticipantResolver:
         self._participants: dict[str, FederatedParticipant] = {primary.code: primary}
         self._approved: dict[str, frozenset[str]] = {primary.code: approved_columns_of(primary_record)}
         self._scopes: dict[str, ModelScopeEvidence] = {primary.code: primary_scope}
-        self._proofs: dict[str, Any] = {primary.code: primary_proof}
         self._candidate_readers: dict[str, Callable[[], Any]] = {primary.code: primary_candidate_reader}
         self._companions: dict[str, CompanionModel] = {
             str(model.manifest_entry["table"]).lower(): model for model in companions
@@ -253,11 +251,10 @@ class ParticipantResolver:
             if model is None or table == primary_table:
                 continue
             record = self._record_of(model.code)
-            participant, scope, proof = self._bind(model, record)
+            participant, scope = self._bind(model, record)
             self._participants[participant.code] = participant
             self._approved[participant.code] = approved_columns_of(record)
             self._scopes[participant.code] = scope
-            self._proofs[participant.code] = proof
             self._candidate_readers[participant.code] = model.candidate_reader
             participants.append(participant)
         return tuple(participants)
@@ -278,10 +275,6 @@ class ParticipantResolver:
     def candidate_reader(self, code: str) -> Callable[[], Any]:
         """The approval-evidence reader bound for one participant."""
         return self._candidate_readers[code]
-
-    def verify_scope_path(self, code: str, path: str) -> None:
-        """The per-model path proof against the proof bound for this participant."""
-        verify_scope_path(self._proofs, code, path)
 
 
 class FederatedPlanPolicy:
@@ -337,10 +330,6 @@ class FederatedPlanPolicy:
             return self._primary.policy.approve(statement, params, max_rows, context)
         return self._approve_join(tree, params, max_rows, context)
 
-    def declared_columns(self) -> list[tuple[str, str]]:
-        """The primary participant's published (name, data-type) pairs."""
-        return self._primary.policy.declared_columns()
-
     def _approve_join(
         self,
         tree: Any,
@@ -353,9 +342,6 @@ class FederatedPlanPolicy:
 
         participants = self._resolver.resolve(tree)
         participants_by_table, activations = self._check_shared_scope(context, participants)
-        path = execution_path(tree)
-        for participant in participants:
-            self._resolver.verify_scope_path(participant.code, path)
         self._check_statement_tables(tree, participants_by_table)
         foreign_keys = {
             str(participant.manifest_entry["table"]).lower(): _declared_foreign_keys(
@@ -388,11 +374,11 @@ class FederatedPlanPolicy:
 
     def _check_shared_scope(
         self, context: TrustedQueryContext, participants: tuple[FederatedParticipant, ...]
-    ) -> tuple[dict[str, str], dict[str, tuple[dict[str, Any], tuple[str, ...]]]]:
+    ) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
         """The shared context, then every resolved participant's activation; zero reads on refusal.
 
-        Returns each participant's logical table name by table, plus the live
-        protocol and approved order keys per participant code.
+        Returns each participant's logical table name by table, plus the
+        approved declaration per participant code.
         """
         if context.namespace_id not in self._binding.namespaces:
             raise SdmExecutionRefused(
@@ -409,11 +395,11 @@ class FederatedPlanPolicy:
         if not context.snapshot_basis:
             raise SdmExecutionRefused(
                 "no-snapshot-basis",
-                "no snapshot basis was declared; a multi-model full rowset needs a fixed batch, "
-                "a repeatable snapshot or a proven read-only window",
+                "no snapshot basis was declared; the submitted SQL needs a fixed read-scope binding the "
+                "service can echo back for every participant",
             )
         participants_by_table: dict[str, str] = {}
-        activations: dict[str, tuple[dict[str, Any], tuple[str, ...]]] = {}
+        activations: dict[str, dict[str, Any]] = {}
         for participant in participants:
             code = participant.code
             if not self._resolver.approved_of(code):
@@ -426,13 +412,6 @@ class FederatedPlanPolicy:
                     f"model '{code}'s query credential reaches columns outside the published contract",
                 )
             activations[code] = participant.policy.verify_activation(context)
-            keys = activations[code][1]
-            if any(key not in scope.credential_scope_columns for key in keys):
-                raise SdmExecutionRefused(
-                    "order-key-out-of-scope",
-                    f"model '{code}'s approved key is outside its query credential's scope; "
-                    "the page order cannot be verified",
-                )
             table = str(participant.manifest_entry["table"]).lower()
             if table in participants_by_table:
                 raise SdmExecutionRefused(
@@ -573,28 +552,20 @@ class FederatedPlanPolicy:
         referenced: Mapping[str, frozenset[str]],
         max_rows: int,
         context: TrustedQueryContext,
-        activations: Mapping[str, tuple[dict[str, Any], tuple[str, ...]]],
+        activations: Mapping[str, dict[str, Any]],
         participants: tuple[FederatedParticipant, ...],
         logical: Any = None,
     ) -> ApprovedPlan:
-        """Freeze the unified plan: top-level primary facts, one spec per resolved participant."""
+        """Freeze the unified plan: top-level primary facts, one binding per resolved participant."""
         specs: list[ModelReadSpec] = []
         for participant in participants:
             manifest = participant.manifest_entry
-            approved, order_keys = activations[participant.code]
             specs.append(
                 ModelReadSpec(
                     relation=str(manifest["table"]),
                     model_code=str(manifest["code"]),
                     published_version=str(manifest["publishedVersion"]),
-                    checksum=str(manifest.get("checksum", "")),
-                    query_path=str(approved["queryPath"]),
-                    sort=",".join(f"{column}:asc" for column in order_keys),
-                    order_keys=order_keys,
-                    page_size=int(approved["maxPageSize"]),
                     snapshot_basis=context.snapshot_basis,
-                    referenced_columns=referenced[participant.code],
-                    declared_columns=tuple(participant.policy.declared_columns()),
                 )
             )
         primary_manifest = self._primary.manifest_entry
@@ -604,14 +575,10 @@ class FederatedPlanPolicy:
             model_code=str(primary_manifest["code"]),
             published_version=str(primary_manifest["publishedVersion"]),
             checksum=str(primary_manifest.get("checksum", "")),
-            query_path=specs[0].query_path,
-            sort=specs[0].sort,
-            order_keys=specs[0].order_keys,
-            page_size=specs[0].page_size,
+            query_path=str(activations[self._primary.code]["queryPath"]),
             snapshot_basis=context.snapshot_basis,
             referenced_columns=frozenset().union(*referenced.values()),
             max_rows=max_rows,
-            declared_columns=tuple(self._primary.policy.declared_columns()),
             participants=tuple(specs),
             logical=logical,
         )

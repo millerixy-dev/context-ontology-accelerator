@@ -13,8 +13,8 @@ chain verified. Three internal pieces:
   or a console sample — and a redirect is refused instead of followed, so the
   credential never leaves the approved origin.
 - **EP12.2** :class:`SdmSqlCompiler` — renders the frozen logical plan into
-  the proven Postgres dialect subset (a top-level read-only ``SELECT``, the
-  same rendering the DataFusion backend proves) and, only *after* the executor
+  the proven Postgres dialect subset (a top-level read-only ``SELECT`` whose
+  shape the approved SDM service accepts) and, only *after* the executor
   re-verified that target against the frozen plan, renames the approved
   logical relations to their per-model published codes for the submission.
   The rename is proven equivalent by renaming back and comparing canonical
@@ -262,18 +262,47 @@ class SdmSqlClient:
         return payload
 
 
+def projection_columns(plan: LogicalPlan | None) -> tuple[str, ...] | None:
+    """The output column names the frozen plan's projection declares, or ``None``.
+
+    ``None`` means the names cannot be proven from the statement alone (no
+    frozen plan, or a projection without a derivable name), so no column
+    check is applied.
+    """
+    import sqlglot
+
+    if plan is None:
+        return None
+    try:
+        tree = sqlglot.parse_one(plan.normalized_statement, read=_CALLER_DIALECT)
+    except Exception:  # noqa: BLE001 — an unreadable plan is refused elsewhere
+        return None
+    projections = getattr(tree, "expressions", None)
+    if not projections:
+        return None
+    names: list[str] = []
+    for projection in projections:
+        name = projection.alias_or_name
+        if not name:
+            return None
+        names.append(name)
+    return tuple(names)
+
+
 def _verified_envelope(
     payload: Mapping[str, Any],
     *,
     ceiling: int,
     bindings: tuple[dict[str, str], ...],
+    expected_columns: tuple[str, ...] | None = None,
 ) -> tuple[list[str], dict[str, str], list[dict[str, Any]]]:
     """Verify the response envelope; return only the native result facts.
 
     The participant echoes must restate exactly the request's code, version
     and snapshot bindings — a service that computed over drifted contracts is
     refused whole. ``hasMore`` plus the N+1 row evidence must agree, or the
-    query cannot prove truncation and fails instead of guessing.
+    query cannot prove truncation and fails instead of guessing. The columns
+    must be exactly the plan's projection, in order.
     """
     columns = payload.get("columns")
     if (
@@ -317,6 +346,8 @@ def _verified_envelope(
         for code in expected
     ):
         raise SdmExecutionFailed("version-drift", "the SQL result was computed over drifted participant contracts")
+    if expected_columns is not None and list(columns) != list(expected_columns):
+        raise SdmExecutionFailed(_SQL_RESULT_COLUMNS, "the SQL result's columns are not the plan's projection")
     return list(columns), {str(key): str(value) for key, value in types.items()}, list(rows)
 
 
@@ -335,7 +366,7 @@ class SdmPushdownEngine:
     async def execute(self, target: CompiledTarget, context: BackendExecutionContext) -> BackendResult:
         """Submit the verified target once and return the verified result facts.
 
-        Zero page reads and zero DataFusion sessions: the service computes
+        Zero page reads and zero in-process compute: the service computes
         over the bound contracts, and this execution's resources are one HTTP
         request. The final-output ceiling rides as ``maxRows`` (the plan's N+1
         evidence), the statement's own LIMIT stays untouched, and the
@@ -361,7 +392,12 @@ class SdmPushdownEngine:
             max_rows=ceiling,
             timeout=min(self._client.timeout, remaining),
         )
-        columns, column_types, rows = _verified_envelope(payload, ceiling=ceiling, bindings=bindings)
+        columns, column_types, rows = _verified_envelope(
+            payload,
+            ceiling=ceiling,
+            bindings=bindings,
+            expected_columns=projection_columns(context.plan.logical),
+        )
         return BackendResult(columns=columns, column_types=column_types, rows=rows)
 
     async def aclose(self) -> None:

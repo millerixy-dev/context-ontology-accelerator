@@ -5,7 +5,8 @@
 04A 核验候选经信任绑定、原生 federation 分支与指纹发布成为活动部署；verify 在
 每次读取与交付前重推当前状态。覆盖仅有元数据凭据、清单缺失、半完成激活、
 同版本 checksum 或字段类型漂移、重扫、版本切换、撤销和清理失败，以及无匹配
-就绪记录时零业务读取——协调器只触信任状态，从不读业务数据。
+就绪记录时零业务读取（VS-SDM-014：零 SQL 提交、零模型行集读取）——协调器只触
+信任状态，从不读业务数据。
 """
 
 from __future__ import annotations
@@ -124,7 +125,7 @@ class TestActivationRefusals:
         assert error.value.reason == "query-credential-missing"
         assert trust.records.get(NS, SRC, CODE) is None
         assert trust.federation_calls == []
-        assert server.business_requests() == []
+        assert server.sql_service.requests == [] and server.business_requests() == []
         server.close()
 
     async def test_missing_version_manifest_refuses_activation(self, tmp_path) -> None:
@@ -345,7 +346,7 @@ class TestNoBusinessReads:
             trust.coordinator.verify(NS, SRC, CODE)
         assert error.value.reason == "not-activated"
         assert trust.federation_calls == []
-        assert server.business_requests() == []
+        assert server.sql_service.requests == [] and server.business_requests() == []
         server.close()
 
     async def test_a_queryable_flag_alone_never_publishes_readiness(self, tmp_path) -> None:
@@ -357,5 +358,5 @@ class TestNoBusinessReads:
         with pytest.raises(ReadinessUnavailable) as error:
             trust.coordinator.verify(NS, SRC, CODE)
         assert error.value.reason == "not-activated"
-        assert server.business_requests() == []
+        assert server.sql_service.requests == [] and server.business_requests() == []
         server.close()

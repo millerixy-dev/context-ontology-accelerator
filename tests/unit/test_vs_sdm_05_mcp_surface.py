@@ -7,7 +7,8 @@
 经进程内 ``SqlServeApp`` 交付。先取同构建未装扩展的工具基线，再对照
 initialize、tools/list 的 15 项与 Schema 平价。四类主体——仅发现、仅查询、
 两者都有、跨域令牌——逐项核对词表版本与激活记录一致、两项授权独立判断、
-拒绝时零转发（Serve 与发现读取都未见请求）。
+拒绝时零转发（Serve 与发现读取都未见请求）。VS-SDM-014 之后每次交付是正式 SQL
+路径上的一笔整体下推（零模型行集读取），拒绝路径零提交。
 """
 
 from __future__ import annotations
@@ -71,6 +72,8 @@ ISSUER = "http://127.0.0.1:9/realms/coa-local-test"  # never contacted; JWKS is 
 AUDIENCE = "coa-local-api"
 KID = "kid-sdm05-surface"
 QUESTION = "该事项的每份材料叫什么、需要几份、是否必需？"
+DETAIL_SUBMISSION = "SELECT materials_name, copy_cnt, material_necessity FROM S00017H ORDER BY id"
+PARTICIPANT = {"code": "S00017H", "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}
 
 SUBJECT_BOTH = "subject-both"
 SUBJECT_QUERY = "subject-query"
@@ -218,12 +221,14 @@ class RunningSurface:
         service: StubService,
         stack: ServeStack,
         trust: TrustState,
+        server: Any = None,
     ) -> None:
         self.port = port
         self.store = store
         self.service = service
         self.stack = stack
         self.trust = trust
+        self.server = server  # the fixture SDM origin: its SQL service records every submission
         self.discovery_calls: list[dict[str, Any]] = []
         self.audit_calls: list[tuple[Any, str, str | None, dict[str, Any]]] = []
         self.client: ServeBackedClient | None = None
@@ -241,6 +246,8 @@ class RunningSurface:
         self.service.calls.clear()
         self.stack.audit.clear()
         self.stack.validator.headers.clear()
+        assert self.server is not None
+        self.server.sql_service.requests.clear()
         assert self.client is not None
         self.client.payloads.clear()
         self.client.token_lengths.clear()
@@ -296,7 +303,7 @@ def sdm_surface(tmp_path_factory: pytest.TempPathFactory) -> Any:
     store = StubBindingStore()
     service = StubService()
     stack = ServeStack(trust, loopback, validator=JwtAdmissionValidator())
-    running = RunningSurface(reserve_port(), store, service, stack, trust)
+    running = RunningSurface(reserve_port(), store, service, stack, trust, server=loopback)
     running.published_version = record["publishedVersion"]
 
     try:
@@ -470,6 +477,7 @@ class TestAuthorizationIndependence:
         assert result.structuredContent["result"]["code"] == "NAMESPACE_UNAVAILABLE"
         assert running.client is not None and running.client.payloads == []
         assert running.stack.validator.headers == []  # the serve saw nothing at all
+        assert submissions(running) == [] and zero_rowset_reads(running)
 
     async def test_query_only_principal_delivers_rows_without_discovery(self, sdm_surface: RunningSurface) -> None:
         running = sdm_surface
@@ -489,6 +497,13 @@ class TestAuthorizationIndependence:
         assert payload["profile"]["userId"] == "query_user"
         assert payload["profile"]["namespace"] == NS
         assert stage_outcomes(running.stack) == [("admitted", "dispatch")]
+        # 501 行交付是一笔整体下推：模型编码改名、参与者回显、零行集读取
+        submitted = submissions(running)
+        assert len(submitted) == 1
+        assert submitted[0] is not None
+        assert submitted[0]["statement"] == DETAIL_SUBMISSION
+        assert submitted[0]["participants"] == [PARTICIPANT]
+        assert zero_rowset_reads(running)
 
     async def test_both_permissions_deliver_end_to_end(self, sdm_surface: RunningSurface) -> None:
         running = sdm_surface
@@ -505,6 +520,7 @@ class TestAuthorizationIndependence:
         client = running.client
         assert client is not None
         assert audits["query"][3]["correlation_id"] == client.payloads[0]["requestId"]
+        assert len(submissions(running)) == 1 and zero_rowset_reads(running)
 
     async def test_cross_domain_token_is_refused_before_any_forward(self, sdm_surface: RunningSurface) -> None:
         """令牌只携带其他域：绑定照读，域限制在判权前终止，两项零转发。"""
@@ -524,6 +540,18 @@ class TestAuthorizationIndependence:
 
 NON_TARGET_SOURCE = "DS-not-this-source"
 CREDENTIAL_MATERIAL_FIELDS = frozenset({"secret", "token", "password", "credential", "api_key", "bearer"})
+
+
+def submissions(running: RunningSurface) -> list[dict[str, Any] | None]:
+    """The SQL service bodies the serve submitted since the last evidence reset."""
+    assert running.server is not None
+    return list(running.server.sql_service.requests)
+
+
+def zero_rowset_reads(running: RunningSurface) -> bool:
+    """Whether the fixture origin saw no request on the model rowset path."""
+    assert running.server is not None
+    return running.server.business_requests() == []
 
 
 def _strategy(running: RunningSurface) -> Any:
@@ -555,8 +583,10 @@ class TestScopeProviderClosure:
         assert payload["code"] == "NAMESPACE_UNAVAILABLE"
         assert running.client is not None and len(running.client.payloads) == 1  # forwarded, nothing executed
         assert not any(record.get("outcome") == "ok" for record in running.stack.audit)
+        assert submissions(running) == [] and zero_rowset_reads(running)  # refused before any submission
         recovered = await call_tool(running, make_token(SUBJECT_QUERY), "query", QUERY_ARGS)
-        assert recovered.structuredContent["result"]["result"]["resultRows"]
+        assert len(recovered.structuredContent["result"]["result"]["resultRows"]) == 501
+        assert len(submissions(running)) == 1  # the recovered replay is one whole-plan submission
 
     async def test_discovery_stays_permitted_without_the_scope_stores(self, sdm_surface: RunningSurface) -> None:
         running = sdm_surface
@@ -645,6 +675,7 @@ class TestCredentialReferenceContract:
         body = result.structuredContent["result"]
         assert body["code"] == "NAMESPACE_UNAVAILABLE"
         assert "SDM_CREDENTIAL" not in str(body) and SUBJECT_QUERY not in str(body)
+        assert submissions(running) == [] and zero_rowset_reads(running)
 
     async def test_the_delivered_rows_never_carry_credential_material(self, sdm_surface: RunningSurface) -> None:
         """正常交付路径同样只含业务列：凭据引用只存在于服务端配置。"""
@@ -653,3 +684,4 @@ class TestCredentialReferenceContract:
         rows = result.structuredContent["result"]["result"]["resultRows"]
         assert rows
         assert not any(set(row) & CREDENTIAL_MATERIAL_FIELDS for row in rows)
+        assert len(submissions(running)) == 1 and zero_rowset_reads(running)

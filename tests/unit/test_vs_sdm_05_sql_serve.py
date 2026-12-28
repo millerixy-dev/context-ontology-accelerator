@@ -4,8 +4,9 @@
 
 MCP 判权之后 Serve 再次判权：admission（伪造 token、未绑定主体、Cedar 拒绝）、
 载荷门（execute=false、伪造 dataSourceId、伪造 profile）、执行器列授权（越权列）、
-转发后撤权（probe 失效 → 403 无交付）与交付前撤权（就绪复核 → 无部分交付）。
-每次拒绝核对拒绝阶段（audit stage）与业务读数：未执行语句的拒绝零业务读取。
+提交后撤权（before-delivery 探针失效 → 403 无交付）与交付前撤回就绪（就绪复核 → 无部分交付）。
+VS-SDM-014 之后每个获准计划只向正式 SQL 路径提交一次整体下推，不读取模型行集；
+每次拒绝核对拒绝阶段（audit stage）、SQL 提交数与行集读数：未执行语句的拒绝两者皆为零。
 """
 
 from __future__ import annotations
@@ -17,10 +18,14 @@ import pytest
 # isort: off
 
 # The harness puts deploy/sdm-connector and tests/unit on sys.path first.
+from vs_sdm_04_harness import (
+    DETAIL_COLUMNS,
+    GROUP_COLUMN,
+    sql_envelope,
+)
 from vs_sdm_05_harness import (
     DATABASE,
     NS,
-    QUERY_PATH,
     SRC,
     TABLE,
     TEST_CLIENT,
@@ -36,15 +41,26 @@ from vs_sdm_05_harness import (
     stage_outcomes,
 )
 
+from coa_serve.tier2.strategy import MAX_RESULT_ROWS
+
 from sdm_connector.sql_serve import SqlPayloadError, validate_sql_payload
 
 pytestmark = pytest.mark.unit
 
 CODE = "S00017H"
+SNAPSHOT_BASIS = "batch-2026-12-26"
+PARTICIPANT = {"code": CODE, "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS}
+# The native row cap is the plan's final-output limit; the submission carries N+1 as its end evidence.
+SUBMISSION_MAX_ROWS = MAX_RESULT_ROWS + 1
+
+
+def submissions(server: Any) -> list[dict[str, Any] | None]:
+    """The bodies the serve submitted to the formal SQL path."""
+    return list(server.sql_service.requests)
 
 
 def zero_business_reads(server: Any) -> bool:
-    """Whether the fixture server saw no request on the model query path."""
+    """Whether the fixture server saw no request on the model rowset path."""
     return server.business_requests() == []
 
 
@@ -65,6 +81,7 @@ class TestAdmission:
             serve_body(await post_invoke(stack, sql_payload(), token="forged-token"))
         assert stage_outcomes(stack) == [("denied", "auth")]
         assert zero_business_reads(server)
+        assert submissions(server) == []
         server.close()
 
     async def test_unbound_subject_is_refused_at_the_identity_stage(self, tmp_path) -> None:
@@ -77,6 +94,7 @@ class TestAdmission:
             serve_body(await post_invoke(stack, sql_payload()))
         assert stage_outcomes(stack) == [("denied", "identity")]
         assert zero_business_reads(server)
+        assert submissions(server) == []
         server.close()
 
     async def test_cedar_denial_stops_before_the_payload_gate(self, tmp_path) -> None:
@@ -89,6 +107,7 @@ class TestAdmission:
             serve_body(await post_invoke(stack, sql_payload()))
         assert stage_outcomes(stack) == [("denied", "cedar")]
         assert zero_business_reads(server)
+        assert submissions(server) == []
         server.close()
 
     async def test_verified_identity_names_the_trusted_subject(self, tmp_path) -> None:
@@ -101,6 +120,10 @@ class TestAdmission:
         assert len(body["result"]["resultRows"]) == 501
         # admission resolved once, the executor's probes re-resolved per check
         assert {token.client_id for token in stack.provider.resolved} == {TEST_CLIENT}
+        # one whole-plan submission; the before-first-read and before-delivery probes both ran
+        assert len(submissions(server)) == 1
+        assert [probe.calls for probe in stack.probes] == [2]
+        assert zero_business_reads(server)
         server.close()
 
 
@@ -118,6 +141,7 @@ class TestPayloadGate:
         assert "options.execute" in body["message"]
         assert stage_outcomes(stack) == [("error", "payload")]
         assert zero_business_reads(server)
+        assert submissions(server) == []
         server.close()
 
     async def test_execute_true_and_omitted_both_deliver(self, tmp_path) -> None:
@@ -131,11 +155,13 @@ class TestPayloadGate:
             sql_payload(),
             sql_payload(drop_options=("mode",)),
         )
-        for payload in payloads:
+        for index, payload in enumerate(payloads, start=1):
             stack = ServeStack(trust, server)
             body = serve_body(await post_invoke(stack, payload))
             assert len(body["result"]["resultRows"]) == 501
             assert stage_outcomes(stack) == [("admitted", "dispatch")]
+            assert len(submissions(server)) == index  # one submission per delivered plan
+        assert zero_business_reads(server)
         server.close()
 
     async def test_forged_data_source_id_is_refused(self, tmp_path) -> None:
@@ -147,6 +173,7 @@ class TestPayloadGate:
         assert body["statusCode"] == 400
         assert "options.dataSourceId" in body["message"]
         assert zero_business_reads(server)
+        assert submissions(server) == []
         server.close()
 
     async def test_trusted_data_source_id_is_injected_when_absent(self, tmp_path) -> None:
@@ -157,6 +184,7 @@ class TestPayloadGate:
         body = serve_body(await post_invoke(stack, sql_payload()))
         assert len(body["result"]["resultRows"]) == 501  # the trusted SRC drove the read
         assert stack.writer.generate_calls and stack.writer.generate_calls[0]["namespace"] == NS
+        assert len(submissions(server)) == 1
         server.close()
 
     async def test_mode_and_tier_conflicts_are_refused(self, tmp_path) -> None:
@@ -173,6 +201,7 @@ class TestPayloadGate:
             assert body["statusCode"] == 400, body
         assert stage_outcomes(stack) == [("error", "payload")] * 3
         assert zero_business_reads(server)
+        assert submissions(server) == []
         server.close()
 
     async def test_forged_profile_never_grants(self, tmp_path) -> None:
@@ -190,6 +219,7 @@ class TestPayloadGate:
         assert body["statusCode"] == 403
         assert body["error"] == "AccessDeniedError"
         assert zero_business_reads(server)
+        assert submissions(server) == []
         server.close()
 
 
@@ -210,6 +240,7 @@ class TestExecutorAuthorization:
         assert body["error"] == "AccessDeniedError"
         assert stage_outcomes(stack) == [("error", "dispatch")]
         assert zero_business_reads(server)
+        assert submissions(server) == []
         server.close()
 
     async def test_star_requires_the_whole_approved_set(self, tmp_path) -> None:
@@ -221,41 +252,43 @@ class TestExecutorAuthorization:
         body = await refuse(stack, sql_payload())
         assert body["statusCode"] == 403  # star expands beyond the approved five
         assert zero_business_reads(server)
+        assert submissions(server) == []
         server.close()
 
     async def test_mid_flight_revocation_delivers_nothing(self, tmp_path) -> None:
+        """提交后撤权：结果已由 SDM 算出，before-delivery 探针拒绝，403 且零交付。"""
         server = fixture_server()
         trust = TrustState(tmp_path, server.endpoint)
         activated(trust)
         stack = ServeStack(trust, server)
-
-        def revoke_from_first_page(page: int) -> None:
-            stack.revoke_probes()
-
-        server.httpd.on_page_served = revoke_from_first_page
+        server.sql_service.on_submit = stack.revoke_probes
         body = await refuse(stack, sql_payload())
         assert body["statusCode"] == 403
         assert body["error"] == "AccessDeniedError"
         assert stage_outcomes(stack) == [("error", "dispatch")]
-        assert server.business_requests() != []  # pages were read, never delivered
+        assert submissions(server)  # the result arrived, never delivered
+        assert zero_business_reads(server)
+        assert "result" not in body
         server.close()
 
     async def test_pre_delivery_withdrawal_stops_the_delivery(self, tmp_path) -> None:
+        """交付前撤回就绪记录：已计算的结果整体丢弃，就绪阶段受控失败。"""
         server = fixture_server()
         trust = TrustState(tmp_path, server.endpoint)
         activated(trust)
         stack = ServeStack(trust, server)
 
-        def withdraw_after_first_page(page: int) -> None:
-            if page >= 1:
-                trust.coordinator.withdraw(NS, SRC, CODE)
+        def withdraw_after_submission() -> None:
+            trust.coordinator.withdraw(NS, SRC, CODE)
 
-        server.httpd.on_page_served = withdraw_after_first_page
+        server.sql_service.on_submit = withdraw_after_submission
         body = await refuse(stack, sql_payload())
         assert body["statusCode"] == 502
         assert body["error"] == "DataSourceUnavailableError"
         assert stage_outcomes(stack) == [("error", "readiness")]
-        assert server.business_requests() != []  # rows were computed, never delivered
+        assert submissions(server)  # rows were computed, never delivered
+        assert zero_business_reads(server)
+        assert "result" not in body
         server.close()
 
     async def test_probe_failure_carries_no_precise_reason_on_the_wire(self, tmp_path) -> None:
@@ -264,20 +297,32 @@ class TestExecutorAuthorization:
         trust = TrustState(tmp_path, server.endpoint)
         activated(trust)
         stack = ServeStack(trust, server)
-
-        def revoke_at_first_probe(page: int) -> None:
-            stack.revoke_probes()
-
-        server.httpd.on_page_served = revoke_at_first_probe
+        server.sql_service.on_submit = stack.revoke_probes
         body = await refuse(stack, sql_payload())
         assert body["statusCode"] == 403
         assert "withdrawn" not in str(body).lower()
         assert "grant" not in str(body).lower()
+        assert "revoked" not in str(body).lower()
+        assert "batch-2026" not in str(body).lower()
+        server.close()
+
+    async def test_missing_snapshot_basis_refuses_with_zero_submissions(self, tmp_path) -> None:
+        """无快照基准：提交体需要服务可回显的固定读取范围，缺失时在提交前拒绝。"""
+        server = fixture_server()
+        trust = TrustState(tmp_path, server.endpoint)
+        activated(trust)
+        stack = ServeStack(trust, server, snapshot_basis="")
+        body = await refuse(stack, sql_payload())
+        assert body["statusCode"] == 403
+        assert body["error"] == "AccessDeniedError"
+        assert stage_outcomes(stack) == [("error", "dispatch")]
+        assert submissions(server) == []
+        assert zero_business_reads(server)
         server.close()
 
 
 class TestDelivery:
-    """The authorized path delivers the full snapshot once, in snapshot order."""
+    """The authorized path delivers the full snapshot once, as one whole-plan submission."""
 
     async def test_authorized_request_delivers_the_full_rowset(self, tmp_path) -> None:
         server = fixture_server()
@@ -290,8 +335,14 @@ class TestDelivery:
         assert set(rows[0]) == {"materials_name", "copy_cnt", "material_necessity"}
         assert rows[0]["materials_name"] == "材料-0001"
         assert stage_outcomes(stack) == [("admitted", "dispatch")]
-        assert len(server.business_requests()) == 2  # one ordered, version-verified read over two pages
-        assert all(request["path"] == QUERY_PATH for request in server.business_requests())
+        # one ordered, version-verified read: a single whole-plan submission, zero rowset pages
+        assert len(submissions(server)) == 1
+        submitted = submissions(server)[0]
+        assert submitted is not None
+        assert submitted["statement"] == "SELECT materials_name, copy_cnt, material_necessity FROM S00017H ORDER BY id"
+        assert submitted["participants"] == [PARTICIPANT]
+        assert submitted["maxRows"] == SUBMISSION_MAX_ROWS
+        assert zero_business_reads(server)
         server.close()
 
     async def test_duplicate_detail_rows_are_not_deduplicated(self, tmp_path) -> None:
@@ -303,16 +354,53 @@ class TestDelivery:
         names = [row["materials_name"] for row in body["result"]["resultRows"]]
         # rows 10 and 11 share one detail tuple; the composite key keeps both
         assert names.count("材料-0010") == 2
+        assert len(names) == 501
+        assert len(submissions(server)) == 1
         server.close()
 
     async def test_aggregate_query_delivers_type_counts(self, tmp_path) -> None:
+        """聚合在完整授权输入上一次计算：服务只收到一笔改名后的计划。"""
         server = fixture_server()
         trust = TrustState(tmp_path, server.endpoint)
         activated(trust)
         stack = ServeStack(trust, server, writer=StubSqlWriter(sql=_AGGREGATE_SQL))
+        server.sql_service.respond_default(
+            200,
+            sql_envelope(
+                (GROUP_COLUMN, "material_count"),
+                [{GROUP_COLUMN: "A", "material_count": 500}, {GROUP_COLUMN: "B", "material_count": 1}],
+                types={GROUP_COLUMN: "Utf8", "material_count": "Int64"},
+            ),
+        )
         body = serve_body(await post_invoke(stack, sql_payload()))
         rows = body["result"]["resultRows"]
-        assert {row["materials_type"]: row["material_count"] for row in rows} == {"A": 500, "B": 1}
+        assert {row[GROUP_COLUMN]: row["material_count"] for row in rows} == {"A": 500, "B": 1}
+        assert rows == [{GROUP_COLUMN: "A", "material_count": 500}, {GROUP_COLUMN: "B", "material_count": 1}]
+        assert len(submissions(server)) == 1
+        submitted = submissions(server)[0]
+        assert submitted is not None
+        assert submitted["statement"] == (
+            "SELECT materials_type, COUNT(*) AS material_count FROM S00017H "
+            "GROUP BY materials_type ORDER BY material_count DESC NULLS LAST, materials_type"
+        )
+        assert set(DETAIL_COLUMNS).isdisjoint(rows[0])  # the aggregate projection reads no detail column
+        assert zero_business_reads(server)
+        server.close()
+
+    async def test_service_failure_fails_the_whole_request_without_partial_rows(self, tmp_path) -> None:
+        """502：整单失败、零部分交付；校正重试再提交一次，从不回退到行集或其他引擎。"""
+        server = fixture_server()
+        trust = TrustState(tmp_path, server.endpoint)
+        activated(trust)
+        stack = ServeStack(trust, server)
+        server.sql_service.respond_default(502, {"message": "bad gateway"})
+        body = await refuse(stack, sql_payload())
+        assert body["statusCode"] == 502
+        assert body["error"] == "DataSourceUnavailableError"
+        assert stage_outcomes(stack) == [("error", "dispatch")]
+        assert submissions(server)  # the plans went to the approved service
+        assert zero_business_reads(server)
+        assert "result" not in body
         server.close()
 
 

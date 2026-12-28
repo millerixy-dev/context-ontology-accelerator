@@ -8,14 +8,21 @@ the published code, the logical table and the approved query declaration. A
 model whose published code differs from its resource id is discovered by its
 viewId and queried by its published code; console metadata reads address the
 trusted viewId only. A same-version change of the declaration — query path,
-page ceiling, page-end semantics or sort requirement — refuses before any
-business read, and the plan keeps citing the approved declaration instead of
-adopting the live one.
+sort requirement or page defaults — refuses before any business read, and the
+plan keeps citing the approved declaration instead of adopting the live one.
+
+VS-SDM-014 — the runtime contract validates only ``apiProtocol.queryPath``
+as the approved read surface: model rowset paging fields (``maxPageSize``,
+``pageEndSemantics``) are no longer frozen contract facts. Business reads are
+one whole-plan SQL submission on the formal SQL path; the approved rowset
+``queryPath`` is still validated, compared against the live document and
+cited, but zero GET rowset reads happen on any path.
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
@@ -34,14 +41,18 @@ from vs_sdm_04_harness import (
     QUERY_REF,
     QUERY_VALUE,
     SRC,
+    SqlFixtureService,
+    sql_envelope,
     make_context,
 )
+from vs_sdm_05_harness import DETAIL_TYPES, canned_detail
 from vs_sdm_07_harness import (
     NAMED_ACTIVE_RELEASE,
     NAMED_CHECKSUM,
     NAMED_CODE,
     NAMED_QUERY_PATH,
     NAMED_VIEW_ID,
+    SQL_PATH,
     ContractRecordingServer,
     build_named_candidate,
     build_named_entry,
@@ -51,13 +62,38 @@ from vs_sdm_07_harness import (
 )
 from sdm_connector.api_client import SdmApiClient
 from sdm_connector.query_executor import RequestBudget, SdmExecutionRefused, SdmQueryExecutor
-from sdm_connector.runtime_contract import RuntimeContractResolver
+from sdm_connector.runtime_contract import ModelRuntimeContract, RuntimeContractResolver
 from sdm_connector.version_manifest import VersionManifest
 
 pytestmark = pytest.mark.unit
 
 DETAIL_GRANT = ("id", "materials_id", *DETAIL_COLUMNS, GROUP_COLUMN)
 CONSOLE_PROTOCOL_PATH = f"/v1/console/views/{NAMED_VIEW_ID}/api-protocol"
+
+
+def named_participants() -> list[dict[str, str]]:
+    """The participant echo a verified named-code envelope carries back.
+
+    The named-code sample's published code is ``item_material_requirement``
+    (not the 04 harness's ``S00017H`` default), so the envelope must echo it.
+    """
+    return [{"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}]
+
+
+def attach_detail_service(server: ContractRecordingServer) -> SqlFixtureService:
+    """A canned SQL service answering the detail projection on the formal path.
+
+    ``ContractRecordingServer.attach_sql_service`` registers its argument as the
+    POST route handler and calls it with the request body, so the callable it
+    wants is ``service.handle`` (the 04 harness's ``SqlFixtureService.attach``
+    does the same against ``QueryFixtureServer``).
+    """
+    service = SqlFixtureService()
+    service.respond_default(
+        200, sql_envelope(DETAIL_COLUMNS, canned_detail(501), types=DETAIL_TYPES, participants=named_participants())
+    )
+    server.attach_sql_service(service.handle)
+    return service
 
 
 def make_named_versions(tmp_path: Path, *, strip: tuple[str, ...] = ()) -> VersionManifest:
@@ -105,13 +141,28 @@ class TestNamedCodeSample:
     ) -> None:
         resolver, versions = make_named_resolver(tmp_path, server.endpoint)
         contract = resolver.contract(NAMED_CODE)
+        assert isinstance(contract, ModelRuntimeContract)
         assert contract.view_id == NAMED_VIEW_ID
         assert contract.code == NAMED_CODE
         assert contract.table == NAMED_CODE
         assert contract.query_path == NAMED_QUERY_PATH
-        assert contract.max_page_size == 500
-        assert contract.page_end_semantics == "page-returned-rows"
         assert contract.contract_digest == versions.entry(NS, SRC, NAMED_CODE)["contractDigest"]
+        # VS-SDM-014 — only apiProtocol.queryPath is a frozen contract fact; the
+        # rowset paging fields (maxPageSize, pageEndSemantics) are gone.
+        assert not hasattr(contract, "max_page_size")
+        assert not hasattr(contract, "page_end_semantics")
+        assert set(field.name for field in fields(contract)) == {
+            "namespace_id",
+            "source_id",
+            "view_id",
+            "code",
+            "table",
+            "model_id",
+            "published_version",
+            "checksum",
+            "contract_digest",
+            "query_path",
+        }
         server.close()
 
     def test_the_sample_numbers_public_columns_from_zero(self, server: ContractRecordingServer, tmp_path: Path) -> None:
@@ -153,16 +204,64 @@ class TestResolverRefusals:
         assert refused.value.reason == "missing-approved-query-path"
         server.close()
 
-    @pytest.mark.parametrize("path", ["api/v1/query", "https://other.example.com/query", "/api/query?x=1"])
-    def test_unusable_query_path_refuses(self, server: ContractRecordingServer, tmp_path: Path, path: str) -> None:
-        resolver, _ = make_named_resolver(tmp_path, server.endpoint, strip=("queryProtocol",))
-        versions_entry = dict(build_named_entry("http://loopback"))
-        versions_entry["queryProtocol"] = dict(versions_entry["queryProtocol"], queryPath=path)
-        versions = VersionManifest(tmp_path / "bad-path.json")
+    @pytest.mark.parametrize("value", [None, "", 123, "https://other.example.com/query"])
+    def test_query_declaration_without_a_path_refuses(
+        self, server: ContractRecordingServer, tmp_path: Path, value: Any
+    ) -> None:
+        """VS-SDM-014 — queryPath is the one declaration the contract still validates."""
+        versions_entry = build_named_entry("http://loopback")
+        if value is None:
+            versions_entry["queryProtocol"].pop("queryPath", None)
+        else:
+            versions_entry["queryProtocol"]["queryPath"] = value
+        versions = VersionManifest(tmp_path / "no-query-path.json")
         versions.record(versions_entry)
+        client = SdmApiClient(server.endpoint, bearer=f"Bearer {METADATA_VALUE}")
+        resolver = RuntimeContractResolver(
+            version_manifest=versions, metadata_client=client, namespace_id=NS, source_id=SRC
+        )
         with pytest.raises(SdmExecutionRefused) as refused:
             resolver.contract(NAMED_CODE)
         assert refused.value.reason == "missing-approved-query-path"
+        assert server.served_paths() == []  # a contract refusal never polls the live service
+        server.close()
+
+    def test_a_well_formed_query_path_is_frozen_verbatim(self, tmp_path: Path) -> None:
+        """A usable approved path is frozen exactly as recorded — the contract never re-derives one."""
+        versions = VersionManifest(tmp_path / "verbatim.json")
+        versions.record(build_named_entry("http://loopback"))
+        resolver = RuntimeContractResolver(
+            version_manifest=versions,
+            metadata_client=SdmApiClient("http://loopback", bearer="Bearer x"),
+            namespace_id=NS,
+            source_id=SRC,
+        )
+        assert resolver.contract(NAMED_CODE).query_path == NAMED_QUERY_PATH
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "api/v1/query",  # not a path
+            "https://other.example.com/query",  # an absolute address
+            "/api/query?x=1",  # a query string
+            "/api/query#frag",  # a fragment
+            "//evil.example.com/query",  # a protocol-relative address
+            "/api/query with space",  # an unusable character
+        ],
+    )
+    def test_unusable_query_path_refuses(self, server: ContractRecordingServer, tmp_path: Path, path: str) -> None:
+        versions_entry = build_named_entry("http://loopback")
+        versions_entry["queryProtocol"] = dict(versions_entry["queryProtocol"], queryPath=path)
+        versions = VersionManifest(tmp_path / "bad-path.json")
+        versions.record(versions_entry)
+        client = SdmApiClient(server.endpoint, bearer=f"Bearer {METADATA_VALUE}")
+        resolver = RuntimeContractResolver(
+            version_manifest=versions, metadata_client=client, namespace_id=NS, source_id=SRC
+        )
+        with pytest.raises(SdmExecutionRefused) as refused:
+            resolver.contract(NAMED_CODE)
+        assert refused.value.reason == "missing-approved-query-path"
+        assert server.served_paths() == []
         server.close()
 
     def test_unknown_code_refuses(self, server: ContractRecordingServer, tmp_path: Path) -> None:
@@ -204,10 +303,17 @@ class TestApprovedDeclarationFreeze:
     async def test_business_reads_follow_the_approved_path_by_published_code(
         self, server: ContractRecordingServer, tmp_path: Path
     ) -> None:
+        service = attach_detail_service(server)
         executor = self._prepare(server, tmp_path)
         result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
-        assert result.row_count > 0
-        assert all(request["path"] == NAMED_QUERY_PATH for request in server.business_requests())
+        assert result.row_count == 501
+        # VS-SDM-014 — one whole-plan SQL submission on the formal path; the
+        # approved rowset queryPath is cited by the plan, never read.
+        submissions = server.sql_requests()
+        assert len(submissions) == 1
+        assert submissions[0]["path"] == SQL_PATH
+        assert len(service.requests) == 1  # the service saw exactly that one submission
+        assert server.business_requests() == []
         console_paths = [request["path"] for request in server.console_requests()]
         assert console_paths == [CONSOLE_PROTOCOL_PATH]
         server.close()
@@ -216,8 +322,6 @@ class TestApprovedDeclarationFreeze:
         "field,value",
         [
             ("queryPath", "/api/v1/semantic/renamed_model/query"),
-            ("maxPageSize", 200),
-            ("pageEndSemantics", "total-count"),
             ("sortRequired", False),
             ("defaultPageSize", 50),
         ],
@@ -231,6 +335,21 @@ class TestApprovedDeclarationFreeze:
             await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
         assert refused.value.reason == "protocol-declaration-drift"
         assert server.business_requests() == []
+        assert server.sql_requests() == []  # refused before any SQL submission too
+        server.close()
+
+    async def test_a_live_protocol_without_a_query_path_refuses_before_any_submission(
+        self, server: ContractRecordingServer, tmp_path: Path
+    ) -> None:
+        """The live document must still carry a usable queryPath — the one field 014 validates."""
+        service = attach_detail_service(server)
+        server.httpd.routes[CONSOLE_PROTOCOL_PATH] = (200, drifted_protocol_doc("queryPath", None))
+        executor = self._prepare(server, tmp_path)
+        with pytest.raises(SdmExecutionRefused) as refused:
+            await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
+        assert refused.value.reason == "protocol-declaration-drift"
+        assert server.business_requests() == [] and server.sql_requests() == []
+        assert service.requests == []
         server.close()
 
     async def test_a_missing_approved_declaration_refuses_without_any_request(
@@ -301,7 +420,7 @@ class TestRuntimeAssembly:
 
         entry = build_named_entry(server.endpoint)
         paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
-        config_path = write_named_serve_config(tmp_path, paths, execution_backend="datafusion")
+        config_path = write_named_serve_config(tmp_path, paths)
         args = build_parser().parse_args(["--config", str(config_path)])
         stub_serve_admission(monkeypatch)
         monkeypatch.setenv("SOURCES_TABLE", "test-sdm-07-sources")
@@ -314,6 +433,15 @@ class TestRuntimeAssembly:
         protocol = strategy._protocol_reader()
         assert protocol["viewId"] == NAMED_VIEW_ID
         assert [request["path"] for request in server.console_requests()] == [CONSOLE_PROTOCOL_PATH]
+        # VS-SDM-014 — the startup wires the whole-plan pushdown route; no page
+        # reader factory or in-process session strategy attribute exists.
+        from sdm_connector.sql_pushdown import SdmPushdownEngine
+
+        backend = strategy._backend_factory()
+        assert isinstance(backend, SdmPushdownEngine)
+        assert not hasattr(strategy, "_page_reader_factory")
+        assert not hasattr(strategy, "_query_credential_provider")
+        assert server.sql_requests() == []  # startup itself submits nothing
         server.close()
 
     def test_startup_refuses_a_contract_without_trusted_identity(
@@ -336,7 +464,7 @@ class TestRuntimeAssembly:
         entry = build_named_entry(server.endpoint)
         entry.pop("viewId")
         paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
-        config_path = write_named_serve_config(tmp_path, paths, execution_backend="datafusion")
+        config_path = write_named_serve_config(tmp_path, paths)
         args = build_parser().parse_args(["--config", str(config_path)])
         stub_serve_admission(monkeypatch)
         monkeypatch.setenv("SOURCES_TABLE", "test-sdm-07-sources")

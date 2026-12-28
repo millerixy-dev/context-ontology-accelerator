@@ -26,7 +26,19 @@ import pytest
 # isort: off
 
 # The harnesses put deploy/sdm-connector on sys.path before sdm_connector imports.
-from vs_sdm_04_harness import DETAIL_COLUMNS, DETAIL_SQL, GROUP_COLUMN, NS, SRC, make_context
+from vs_sdm_04_harness import (
+    DETAIL_COLUMNS,
+    DETAIL_SQL,
+    GROUP_COLUMN,
+    NS,
+    QUERY_VALUE,
+    SRC,
+    SQL_PATH,
+    SqlFixtureService,
+    make_context,
+    sql_envelope,
+)
+from vs_sdm_05_harness import DETAIL_TYPES, canned_detail
 from vs_sdm_07_harness import (
     API_KEY_VALUE,
     METADATA_VALUE,
@@ -34,7 +46,6 @@ from vs_sdm_07_harness import (
     NAMED_QUERY_PATH,
     NAMED_VIEW_ID,
     QUERY_REF,
-    QUERY_VALUE,
     ContractRecordingServer,
     build_named_entry,
     make_named_executor,
@@ -156,8 +167,19 @@ class TestFourCallKinds:
 class TestPublishedRowsetReplay:
     """The rowset evidence cites a read that really followed the runtime contract."""
 
-    async def test_the_rowset_evidence_comes_from_a_real_paged_read(self, tmp_path: Path) -> None:
+    async def test_the_rowset_evidence_comes_from_one_whole_plan_submission(self, tmp_path: Path) -> None:
         server = ContractRecordingServer()
+        service = SqlFixtureService()
+        service.respond_default(
+            200,
+            sql_envelope(
+                DETAIL_COLUMNS,
+                canned_detail(501),
+                types=DETAIL_TYPES,
+                participants=[{"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}],
+            ),
+        )
+        server.attach_sql_service(service.handle)
         executor = make_executor(server, tmp_path)
         result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
         assert result.row_count == 501
@@ -176,8 +198,17 @@ class TestPublishedRowsetReplay:
         rowset = next(entry for entry in ledger.contract().evidence if entry.kind == PUBLISHED_ROWSET)
         assert rowset.rows == 501
         assert str(REAL_ROW_COUNT_OBSERVATION) in " ".join(rowset.limits)
-        assert len(server.business_requests()) == 2  # the replayed read walked the real paged contract
+        # VS-SDM-014 — the replayed read was one SQL submission on the formal
+        # path over the approved binding; the rowset path itself was never read
+        submissions = server.sql_requests()
+        assert len(submissions) == 1 and submissions[0]["path"] == SQL_PATH
+        assert submissions[0]["body"]["participants"] == [
+            {"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}
+        ]
+        assert submissions[0]["body"]["maxRows"] == 1001
+        assert server.business_requests() == []
         assert len(server.console_requests()) == 1
+        assert len(service.requests) == 1
         server.close()
 
 

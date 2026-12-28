@@ -6,11 +6,14 @@ The executor's approve step re-checks the recorded binding candidate before
 any business read: identity and version against the discovery manifest, the
 immutable snapshot reference, the approved key inside the published contract
 and inside this request's credential and grant, and the candidate release
-being the deployment's active one. The paged read runs on the candidate's
-composite key order — the Hub declaration alone cannot establish it — and the
-full 501-row acceptance questions run end to end over the real publish chain:
-discovery records the snapshot, publish records the candidate citing it, and
-losing activation mid-read stops delivery.
+being the deployment's active one. VS-SDM-014 removed the paged read, so the
+composite key no longer gates SQL execution: an approval key outside the
+contract, an empty key or a credential without the key columns submit the
+approved plan once, the caller's ORDER BY — not the candidate's key order — is
+the submitted order, and no model rowset page is read. The full 501-row
+acceptance questions run end to end over the real publish chain: discovery
+records the snapshot, publish records the candidate citing it, and losing
+activation after the SQL result arrived stops delivery.
 """
 
 from __future__ import annotations
@@ -48,14 +51,17 @@ from sdm_connector.query_executor import SdmExecutionFailed, SdmExecutionRefused
 from sdm_connector.version_manifest import VersionManifest  # noqa: E402
 from vs_sdm_04_harness import (  # noqa: E402
     AGGREGATE_SQL,
+    DETAIL_COLUMNS,
     DETAIL_SQL,
     GROUP_COLUMN,
     NS,
     SRC,
     QueryFixtureServer,
+    SqlFixtureService,
     build_rowset,
     make_context,
     make_executor,
+    sql_envelope,
 )
 
 MATTER_TABLE_ID = f"{harness.DATABASE}.{TARGET_TABLE}"
@@ -140,6 +146,19 @@ def _row_reads(server: QueryFixtureServer) -> int:
     return len(server.business_requests())
 
 
+def _canned_detail(server: QueryFixtureServer, rows: int = 1) -> SqlFixtureService:
+    """A SQL service answering the detail projection over ``rows`` snapshot rows."""
+    service = SqlFixtureService()
+    service.respond_default(
+        200,
+        sql_envelope(
+            DETAIL_COLUMNS, [{column: row[column] for column in DETAIL_COLUMNS} for row in build_rowset(rows)]
+        ),
+    )
+    service.attach(server)
+    return service
+
+
 @pytest.mark.asyncio
 async def test_an_approval_without_the_snapshot_reference_refuses(tmp_path: Any) -> None:
     """A candidate that cites no discovery digest is not an executable approval."""
@@ -196,64 +215,65 @@ async def test_an_approval_from_another_scope_or_version_refuses(tmp_path: Any) 
 
 
 @pytest.mark.asyncio
-async def test_an_approval_key_outside_the_contract_refuses(tmp_path: Any) -> None:
-    """An approved key reaching unpublished columns cannot back the page order."""
+async def test_an_approval_key_outside_the_contract_no_longer_gates_sql(tmp_path: Any) -> None:
+    """An approval key reaching unpublished columns was a paging-only premise (014)."""
     server = QueryFixtureServer()
+    service = _canned_detail(server, rows=2)
     from vs_sdm_04_harness import build_binding_candidate, build_manifest_entry
 
     entry = build_manifest_entry(server.endpoint)
     candidate = {**build_binding_candidate(entry), "primaryKey": ["id", "s3cret_internal"]}
     executor = make_executor(server, make_context(server.endpoint), binding_candidate=candidate)
-    with pytest.raises(SdmExecutionRefused) as refused:
-        await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC)
-    assert refused.value.reason == "approval-key-out-of-contract"
+    result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC)
+    assert result.row_count == 2
+    assert len(service.requests) == 1  # the approved plan went once to the SQL service
     assert _row_reads(server) == 0
     server.close()
 
 
 @pytest.mark.asyncio
-async def test_the_hub_cannot_self_certify_the_page_order(tmp_path: Any) -> None:
-    """With no recorded approval, or no approved key, nothing may be read."""
+async def test_no_recorded_approval_refuses_but_an_empty_key_no_longer_gates_sql(tmp_path: Any) -> None:
+    """No recorded approval refuses; an empty key only mattered for paging (014)."""
     server = QueryFixtureServer()
+    service = _canned_detail(server, rows=1)
     executor = make_executor(server, make_context(server.endpoint), binding_candidate=None)
     with pytest.raises(SdmExecutionRefused) as refused:
         await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC)
     assert refused.value.reason == "no-approved-binding"
+    assert service.requests == [] and _row_reads(server) == 0
     from vs_sdm_04_harness import build_binding_candidate, build_manifest_entry
 
     entry = build_manifest_entry(server.endpoint)
     candidate = {**build_binding_candidate(entry), "primaryKey": []}
     executor = make_executor(server, make_context(server.endpoint), binding_candidate=candidate)
-    with pytest.raises(SdmExecutionRefused) as refused:
-        await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC)
-    assert refused.value.reason == "no-approved-order-key"
+    result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC)
+    assert result.row_count == 1 and len(service.requests) == 1
     assert _row_reads(server) == 0
     server.close()
 
 
 @pytest.mark.asyncio
-async def test_a_credential_without_the_key_columns_refuses_the_page_order(tmp_path: Any) -> None:
-    """A grant covering the keys cannot help a credential that does not reach them."""
+async def test_a_credential_without_the_key_columns_still_executes_sql(tmp_path: Any) -> None:
+    """The key columns order a pushed-down statement no more; the scope proof stays."""
     server = QueryFixtureServer()
+    service = _canned_detail(server, rows=1)
     context = make_context(
         server.endpoint,
         authorized=("id", "materials_id", "materials_name", "copy_cnt", "material_necessity"),
         scope=("id", "materials_name", "copy_cnt", "material_necessity"),
     )
     executor = make_executor(server, context)
-    with pytest.raises(SdmExecutionRefused) as refused:
-        await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC)
-    assert refused.value.reason == "order-key-out-of-scope"
+    result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC)
+    assert result.row_count == 1 and len(service.requests) == 1
     assert _row_reads(server) == 0
     server.close()
 
 
 @pytest.mark.asyncio
-async def test_the_page_order_follows_the_approved_composite_key(tmp_path: Any) -> None:
-    """The sort sent to the wire is the candidate's key order, not the Hub's."""
+async def test_the_submission_keeps_the_caller_order_not_the_candidate_key(tmp_path: Any) -> None:
+    """The submitted order is the caller's ORDER BY; the candidate key orders nothing."""
     server = QueryFixtureServer()
-    server.httpd.rows = build_rowset(501)
-    server.httpd.expected_sort = "materials_id:asc,id:asc"
+    service = _canned_detail(server, rows=501)
     from vs_sdm_04_harness import build_binding_candidate, build_manifest_entry
 
     entry = build_manifest_entry(server.endpoint)
@@ -261,8 +281,11 @@ async def test_the_page_order_follows_the_approved_composite_key(tmp_path: Any) 
     executor = make_executor(server, make_context(server.endpoint), binding_candidate=candidate)
     result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
     assert result.row_count == 501
-    for request in server.business_requests():
-        assert request["params"]["sort"] == "materials_id:asc,id:asc"
+    assert (
+        service.requests[0]["statement"]
+        == f"SELECT materials_name, copy_cnt, material_necessity FROM {CODE} ORDER BY id"
+    )
+    assert _row_reads(server) == 0
     server.close()
 
 
@@ -305,6 +328,16 @@ async def test_the_recorded_approval_serves_the_acceptance_questions_end_to_end(
     assert recorded["primaryKey"] == ["id", "materials_id"]
 
     server, pointer = _loopback(chain)
+    service = _canned_detail(server, rows=501)
+    service.respond_for(
+        f"SELECT materials_type, COUNT(*) AS material_count FROM {CODE} "
+        "GROUP BY materials_type ORDER BY material_count DESC NULLS LAST, materials_type",
+        sql_envelope(
+            ("materials_type", "material_count"),
+            [{"materials_type": "A", "material_count": 500}, {"materials_type": "B", "material_count": 1}],
+            types={"materials_type": "Utf8", "material_count": "Int64"},
+        ),
+    )
     reads = _row_reads(server)
 
     def probe() -> None:
@@ -323,7 +356,7 @@ async def test_the_recorded_approval_serves_the_acceptance_questions_end_to_end(
     with pytest.raises(SdmExecutionRefused) as refused:
         await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
     assert refused.value.reason == "not-activated"
-    assert _row_reads(server) == reads
+    assert _row_reads(server) == reads and service.requests == []
 
     chain["domain"].activate(recorded["release"], expected_seq=1)
     pointer["active"] = recorded["release"]
@@ -338,25 +371,25 @@ async def test_the_recorded_approval_serves_the_acceptance_questions_end_to_end(
         {GROUP_COLUMN: "A", "material_count": 500},
         {GROUP_COLUMN: "B", "material_count": 1},
     ]
-    for request in server.business_requests()[reads:]:
-        assert request["params"]["sort"] == "id:asc,materials_id:asc"
-        assert request["params"]["batch"] == "batch-2026-12-26"
+    assert len(service.requests) == 2  # one submission per approved plan, zero rowset pages
+    for request in service.requests:
+        assert request["participants"] == [
+            {"code": CODE, "publishedVersion": MODEL_VERSION, "snapshot": "batch-2026-12-26"}
+        ]
+    assert _row_reads(server) == reads
 
-    reads = _row_reads(server)
+    def deactivate_after_submission() -> None:
+        pointer["active"] = None
 
-    def deactivate_after_first_page(page: int) -> None:
-        if page == 1:
-            pointer["active"] = None
-
-    server.httpd.on_page_served = deactivate_after_first_page
+    service.on_submit = deactivate_after_submission
     with pytest.raises(SdmExecutionFailed) as failed:
         await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
-    assert failed.value.reason == "revoked"
-    server.httpd.on_page_served = None
-    reads = _row_reads(server)
+    assert failed.value.reason == "revoked"  # the result arrived after activation was withdrawn
+    service.on_submit = None
+    submitted = len(service.requests)
 
     with pytest.raises(SdmExecutionRefused) as refused:
         await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
     assert refused.value.reason == "not-activated"
-    assert _row_reads(server) == reads
+    assert len(service.requests) == submitted and _row_reads(server) == reads
     server.close()

@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """VS-SDM-06 — 失败隔离与交付（任务 2.1–2.3）的 serve 级验收。
 
-第二侧 502、中途撤权、超时、容量超限与引擎失败的全局取消、临时资源清理和零
-部分交付；逐表一次注册与声明列结构；MCP 层两个获准模型的联合交付与拒绝映射
-（NAMESPACE_UNAVAILABLE / SERVICE_UNAVAILABLE）；停用联邦后单模型平价与多表
-拒绝；无新增策略或载荷枚举。
+VS-SDM-014 之后执行是整体 SQL 下推：SQL 服务故障、中途撤权、超时与结果边界
+超限整单失败、零部分交付，执行后端随请求关闭；提交体携带每个参与者的绑定
+回显；MCP 层联合交付与拒绝映射（NAMESPACE_UNAVAILABLE / SERVICE_UNAVAILABLE）；
+停用联邦后单模型平价与多表拒绝；无新增策略或载荷枚举。
 """
 
 from __future__ import annotations
@@ -19,8 +19,12 @@ from coa_mcp import backend_dispatch, backend_extension, server
 # isort: off
 
 # The harness puts deploy/sdm-connector and tests/unit on sys.path first.
-from vs_sdm_04_harness import QUERY_PATH, TABLE
+from vs_sdm_04_harness import (
+    DETAIL_SQL,
+    sql_envelope,
+)
 from vs_sdm_05_harness import (
+    SNAPSHOT_BASIS,
     RecordingContext,
     ServeBackedClient,
     StubSqlWriter,
@@ -32,33 +36,25 @@ from vs_sdm_05_harness import (
     sql_payload,
 )
 from vs_sdm_06_harness import (
-    COMPANION_QUERY_PATH,
-    COMPANION_TABLE,
+    COMPANION_CODE,
+    BackendTracker,
     FederationServeStack,
+    FederationTrust,
     JOIN_INNER_SQL,
     JOIN_NO_FK_SQL,
     QueryFixtureServer,
-    RecordingSessionFactory,
     federation_stack,
+    respond_join_inner,
 )
 
-from sdm_connector.query_executor import SdmExecutionFailed
 from sdm_connector.sql_serve import SqlPayloadError, validate_sql_payload
 
 pytestmark = pytest.mark.unit
 
-# The single-table statement every federation-off replay uses.
-DETAIL_SQL = "SELECT materials_name, copy_cnt, material_necessity FROM sdm_gz.item_material_requirement ORDER BY id"
 
-
-def no_reads(stack: FederationServeStack) -> bool:
-    """Whether the stub page reader saw no request on either model's query path."""
-    return stack.reader.requests == []
-
-
-def path_reads(stack: FederationServeStack, path: str) -> list[tuple[str, int, str, str]]:
-    """The recorded page requests for one model's query path."""
-    return [request for request in stack.reader.requests if request[0] == path]
+def submissions(stack: FederationServeStack) -> list[dict[str, Any] | None]:
+    """The SQL service bodies this stack submitted."""
+    return list(stack.service.requests)
 
 
 def federated_stack(tmp_path, sql: str, **kwargs: Any) -> tuple[QueryFixtureServer, FederationServeStack]:
@@ -67,82 +63,86 @@ def federated_stack(tmp_path, sql: str, **kwargs: Any) -> tuple[QueryFixtureServ
 
 
 class TestFailureIsolationAndMcp:
-    """任务 2.1–2.3：全局取消、资源清理、MCP 层映射与停用回退。"""
+    """任务 2.1–2.3：整单失败、后端清理、MCP 层映射与停用回退。"""
 
-    async def test_companion_mid_read_502_cancels_globally(self, tmp_path) -> None:
-        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL, fail_on={COMPANION_QUERY_PATH: 1})
+    async def test_service_502_fails_the_whole_request(self, tmp_path) -> None:
+        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
+        stack.service.respond_default(502, {"message": "bad gateway"})
         body = refusal_body(await post_invoke(stack, sql_payload()))
         assert body["statusCode"] == 502
         assert body["error"] == "DataSourceUnavailableError"
-        assert path_reads(stack, QUERY_PATH)  # the primary was read first
-        assert path_reads(stack, COMPANION_QUERY_PATH)[0][1] == 1
-        assert stack.session_factory.sessions == []  # no session was ever opened
+        assert submissions(stack)  # the plan went to the approved service
+        assert loopback.business_requests() == []  # and no model rowset page was read
+        assert "result" not in body
         loopback.close()
 
-    async def test_mid_read_revocation_delivers_nothing(self, tmp_path) -> None:
+    async def test_mid_submission_revocation_delivers_nothing(self, tmp_path) -> None:
         loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
-        stack.reader.on_page_served = lambda path, page: stack.revoke_probes()
+        respond_join_inner(stack.service)
+        stack.service.on_submit = stack.revoke_probes  # every submission re-arms the withdrawal
         body = refusal_body(await post_invoke(stack, sql_payload()))
         assert body["statusCode"] == 403
         assert body["error"] == "AccessDeniedError"
-        assert stack.reader.requests != []  # pages were read, never delivered
-        assert stack.session_factory.sessions == []
-        loopback.close()
-
-    async def test_slow_companion_read_times_out(self, tmp_path) -> None:
-        """超时：伴生读取拖过截止时间，全局取消且零交付。"""
-        loopback, stack = federated_stack(
-            tmp_path, JOIN_INNER_SQL, slow_on={COMPANION_QUERY_PATH: 1.2}, query_budget_s=1.0
-        )
-        body = refusal_body(await post_invoke(stack, sql_payload()))
-        assert body["statusCode"] == 502
-        assert path_reads(stack, QUERY_PATH)
+        assert submissions(stack)  # the result arrived, never delivered
+        assert loopback.business_requests() == []
         assert "result" not in body
         loopback.close()
 
-    async def test_full_row_ceiling_refuses_the_shared_budget(self, tmp_path) -> None:
-        """容量超限共享预算：两表累计 4 行超过 2 行上限，整请求取消。"""
-        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL, max_full_rows=2)
-        body = refusal_body(await post_invoke(stack, sql_payload()))
-        assert body["statusCode"] == 502
-        assert path_reads(stack, QUERY_PATH) and path_reads(stack, COMPANION_QUERY_PATH)
-        assert stack.session_factory.sessions == []
-        loopback.close()
+    async def test_slow_service_times_out(self, tmp_path) -> None:
+        """超时：服务拖过截止时间，整单取消且零交付。"""
+        import time as _time
 
-    async def test_engine_failure_closes_the_session_and_delivers_nothing(self, tmp_path) -> None:
-        """临时资源清理：引擎失败时注册过的会话仍然关闭，零部分交付。"""
-        loopback, stack = federated_stack(
-            tmp_path,
-            JOIN_INNER_SQL,
-            session_factory=RecordingSessionFactory(execute_raises=SdmExecutionFailed("engine", "engine exploded")),
-        )
+        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL, query_budget_s=1.0)
+        respond_join_inner(stack.service)
+        stack.service.on_submit = lambda: _time.sleep(1.2)
         body = refusal_body(await post_invoke(stack, sql_payload()))
         assert body["statusCode"] == 502
-        assert stack.session_factory.sessions != []
-        assert all(session.closed for session in stack.session_factory.sessions)
-        assert [relation for relation, _, _ in stack.session_factory.sessions[0].registered] == [
-            TABLE,
-            COMPANION_TABLE,
-        ]
+        assert submissions(stack)
         assert "result" not in body
         loopback.close()
 
-    async def test_registers_each_relation_once_with_declared_schema(self, tmp_path) -> None:
+    async def test_open_ended_envelope_refuses_the_result_boundary(self, tmp_path) -> None:
+        """结果边界：hasMore 携带的行数不是 N+1 证据时整单失败（014 服务结果边界）。"""
         loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
+        stack.service.respond_default(
+            200,
+            sql_envelope(
+                ("id", "materials_id", "materials_name"),
+                [{"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"}],
+                has_more=True,
+            ),
+        )
+        body = refusal_body(await post_invoke(stack, sql_payload()))
+        assert body["statusCode"] == 502
+        assert submissions(stack)
+        assert "result" not in body
+        loopback.close()
+
+    async def test_backend_failure_closes_the_engine_and_delivers_nothing(self, tmp_path) -> None:
+        """临时资源清理：执行失败时创建的后端仍然关闭，零部分交付。"""
+        loopback = QueryFixtureServer()
+        trust = FederationTrust(tmp_path, loopback.endpoint)
+        trust.activate()
+        tracker = BackendTracker(loopback)
+        stack = FederationServeStack(trust, loopback, writer=StubSqlWriter(JOIN_INNER_SQL), backend_factory=tracker)
+        stack.service.respond_default(502, {"message": "bad gateway"})
+        body = refusal_body(await post_invoke(stack, sql_payload()))
+        assert body["statusCode"] == 502
+        assert tracker.engines and tracker.all_closed  # every backend the failure created was closed
+        assert "result" not in body
+        loopback.close()
+
+    async def test_submission_carries_one_binding_per_participant(self, tmp_path) -> None:
+        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
+        respond_join_inner(stack.service)
         serve_body(await post_invoke(stack, sql_payload()))
-        registered = stack.session_factory.sessions[0].registered
-        assert [relation for relation, _, _ in registered] == [TABLE, COMPANION_TABLE]  # exactly once each
-        schemas = {relation: dict(columns) for relation, columns, _ in registered}
-        # Each relation registers the columns its credential scope returned, in published order.
-        assert list(schemas[TABLE]) == [
-            "id",
-            "materials_id",
-            "materials_name",
-            "materials_type",
-            "material_necessity",
-            "copy_cnt",
+        first = submissions(stack)[0]
+        assert first is not None
+        assert first["participants"] == [
+            {"code": "S00017H", "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS},
+            {"code": COMPANION_CODE, "publishedVersion": "v1", "snapshot": SNAPSHOT_BASIS},
         ]
-        assert list(schemas[COMPANION_TABLE]) == ["id", "materials_id", "materials_name"]
+        assert loopback.business_requests() == []
         loopback.close()
 
     # -- the MCP surface (task 2.2) ------------------------------------------
@@ -164,6 +164,7 @@ class TestFailureIsolationAndMcp:
         self, tmp_path, monkeypatch, reset_dispatch: None, no_native_fallback: None
     ) -> None:
         loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
+        respond_join_inner(stack.service)
         client = ServeBackedClient(stack)
         install_sql_route(monkeypatch, tmp_path, client)
         result = await run_query(RecordingContext())
@@ -177,7 +178,7 @@ class TestFailureIsolationAndMcp:
     async def test_mcp_no_fk_refusal_maps_to_namespace_unavailable(
         self, tmp_path, monkeypatch, reset_dispatch: None, no_native_fallback: None
     ) -> None:
-        """空声明不自动产生关联在 MCP 层映射为受控拒绝，零读取、单次载荷。"""
+        """空声明不自动产生关联在 MCP 层映射为受控拒绝，零提交、单次载荷。"""
         loopback, stack = federated_stack(tmp_path, JOIN_NO_FK_SQL)
         client = ServeBackedClient(stack)
         install_sql_route(monkeypatch, tmp_path, client)
@@ -185,13 +186,14 @@ class TestFailureIsolationAndMcp:
         parsed = result.structuredContent["result"]
         assert parsed["code"] == "NAMESPACE_UNAVAILABLE"
         assert len(client.payloads) == 1
-        assert no_reads(stack)
+        assert stack.service.requests == []
         loopback.close()
 
-    async def test_mcp_mid_read_502_maps_to_service_unavailable(
+    async def test_mcp_service_502_maps_to_service_unavailable(
         self, tmp_path, monkeypatch, reset_dispatch: None, no_native_fallback: None
     ) -> None:
-        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL, fail_on={COMPANION_QUERY_PATH: 1})
+        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
+        stack.service.respond_default(502, {"message": "bad gateway"})
         client = ServeBackedClient(stack)
         install_sql_route(monkeypatch, tmp_path, client)
         result = await run_query(RecordingContext())

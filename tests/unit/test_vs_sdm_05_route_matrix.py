@@ -6,6 +6,8 @@
 客户端（进程内 ``SqlServeApp``），在无 Cypher 端点的配置下对照 ``execute`` 的
 true、省略、false 与 mode/tierOverride 冲突：核对载荷、预算、进度通知、审计与
 错误映射；路由约束拒绝发生在身份判权之前，不转发、不审计、不落入默认云客户端。
+VS-SDM-014 之后每次交付是正式 SQL 路径上的一笔整体下推，Serve 拒绝与路由移除
+后提交数不变，且任何路径都不读取模型行集。
 """
 
 from __future__ import annotations
@@ -72,6 +74,11 @@ async def routed(
     return loopback, client, RecordingContext()
 
 
+def submissions(loopback: Any) -> list[dict[str, Any] | None]:
+    """The SQL service bodies the serve submitted so far."""
+    return list(loopback.sql_service.requests)
+
+
 class TestDelivery:
     """execute=true 与省略都经 SQL 路由交付，载荷与预算按原生契约转发。"""
 
@@ -95,6 +102,7 @@ class TestDelivery:
                 assert len(rows) == 501
                 assert rows[0]["materials_name"] == "材料-0001"
                 assert len(client.payloads) == index
+                assert len(submissions(loopback)) == index  # one whole-plan submission per delivery
                 payload = client.payloads[-1]
                 options = payload["options"]
                 assert options["strategy"] == "nl_to_sql"
@@ -112,6 +120,9 @@ class TestDelivery:
                 assert all(correlation_id in entry[1] for entry in ctx.notifications)
                 assert audit[-1]["tool"] == "query" and audit[-1]["user_id"] == "alice"
                 assert audit[-1]["correlation_id"] == correlation_id
+            submitted = submissions(loopback)
+            assert all(body is not None and body["maxRows"] == 1001 for body in submitted)  # maxResults 1000 + N+1
+            assert loopback.business_requests() == []  # zero model rowset pages
         finally:
             loopback.close()
 
@@ -134,6 +145,7 @@ class TestDelivery:
             assert result.structuredContent["result"]["code"] == "AUTHENTICATION_REQUIRED"
             assert client.payloads == []  # the route never claimed this namespace
             assert client.stack.validator.headers == []  # the serve saw nothing at all
+            assert submissions(loopback) == [] and loopback.business_requests() == []
             assert ctx.notifications == []
             assert audit == []
         finally:
@@ -204,6 +216,8 @@ class TestRefusals:
             assert result.structuredContent["result"]["code"] == "SERVICE_UNAVAILABLE"
             assert len(client.payloads) == 1  # forwarded once, refused by the serve
             assert stack.audit and stack.audit[-1]["outcome"] == "denied"
+            assert submissions(loopback) == []  # the serve's own denial submitted nothing
+            assert loopback.business_requests() == []
             # the lifecycle still completes around the refused forward
             assert [entry[0] for entry in ctx.notifications if entry[0] is not None] == [0.0, 1.0]
             assert audit and audit[0]["success"] is False

@@ -7,6 +7,11 @@
 1.2 交付 EP9.2 的受控验收入口与 ReleaseEvidenceGate：无证据关闭、仅夹具
 证据不可替代，过期、换版、换摘要、换部署与超范围证据全部拒绝，撤回立即
 生效；验收入口绑定主体与候选版本，工具参数无法切换模式。
+
+VS-SDM-014 之后工厂装配只走正式 SQL 路径：每条获准计划（明细、COUNT(*)
+单独投影、分组计数）恰好一次 SQL 提交，提交体携带主模型的绑定回显，模型
+行集路径零请求；查询凭据只随该次提交发出。真实 S00017G 的放行验收本身由
+后续切片完成，本文件是其单元级契约。
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ import pytest
 
 # The harnesses put deploy/sdm-connector and tests/unit on sys.path first.
 from vs_sdm_04_harness import (
+    AGGREGATE_SQL,
     ARN,
     DATABASE,
     DETAIL_COLUMNS,
@@ -34,8 +40,18 @@ from vs_sdm_04_harness import (
     NS,
     QUERY_VALUE,
     SRC,
+    SqlFixtureService,
+    sql_envelope,
 )
-from vs_sdm_05_harness import SERVE_ORIGIN, SERVE_PORT, TEST_TOKEN_VALUE, StubSqlWriter
+from vs_sdm_05_harness import (
+    DETAIL_TYPES,
+    SERVE_ORIGIN,
+    SERVE_PORT,
+    SNAPSHOT_BASIS,
+    TEST_TOKEN_VALUE,
+    StubSqlWriter,
+    canned_detail,
+)
 from vs_sdm_07_harness import (
     API_KEY_VALUE,
     NAMED_CODE,
@@ -68,7 +84,27 @@ pytestmark = pytest.mark.unit
 SOURCES_TABLE = "test-sdm-09-acceptance"
 DETAIL_GRANT = ("id", "materials_id", *DETAIL_COLUMNS, GROUP_COLUMN)
 FOREIGN_TABLE_SQL = "SELECT materials_name FROM sdm_gz.unrelated_table ORDER BY id"
+COUNT_SQL = f"SELECT COUNT(*) AS material_count FROM {DATABASE}.item_material_requirement"
 EVIDENCE_KEY = f"{NS}/{SRC}/{NAMED_CODE}"
+# The single-model binding echo the approved SQL service must restate.
+NAMED_PARTICIPANTS = [{"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS}]
+QUERY_AUTH_BEARER = f"Bearer {QUERY_VALUE}"
+
+
+def attach_detail_service(server: ContractRecordingServer, rows: int = 2) -> SqlFixtureService:
+    """The canned SQL service on the formal path answering the detail projection.
+
+    VS-SDM-014 — the factory assembles the pushdown backend only; every delivery
+    in this suite is one POST to the formal SQL path and zero model rowset reads.
+    """
+    service = SqlFixtureService()
+    service.respond_default(
+        200, sql_envelope(DETAIL_COLUMNS, canned_detail(rows), types=DETAIL_TYPES, participants=NAMED_PARTICIPANTS)
+    )
+    # the recording server registers a request handler, not the service object
+    server.attach_sql_service(service.handle)
+    server.sql_service = service  # type: ignore[attr-defined]
+    return service
 
 
 def prepare_env(monkeypatch: pytest.MonkeyPatch, query_credential: str = QUERY_VALUE) -> None:
@@ -189,7 +225,6 @@ class TestPremiseReplay:
             config_path = write_named_serve_config(
                 home,
                 paths,
-                execution_backend="datafusion",
                 scope_columns={NAMED_CODE: DETAIL_GRANT},
                 **(config_kwargs or {}),
             )
@@ -202,6 +237,7 @@ class TestPremiseReplay:
                 activate_models(paths, (NAMED_CODE,))
                 app = build_sql_serve_runtime(args)
                 app._deps.orchestrator._structured_query_tier._strategies[0]._sql_generator = StubSqlWriter(sql)
+                attach_detail_service(server)
                 yield app, server, paths
         finally:
             server.close()
@@ -212,9 +248,11 @@ class TestPremiseReplay:
         with self.assembly(tmp_path, monkeypatch, audit_jsonl) as (app, server, _paths):
             rows = serve_body(await invoke(app, sql_payload()))["result"]["resultRows"]
             assert len(rows) == 2
-            bearer_request = server.business_requests()[0]
-            assert bearer_request["authorization"] == f"Bearer {QUERY_VALUE}"
+            assert server.business_requests() == []  # the model rowset path is never read
+            bearer_request = server.sql_requests()[0]  # the query credential rides the one SQL submission
+            assert bearer_request["authorization"] == QUERY_AUTH_BEARER
             assert bearer_request["api_key"] == ""
+            assert bearer_request["body"]["participants"] == NAMED_PARTICIPANTS
         # The second mode rebuilds over the same trust chain shape with an
         # api-key deployment: same assembly, different credential transport.
         home = tmp_path / "api-key"
@@ -233,9 +271,49 @@ class TestPremiseReplay:
         ):
             rows = serve_body(await invoke(app, sql_payload()))["result"]["resultRows"]
             assert len(rows) == 2
-            key_request = server.business_requests()[0]
+            assert server.business_requests() == []
+            key_request = server.sql_requests()[0]
             assert key_request["api_key"] == API_KEY_VALUE
             assert key_request["authorization"] == ""  # the API key never travels via Authorization
+
+    @pytest.mark.parametrize(
+        ("sql", "columns", "types", "rows"),
+        [
+            pytest.param(DETAIL_SQL, DETAIL_COLUMNS, DETAIL_TYPES, canned_detail(2), id="detail"),
+            pytest.param(
+                COUNT_SQL, ("material_count",), {"material_count": "Int64"}, [{"material_count": 2}], id="count"
+            ),
+            pytest.param(
+                AGGREGATE_SQL,
+                (GROUP_COLUMN, "material_count"),
+                {GROUP_COLUMN: "Utf8", "material_count": "Int64"},
+                [{"materials_type": "A", "material_count": 1}, {"materials_type": "B", "material_count": 1}],
+                id="group",
+            ),
+        ],
+    )
+    async def test_each_approved_plan_is_one_sql_submission(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        audit_jsonl: Path,
+        sql: str,
+        columns: tuple[str, ...],
+        types: dict[str, str],
+        rows: list[dict[str, Any]],
+    ) -> None:
+        """明细、COUNT(*) 单独投影与分组计数各恰好一次提交，零模型行集读取（任务 3.1）。"""
+        with self.assembly(tmp_path, monkeypatch, audit_jsonl, sql=sql) as (app, server, _paths):
+            server.sql_service.respond_default(  # type: ignore[attr-defined]
+                200, sql_envelope(columns, rows, types=types, participants=NAMED_PARTICIPANTS)
+            )
+            body = serve_body(await invoke(app, sql_payload()))
+            assert body["result"]["resultRows"] == rows
+            submitted = server.sql_requests()
+            assert len(submitted) == 1
+            assert submitted[0]["body"]["participants"] == NAMED_PARTICIPANTS
+            assert submitted[0]["body"]["maxRows"] > len(rows)
+            assert server.business_requests() == []
 
     async def test_an_alias_data_source_refuses_before_any_business_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, audit_jsonl: Path
@@ -244,6 +322,7 @@ class TestPremiseReplay:
             body = serve_body(await invoke(app, sql_payload(dataSourceId="src-alias")))
             assert body["error"] == "ValidationError"
             assert server.business_requests() == []  # the alias never reached the approved origin
+            assert server.sql_requests() == []
         records = audit_records(audit_jsonl)
         assert [record["outcome"] for record in records] == ["error"]
         assert records[0]["stage"] == "payload"
@@ -258,6 +337,7 @@ class TestPremiseReplay:
             body = serve_body(await invoke(app, sql_payload()))
             assert body["error"] == "AccessDeniedError"
             assert server.business_requests() == []
+            assert server.sql_requests() == []
 
     async def test_a_withdrawn_subject_refuses_with_zero_new_reads(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, audit_jsonl: Path
@@ -265,11 +345,13 @@ class TestPremiseReplay:
         with self.assembly(tmp_path, monkeypatch, audit_jsonl) as (app, server, _paths):
             rows = serve_body(await invoke(app, sql_payload()))["result"]["resultRows"]
             assert len(rows) == 2
+            assert len(server.sql_requests()) == 1
             # Serve-level withdrawal: the scope store re-reads per lookup.
             (tmp_path / "subject-scope-store.json").write_text(json.dumps({NS: {}}), encoding="utf-8")
             body = serve_body(await invoke(app, sql_payload()))
             assert body["error"] == "AccessDeniedError"
-            assert len(server.business_requests()) == 1  # the withdrawal produced zero new reads
+            assert len(server.sql_requests()) == 1  # the withdrawal produced zero new submissions
+            assert server.business_requests() == []
 
 
 class TestReleaseEvidenceGate:
@@ -380,7 +462,6 @@ class TestControlledAcceptanceEntry:
             config_path = write_named_serve_config(
                 home,
                 paths,
-                execution_backend="datafusion",
                 scope_columns={NAMED_CODE: DETAIL_GRANT},
                 **{**(config_kwargs or {}), **evidence_kwargs},
             )
@@ -395,6 +476,7 @@ class TestControlledAcceptanceEntry:
                     evidence(paths)
                 app = build_sql_serve_runtime(args)
                 app._deps.orchestrator._structured_query_tier._strategies[0]._sql_generator = StubSqlWriter(sql)
+                attach_detail_service(server)
                 yield app, server, paths
         finally:
             server.close()
@@ -405,6 +487,8 @@ class TestControlledAcceptanceEntry:
         with self.assembly(tmp_path, monkeypatch, audit_jsonl) as (app, server, _paths):
             rows = serve_body(await invoke(app, sql_payload()))["result"]["resultRows"]
             assert len(rows) == 2  # loopback stacks keep the existing semantics (OCP)
+            assert len(server.sql_requests()) == 1  # delivered by one SQL submission
+            assert server.business_requests() == []
 
     async def test_an_evidence_less_binding_closes_queries_with_zero_reads(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, audit_jsonl: Path
@@ -413,6 +497,7 @@ class TestControlledAcceptanceEntry:
             body = serve_body(await invoke(app, sql_payload()))
             assert body["error"] == "AccessDeniedError"
             assert server.business_requests() == []
+            assert server.sql_requests() == []
         records = audit_records(audit_jsonl)
         assert [record["outcome"] for record in records] == ["error"]
         assert records[0]["stage"] == "dispatch"
@@ -436,6 +521,7 @@ class TestControlledAcceptanceEntry:
             body = serve_body(await invoke(app, sql_payload()))
             assert body["error"] == "AccessDeniedError"
             assert server.business_requests() == []
+            assert server.sql_requests() == []  # closed before the single SQL submission
 
     async def test_valid_evidence_delivers_and_withdrawal_lands_immediately(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, audit_jsonl: Path
@@ -447,10 +533,12 @@ class TestControlledAcceptanceEntry:
         ):
             rows = serve_body(await invoke(app, sql_payload()))["result"]["resultRows"]
             assert len(rows) == 2
+            assert len(server.sql_requests()) == 1
             (tmp_path / "release-evidence.json").write_text("{}", encoding="utf-8")
             body = serve_body(await invoke(app, sql_payload()))
             assert body["error"] == "AccessDeniedError"
-            assert len(server.business_requests()) == 1  # the withdrawal produced zero new reads
+            assert len(server.sql_requests()) == 1  # the withdrawal produced zero new submissions
+            assert server.business_requests() == []
 
     async def test_the_acceptance_entry_serves_only_the_bound_subject_and_version(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, audit_jsonl: Path
@@ -475,6 +563,7 @@ class TestControlledAcceptanceEntry:
             body = serve_body(await invoke(app, sql_payload()))
             assert body["error"] == "AccessDeniedError"
             assert server.business_requests() == []
+            assert server.sql_requests() == []
         drifted = tmp_path / "other-version"
         drifted.mkdir()
         with self.assembly(
@@ -487,6 +576,7 @@ class TestControlledAcceptanceEntry:
             body = serve_body(await invoke(app, sql_payload()))
             assert body["error"] == "AccessDeniedError"
             assert server.business_requests() == []
+            assert server.sql_requests() == []
 
     async def test_tool_parameters_cannot_select_an_acceptance_identity(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, audit_jsonl: Path
@@ -495,14 +585,13 @@ class TestControlledAcceptanceEntry:
             body = serve_body(await invoke(app, sql_payload(acceptanceSubject=REPLAY_SUBJECT)))
             assert body["error"] == "ValidationError"
             assert server.business_requests() == []
+            assert server.sql_requests() == []
 
 
 def test_acceptance_fields_are_inseparable(tmp_path: Path) -> None:
     entry = build_named_entry("http://127.0.0.1:9")
     paths = write_named_trust_files(tmp_path, "http://127.0.0.1:9", entry, approved=DETAIL_GRANT)
-    config_path = write_named_serve_config(
-        tmp_path, paths, execution_backend="datafusion", acceptance_subject=REPLAY_SUBJECT
-    )
+    config_path = write_named_serve_config(tmp_path, paths, acceptance_subject=REPLAY_SUBJECT)
     args = build_parser().parse_args(["--config", str(config_path), "--port", str(SERVE_PORT)])
     with pytest.raises(SqlServeConfigError, match="configured together"):
         build_sql_serve_runtime(args)

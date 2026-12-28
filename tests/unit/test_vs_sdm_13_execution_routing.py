@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """VS-SDM-13 — 任务 1.1/1.2/2.1/2.2：部署级固定执行后端。
 
-配置矩阵在 ``load_sql_serve_config`` 收口（省略、sdm、datafusion、null、
-空串、非字符串、未知值），装配在 ``build_sql_serve_runtime`` 恰好绑定一个
-后端构造函数，未选后端不要求其专用配置。同一批单表与获准 JOIN 通过真实工厂
-在两种配置下各走唯一后端：默认部署只提交 SDM SQL，显式 DataFusion 部署只调
-用发布行集；不支持、401、403、502、漂移、撤权与客户端改写都不调用另一实现、
-不交付部分结果。配置切换仅在重启后生效。
+VS-SDM-014 之后自托管 SQL Serve 只装配 SDM SQL 执行实现：配置矩阵在
+``load_sql_serve_config`` 收口（省略、sdm、datafusion、null、空串、非字符串、
+未知值，以及 sqlQueryPath 缺失、控制台试算、模型取行与未获准地址），装配在
+``build_sql_serve_runtime`` 恰好绑定一个下推后端构造函数。同一批单表与获准
+JOIN 通过真实工厂只走唯一后端：每条获准计划恰好一笔 SQL 提交到正式 SQL 路径、
+零模型行集读取；不支持、401、403、502、漂移、撤权与客户端改写都不调用另一实现、
+不交付部分结果。旧部署的 datafusion 配置在启动时报迁移错误。配置切换仅在重启
+后生效。
 """
 
 from __future__ import annotations
@@ -31,19 +33,18 @@ from vs_sdm_04_harness import (
     NS,
     QUERY_PATH,
     SRC,
+    SQL_PATH,
     QueryFixtureServer,
     build_rowset,
 )
 from vs_sdm_05_harness import SERVE_ORIGIN, SERVE_PORT, SNAPSHOT_BASIS, TEST_TOKEN_VALUE, StubSqlWriter
 from vs_sdm_06_harness import (
     COMPANION_APPROVED,
-    COMPANION_CHECKSUM,
     COMPANION_CODE,
-    COMPANION_QUERY_PATH,
+    COMPANION_TABLE,
     COMPANION_VERSION,
     JOIN_INNER_SQL,
     build_companion_entry,
-    build_companion_rowset,
     companion_protocol,
 )
 from vs_sdm_07_harness import (
@@ -59,7 +60,6 @@ from vs_sdm_07_harness import (
     write_named_serve_config,
     write_named_trust_files,
 )
-from sdm_connector.execution_backend import DATAFUSION_BACKEND_NAME, DataFusionEngine
 from sdm_connector.readiness import (
     READY_FLAG_FIELD,
     ActivationCoordinator,
@@ -69,24 +69,27 @@ from sdm_connector.readiness import (
     VersionManifest,
 )
 from sdm_connector.sql_pushdown import SDM_BACKEND_NAME, SdmPushdownEngine
-from sdm_connector.sql_serve import SqlServeConfigError, build_parser, build_sql_serve_runtime, load_sql_serve_config
+from sdm_connector.sql_serve import (
+    SqlServeConfig,
+    SqlServeConfigError,
+    build_parser,
+    build_sql_serve_runtime,
+    load_sql_serve_config,
+)
 
 pytestmark = pytest.mark.unit
 
-SQL_PATH = "/v1/console/views/execute-sql"
+RETIRED_BACKEND_NAME = "datafusion"
 NAMED_VERSION = "v3"
 DETAIL_GRANT = ("id", "materials_id", *DETAIL_COLUMNS, GROUP_COLUMN)
 SOURCES_TABLE = "test-sdm-13-routing"
 NAMED_COLUMNS = DETAIL_COLUMNS
 JOIN_COLUMNS = ("id", "materials_id", "materials_name")
-CONSOLE_PROTOCOL_PATHS = (
-    f"/v1/console/views/{NAMED_VIEW_ID}/api-protocol",
-    f"/v1/console/views/{COMPANION_CODE}/api-protocol",
-)
+COMPANION_QUERY_PATH = f"/api/v1/semantic/{COMPANION_TABLE}/query"
 
 
 def config_payload(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
-    """The minimal serve configuration payload one load call needs."""
+    """The minimal serve configuration payload one load call needs (no SQL path)."""
     payload: dict[str, Any] = {
         "namespaceId": NS,
         "sourceId": SRC,
@@ -104,6 +107,18 @@ def config_payload(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
 def write_config(tmp_path: Path, payload: dict[str, Any]) -> Path:
     """One serve configuration file over the given payload."""
     path = tmp_path / "serve-config.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def rewrite_config(path: Path, **changes: Any) -> Path:
+    """Rewrite an existing serve configuration; a ``None`` value removes the key."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    for key, value in changes.items():
+        if value is None:
+            payload.pop(key, None)
+        else:
+            payload[key] = value
     path.write_text(json.dumps(payload), encoding="utf-8")
     return path
 
@@ -212,7 +227,7 @@ def paged_reads(server: Any, path: str) -> list[dict[str, Any]]:
     return [request for request in server.served_paths() if request.get("path") == path and "method" not in request]
 
 
-def sql_submissions(server: QueryFixtureServer) -> list[dict[str, Any]]:
+def sql_submissions(server: Any) -> list[dict[str, Any]]:
     """The recorded POST requests the fixture server received."""
     return [request for request in server.served_paths() if request.get("method") == "POST"]
 
@@ -222,7 +237,8 @@ def start_fixture_server(*, companion: bool = False) -> QueryFixtureServer:
 
     The 04 fixture document predates the published-code contract, so the
     protocol route is replaced by the manifest-consistent document; the paged
-    query route stays the harness's own.
+    query route stays the harness's own so zero-read assertions can prove the
+    execution never touched it.
     """
     server = QueryFixtureServer()
     server.httpd.rows = build_rowset(2)
@@ -248,7 +264,8 @@ class SqlService:
         self._payload = payload
         self._status = status
 
-    def attach(self, server: QueryFixtureServer, path: str = SQL_PATH) -> None:
+    def attach(self, server: Any, path: str = SQL_PATH) -> None:
+        """Serve submissions on ``path`` — the formal SQL path unless a test says otherwise."""
         server.httpd.sql_routes[path] = self.handle
 
     def handle(self, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
@@ -289,53 +306,71 @@ def replay_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestExecutionBackendConfig:
-    """任务 1.1 — executionBackend 的取值矩阵在配置加载处收口。"""
+    """任务 1.1 — executionBackend 与 sqlQueryPath 的取值矩阵在配置加载处收口。"""
 
-    def test_an_omitted_field_defaults_to_sdm(self, tmp_path: Path) -> None:
+    def test_an_omitted_field_loads_with_only_the_sql_path(self, tmp_path: Path) -> None:
         config = load_sql_serve_config(write_config(tmp_path, config_payload(tmp_path, sqlQueryPath=SQL_PATH)))
-        assert config.execution_backend == SDM_BACKEND_NAME
         assert config.sql_query_path == SQL_PATH
+        assert "execution_backend" not in SqlServeConfig.__dataclass_fields__  # the retired field is no setting
 
-    def test_the_explicit_sdm_name_matches_the_default(self, tmp_path: Path) -> None:
+    def test_the_explicit_sdm_name_is_accepted(self, tmp_path: Path) -> None:
         payload = config_payload(tmp_path, executionBackend=SDM_BACKEND_NAME, sqlQueryPath=SQL_PATH)
         config = load_sql_serve_config(write_config(tmp_path, payload))
-        assert config.execution_backend == SDM_BACKEND_NAME
+        assert config.sql_query_path == SQL_PATH
 
-    def test_a_whitespace_padded_name_is_accepted_and_stripped(self, tmp_path: Path) -> None:
+    def test_a_whitespace_padded_sdm_name_is_accepted(self, tmp_path: Path) -> None:
         payload = config_payload(tmp_path, executionBackend=" sdm ", sqlQueryPath=SQL_PATH)
         config = load_sql_serve_config(write_config(tmp_path, payload))
-        assert config.execution_backend == SDM_BACKEND_NAME
+        assert config.sql_query_path == SQL_PATH
 
-    def test_datafusion_needs_no_sql_path(self, tmp_path: Path) -> None:
-        config = load_sql_serve_config(
-            write_config(tmp_path, config_payload(tmp_path, executionBackend=DATAFUSION_BACKEND_NAME))
-        )
-        assert config.execution_backend == DATAFUSION_BACKEND_NAME
-        assert config.sql_query_path == ""
+    def test_the_retired_datafusion_name_refuses_with_a_migration_pointer(self, tmp_path: Path) -> None:
+        # VS-SDM-014 — the old deployment asks for datafusion while naming a valid
+        # SQL path; the load refuses and names the migration instead of silently
+        # converting, pulling detail rows or opening a session.
+        payload = config_payload(tmp_path, executionBackend=RETIRED_BACKEND_NAME, sqlQueryPath=SQL_PATH)
+        with pytest.raises(SqlServeConfigError) as refused:
+            load_sql_serve_config(write_config(tmp_path, payload))
+        message = str(refused.value)
+        assert "executionBackend" in message  # the offending field is named
+        assert "vs-sdm-014-sdm-only-execution" in message  # the migration pointer
+        assert "sqlQueryPath" in message  # and the setting that replaces it
 
-    def test_sdm_without_the_sql_path_refuses_the_load(self, tmp_path: Path) -> None:
+    def test_a_missing_sql_path_refuses_the_load(self, tmp_path: Path) -> None:
         with pytest.raises(SqlServeConfigError, match="sqlQueryPath"):
             load_sql_serve_config(write_config(tmp_path, config_payload(tmp_path)))
-
-    def test_datafusion_with_a_malformed_sql_path_still_refuses(self, tmp_path: Path) -> None:
-        payload = config_payload(
-            tmp_path, executionBackend=DATAFUSION_BACKEND_NAME, sqlQueryPath="https://elsewhere/execute-sql"
-        )
-        with pytest.raises(SqlServeConfigError, match="sqlQueryPath"):
-            load_sql_serve_config(write_config(tmp_path, payload))
 
     @pytest.mark.parametrize(
         "raw",
         [None, "", "   ", 42, True, ["sdm"], {"backend": SDM_BACKEND_NAME}, "legacy-engine", "SDM", "DataFusion"],
     )
-    def test_an_invalid_value_refuses_the_load(self, tmp_path: Path, raw: Any) -> None:
+    def test_an_invalid_backend_value_refuses_the_load(self, tmp_path: Path, raw: Any) -> None:
         payload = config_payload(tmp_path, executionBackend=raw, sqlQueryPath=SQL_PATH)
         with pytest.raises(SqlServeConfigError, match="executionBackend"):
             load_sql_serve_config(write_config(tmp_path, payload))
 
+    @pytest.mark.parametrize(
+        "sql_path",
+        [
+            "https://elsewhere/execute-sql",  # not a path on the approved origin
+            "/v1/console/views/execute-sql",  # the console trial interface
+            f"/v1/console/views/{NAMED_VIEW_ID}/execute-sql",
+            QUERY_PATH,  # the primary model's published rowset API
+            COMPANION_QUERY_PATH,  # the companion model's published rowset API
+            "/api/v1/sql//query",  # not a usable path
+            None,
+            42,
+            "",
+            "   ",
+        ],
+    )
+    def test_a_console_trial_or_rowset_sql_path_refuses_the_load(self, tmp_path: Path, sql_path: Any) -> None:
+        payload = config_payload(tmp_path, sqlQueryPath=sql_path)
+        with pytest.raises(SqlServeConfigError, match="sqlQueryPath"):
+            load_sql_serve_config(write_config(tmp_path, payload))
+
 
 class TestStartupBackendBinding:
-    """任务 1.2 — 启动恰好绑定一个后端构造函数，未选后端不要求其专用配置。"""
+    """任务 1.2 — 启动恰好绑定一个 SDM 下推后端构造函数；旧后端名拒绝启动。"""
 
     def test_the_explicit_sdm_assembly_binds_one_pushdown_factory(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
@@ -356,10 +391,13 @@ class TestStartupBackendBinding:
         factory = strategy_of(app)._backend_factory
         assert factory is not None
         assert isinstance(factory(), SdmPushdownEngine)
+        assert not server.sql_requests()  # the assembly itself submits nothing
 
-    def test_the_datafusion_assembly_needs_no_sql_service_configuration(
+    def test_a_retired_datafusion_assembly_never_starts_and_never_reaches_upstream(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
     ) -> None:
+        from moto import mock_aws
+
         server = ContractRecordingServer(row_count=2, route_console_for={NAMED_VIEW_ID: named_protocol_doc()})
         try:
             paths, args = prepare_assembly(
@@ -367,14 +405,17 @@ class TestStartupBackendBinding:
                 monkeypatch,
                 server.endpoint,
                 entry=build_named_entry(server.endpoint),
-                execution_backend=DATAFUSION_BACKEND_NAME,
+                execution_backend=RETIRED_BACKEND_NAME,
+                sql_query_path=SQL_PATH,
             )
-            app = admitted_assembly(paths, args, (NAMED_CODE,))
+            with mock_aws():
+                admit_named_source_in_dynamo(SOURCES_TABLE)
+                activate_models(paths, (NAMED_CODE,))
+                with pytest.raises(SqlServeConfigError, match="vs-sdm-014-sdm-only-execution"):
+                    build_sql_serve_runtime(args)
         finally:
             server.close()
-        factory = strategy_of(app)._backend_factory
-        assert factory is not None
-        assert isinstance(factory(), DataFusionEngine)
+        assert server.served_paths() == []  # the refused start never went upstream
 
 
 class TestDefaultRouting:
@@ -451,9 +492,11 @@ class TestDefaultRouting:
         submitted = service.requests[0]
         assert submitted is not None
         assert submitted["statement"].upper().startswith("SELECT")
+        assert DATABASE not in submitted["statement"]  # the catalog never reaches the service
         assert submitted["participants"] == [
             {"code": NAMED_CODE, "publishedVersion": NAMED_VERSION, "snapshot": SNAPSHOT_BASIS}
         ]
+        assert [request["path"] for request in sql_submissions(server)] == [SQL_PATH]  # only the SQL path takes plans
         assert paged_reads(server, QUERY_PATH) == []  # no model rowset was ever read
 
     async def test_the_default_deployment_submits_the_approved_join_sql_only(
@@ -470,8 +513,11 @@ class TestDefaultRouting:
         submitted = service.requests[0]
         assert submitted is not None
         assert "S00018M" in submitted["statement"]  # the companion relation rides its published code
-        assert {binding["code"] for binding in submitted["participants"]} == {NAMED_CODE, COMPANION_CODE}
-        assert submitted["participants"][1]["publishedVersion"] == COMPANION_VERSION
+        assert DATABASE not in submitted["statement"]
+        versions = {binding["code"]: binding["publishedVersion"] for binding in submitted["participants"]}
+        assert versions == {NAMED_CODE: NAMED_VERSION, COMPANION_CODE: COMPANION_VERSION}
+        assert {binding["snapshot"] for binding in submitted["participants"]} == {SNAPSHOT_BASIS}
+        assert [request["path"] for request in sql_submissions(server)] == [SQL_PATH]
         assert paged_reads(server, QUERY_PATH) == []  # no primary rowset read
         assert paged_reads(server, COMPANION_QUERY_PATH) == []  # no companion rowset read
 
@@ -500,7 +546,8 @@ class TestDefaultRouting:
         assert "result" not in body  # no partial result is delivered
         assert service.requests  # the submission was made and its failure is final
         statements = {(request or {}).get("statement", "") for request in service.requests}
-        assert len(statements) == 1  # every attempt resubmits the same whole plan
+        assert len(statements) == 1  # every attempt (the native retry shot included) resubmits the same whole plan
+        assert [request["path"] for request in sql_submissions(server)] == [SQL_PATH] * len(service.requests)
         assert paged_reads(server, QUERY_PATH) == []  # the rowset API was never tried
 
     async def test_an_unsupported_statement_refuses_before_any_submission(
@@ -517,9 +564,9 @@ class TestDefaultRouting:
     async def test_a_client_cannot_rewrite_the_backend(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
     ) -> None:
-        service = EchoingSqlService(sql_envelope(NAMED_COLUMNS, project_rows(build_rowset(2), NAMED_COLUMNS)))
         from moto import mock_aws
 
+        service = EchoingSqlService(sql_envelope(NAMED_COLUMNS, project_rows(build_rowset(2), NAMED_COLUMNS)))
         server = start_fixture_server()
         service.attach(server)
         try:
@@ -535,7 +582,7 @@ class TestDefaultRouting:
                 activate_models(paths, (NAMED_CODE,))
                 app = build_sql_serve_runtime(args)
                 strategy_of(app)._sql_generator = StubSqlWriter(DETAIL_SQL)
-                body = serve_body(await invoke(app, sql_payload(executionBackend=DATAFUSION_BACKEND_NAME)))
+                body = serve_body(await invoke(app, sql_payload(executionBackend=RETIRED_BACKEND_NAME)))
         finally:
             server.close()
         assert body["error"] == "ValidationError"
@@ -545,9 +592,9 @@ class TestDefaultRouting:
     async def test_a_withdrawn_grant_refuses_before_any_submission(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
     ) -> None:
-        service = EchoingSqlService(sql_envelope(NAMED_COLUMNS, project_rows(build_rowset(2), NAMED_COLUMNS)))
         from moto import mock_aws
 
+        service = EchoingSqlService(sql_envelope(NAMED_COLUMNS, project_rows(build_rowset(2), NAMED_COLUMNS)))
         server = start_fixture_server()
         service.attach(server)
         try:
@@ -572,84 +619,10 @@ class TestDefaultRouting:
         assert paged_reads(server, QUERY_PATH) == []
 
 
-class TestExplicitDataFusionRouting:
-    """任务 2.1 — 显式 DataFusion 部署只调用发布行集 API。"""
-
-    async def test_the_explicit_deployment_serves_the_single_table_from_the_rowset(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
-    ) -> None:
-        from moto import mock_aws
-
-        server = start_fixture_server()  # no SQL service is attached at all
-        try:
-            paths, args = prepare_assembly(
-                tmp_path,
-                monkeypatch,
-                server.endpoint,
-                entry=build_named_entry(server.endpoint),
-                execution_backend=DATAFUSION_BACKEND_NAME,
-            )
-            with mock_aws():
-                admit_named_source_in_dynamo(SOURCES_TABLE)
-                activate_models(paths, (NAMED_CODE,))
-                app = build_sql_serve_runtime(args)
-                strategy_of(app)._sql_generator = StubSqlWriter(DETAIL_SQL)
-                body = serve_body(await invoke(app, sql_payload()))
-        finally:
-            server.close()
-        assert len(body["result"]["resultRows"]) == 2  # the page rowset served the request
-        assert paged_reads(server, QUERY_PATH)  # the rowset API was read
-        assert not sql_submissions(server)  # and no SQL submission was attempted
-
-    async def test_the_explicit_deployment_serves_the_join_from_the_rowsets(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
-    ) -> None:
-        from moto import mock_aws
-
-        server = ContractRecordingServer(
-            row_count=2,
-            route_console_for={NAMED_VIEW_ID: named_protocol_doc(), COMPANION_CODE: companion_protocol()},
-            query_specs={
-                COMPANION_QUERY_PATH: {
-                    "rows": build_companion_rowset(),
-                    "sort": "id:asc",
-                    "batch": SNAPSHOT_BASIS,
-                    "version": COMPANION_VERSION,
-                    "checksum": COMPANION_CHECKSUM,
-                    "max_page_size": 500,
-                }
-            },
-        )
-        try:
-            paths, args = prepare_assembly(
-                tmp_path,
-                monkeypatch,
-                server.endpoint,
-                entry=build_named_entry(server.endpoint),
-                companion_entry=build_companion_entry(),
-                federation_models=(COMPANION_CODE,),
-                execution_backend=DATAFUSION_BACKEND_NAME,
-            )
-            with mock_aws():
-                admit_named_source_in_dynamo(SOURCES_TABLE)
-                activate_models(paths, (NAMED_CODE, COMPANION_CODE))
-                app = build_sql_serve_runtime(args)
-                strategy_of(app)._sql_generator = StubSqlWriter(JOIN_INNER_SQL)
-                body = serve_body(await invoke(app, sql_payload()))
-        finally:
-            server.close()
-        rows = body["result"]["resultRows"]
-        assert len(rows) == 2  # M-0001 carries two companion rows; M-0002 has none
-        assert {row["materials_name"] for row in rows} == {"螺栓"}
-        assert paged_reads(server, QUERY_PATH)  # both rowset APIs served the join
-        assert paged_reads(server, COMPANION_QUERY_PATH)
-        assert not sql_submissions(server)
-
-
 class TestSwitchAndRestart:
-    """任务 2.2 — 配置切换仅在重启后生效，新后端仍须满足其必需配置。"""
+    """任务 2.2 — 配置切换仅在重启后生效，新配置仍须满足单入口的必需配置。"""
 
-    def test_a_restarted_assembly_picks_up_the_new_backend(
+    def test_a_restarted_assembly_binds_the_pushdown_backend_under_both_accepted_spellings(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
     ) -> None:
         from moto import mock_aws
@@ -658,7 +631,11 @@ class TestSwitchAndRestart:
         entry = build_named_entry(server.endpoint)
         paths = write_named_trust_files(tmp_path, server.endpoint, entry, approved=DETAIL_GRANT)
         config_a = write_named_serve_config(
-            tmp_path, paths, execution_backend=DATAFUSION_BACKEND_NAME, scope_columns={NAMED_CODE: DETAIL_GRANT}
+            tmp_path,
+            paths,
+            execution_backend=SDM_BACKEND_NAME,
+            sql_query_path=SQL_PATH,
+            scope_columns={NAMED_CODE: DETAIL_GRANT},
         )
         args_a = build_parser().parse_args(["--config", str(config_a), "--port", str(SERVE_PORT)])
         stub_replay_admission(monkeypatch)
@@ -667,19 +644,27 @@ class TestSwitchAndRestart:
                 admit_named_source_in_dynamo(SOURCES_TABLE)
                 activate_models(paths, (NAMED_CODE,))
                 app_a = build_sql_serve_runtime(args_a)
-                assert isinstance(strategy_of(app_a)._backend_factory(), DataFusionEngine)
-                config_b = write_named_serve_config(
-                    tmp_path, paths, sql_query_path=SQL_PATH, scope_columns={NAMED_CODE: DETAIL_GRANT}
-                )
-                args_b = build_parser().parse_args(["--config", str(config_b), "--port", str(SERVE_PORT)])
+                # the operator drops the retired field on restart; the SQL path stays
+                rewrite_config(config_a, executionBackend=None)
+                args_b = build_parser().parse_args(["--config", str(config_a), "--port", str(SERVE_PORT)])
                 app_b = build_sql_serve_runtime(args_b)
         finally:
             server.close()
+        assert isinstance(strategy_of(app_a)._backend_factory(), SdmPushdownEngine)
         assert isinstance(strategy_of(app_b)._backend_factory(), SdmPushdownEngine)
-        assert isinstance(strategy_of(app_a)._backend_factory(), DataFusionEngine)  # the running instance is untouched
+        assert strategy_of(app_a)._backend_factory is not strategy_of(app_b)._backend_factory  # a fresh assembly
+        assert not server.sql_requests()  # neither assembly submitted anything
 
-    def test_a_restart_to_sdm_without_its_sql_path_refuses(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"sqlQueryPath": None},  # the required SQL path is gone
+            {"executionBackend": RETIRED_BACKEND_NAME},  # the retired backend name is back
+            {"sqlQueryPath": QUERY_PATH},  # the rowset API is named as the SQL path
+        ],
+    )
+    def test_a_restart_to_an_invalid_config_refuses_and_keeps_the_running_instance(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None, changes: dict[str, Any]
     ) -> None:
         from moto import mock_aws
 
@@ -696,15 +681,16 @@ class TestSwitchAndRestart:
                 admit_named_source_in_dynamo(SOURCES_TABLE)
                 activate_models(paths, (NAMED_CODE,))
                 app_a = build_sql_serve_runtime(args_a)
-                config_b = write_named_serve_config(tmp_path, paths, scope_columns={NAMED_CODE: DETAIL_GRANT})
-                args_b = build_parser().parse_args(["--config", str(config_b), "--port", str(SERVE_PORT)])
+                requests_before = len(server.served_paths())
+                rewrite_config(config_a, **changes)
+                args_b = build_parser().parse_args(["--config", str(config_a), "--port", str(SERVE_PORT)])
                 with pytest.raises(SqlServeConfigError) as refused:
                     build_sql_serve_runtime(args_b)
         finally:
             server.close()
-        assert "sqlQueryPath" in str(refused.value)
+        assert "sqlQueryPath" in str(refused.value) or "executionBackend" in str(refused.value)
         assert isinstance(strategy_of(app_a)._backend_factory(), SdmPushdownEngine)  # the running instance is untouched
-        assert not server.served_paths()  # the refused restart never went upstream
+        assert len(server.served_paths()) == requests_before  # the refused restart never went upstream
 
 
 class TestNoPathAssembly:

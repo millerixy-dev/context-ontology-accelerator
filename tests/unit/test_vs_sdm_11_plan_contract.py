@@ -1,11 +1,12 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""VS-SDM-11 — 任务 1.1：两条策略冻结不可变逻辑计划，旧计划保持兼容。
+"""VS-SDM-11 — 任务 1.1：两条策略冻结不可变逻辑计划，缺逻辑计划的旧计划拒绝。
 
-EP11.1 在绑定与审计完成、引擎方言渲染之前冻结调用侧计划：规范化文本（trino，
-参数已绑定）、类型化参数对、关系与列映射、审批链摘要。数据融合引擎的目标
-编译以冻结文本为唯一输入；旧策略只提供 statement 时执行器走既有单后端路径，
-不从渲染文本逆推另一方言。
+EP11.1 在绑定与审计完成、方言渲染之前冻结调用侧计划：规范化文本（trino，
+参数已绑定，表名为不带库名的裸逻辑名）、类型化参数对、关系与列映射、审批链
+摘要。SDM 下推后端（VS-SDM-014）的目标编译与提交以冻结文本为唯一输入；
+旧策略只提供 statement 而没有冻结计划时，执行器在构造后端和任何提交前拒绝，
+零取行、零会话。
 """
 
 from __future__ import annotations
@@ -25,8 +26,8 @@ from vs_sdm_04_harness import (
     SRC,
     TABLE,
     QueryFixtureServer,
+    SqlFixtureService,
     build_binding_candidate,
-    build_rowset,
     make_context,
     make_executor,
 )
@@ -34,13 +35,16 @@ from vs_sdm_05_harness import StubSqlWriter, post_invoke, serve_body, sql_payloa
 from vs_sdm_06_harness import CODE, COMPANION_CODE, COMPANION_TABLE, JOIN_INNER_SQL, federation_stack
 from vs_sdm_11_harness import PARAM_SQL, PARAM_VALUES, RecordingBackend, make_recording_executor
 from sdm_connector.execution_backend import approval_digest
-from sdm_connector.query_executor import ApprovedPlan
+from sdm_connector.query_executor import ApprovedPlan, SdmExecutionRefused
 
 pytestmark = pytest.mark.unit
 
 # The witness statement: trino and postgres render the cast target differently,
 # so the frozen text proves which dialect the plan was frozen in.
 CAST_SQL = f"SELECT CAST(copy_cnt AS DOUBLE) AS scale, materials_name FROM sdm_gz.{TABLE} ORDER BY id"
+# The ordering witness: the approved direction is frozen in the caller dialect,
+# and only the engine statement renders the NULL ordering.
+DESC_SQL = f"SELECT materials_name, copy_cnt FROM sdm_gz.{TABLE} ORDER BY copy_cnt DESC, id"
 
 
 class TestSingleModelPlan:
@@ -64,6 +68,24 @@ class TestSingleModelPlan:
         assert logical.column_map == {TABLE: frozenset({"id", "materials_name", "copy_cnt"})}
         assert logical.params == ()
         assert len(logical.policy_digest) == 64 and int(logical.policy_digest, 16) >= 0
+
+    def test_the_frozen_plan_keeps_the_bare_logical_name_and_the_approved_direction(self) -> None:
+        """VS-SDM-014 — 表名是不带库名的裸逻辑名，DESC 只在引擎语句里补 NULLS LAST。"""
+        server = QueryFixtureServer()
+        context = make_context(server.endpoint)
+        executor = make_executor(server, context)
+        try:
+            plan = executor._policy.approve(DESC_SQL, None, 100, context)
+        finally:
+            server.close()
+        assert plan.logical is not None
+        tree = sqlglot.parse_one(plan.logical.normalized_statement, read="trino")
+        tables = list(tree.find_all(sqlglot.exp.Table))
+        assert [table.name for table in tables] == [TABLE]  # the bare logical name the executor verifies
+        assert all(table.db == "" and table.catalog == "" for table in tables)  # no database prefix rides the plan
+        assert "ORDER BY copy_cnt DESC, id" in plan.logical.normalized_statement  # frozen in the caller dialect
+        assert "NULLS LAST" not in plan.logical.normalized_statement
+        assert "ORDER BY copy_cnt DESC NULLS LAST, id" in plan.statement  # only the engine statement renders it
 
     async def test_the_frozen_plan_records_typed_parameters(self) -> None:
         server = QueryFixtureServer()
@@ -132,11 +154,12 @@ class TestFederatedPlan:
 
 
 class TestLegacyPlans:
-    """A policy that freezes no logical plan keeps the existing single-backend path."""
+    """VS-SDM-014 — a policy that freezes no logical plan refuses before any backend or submission."""
 
     async def test_a_plan_without_a_logical_plan_never_reaches_a_backend(self) -> None:
         server = QueryFixtureServer()
-        server.httpd.rows = build_rowset(501)
+        service = SqlFixtureService()
+        service.attach(server)
         reference = make_executor(server, make_context(server.endpoint))
         approved = reference._policy.approve(DETAIL_SQL, None, 1000, make_context(server.endpoint))
         assert approved.logical is not None
@@ -151,14 +174,24 @@ class TestLegacyPlans:
                 return reference._policy.declared_columns()
 
         backend = RecordingBackend()
-        executor = make_executor(server, make_context(server.endpoint), backend_factory=lambda: backend)
+        factory_calls: list[int] = []
+
+        def backend_factory() -> RecordingBackend:
+            factory_calls.append(1)
+            return backend
+
+        executor = make_executor(server, make_context(server.endpoint), backend_factory=backend_factory)
         executor._policy = LegacyPolicy()
         try:
-            result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
+            with pytest.raises(SdmExecutionRefused) as excinfo:
+                await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
         finally:
             server.close()
-        assert result.row_count == 501  # the real engine served the legacy path
+        assert excinfo.value.reason == "execution-plan-missing"
+        assert factory_calls == []  # no engine was ever built: zero row fetch, zero session
         assert backend.prepared == [] and backend.executions == [] and backend.closed == 0
+        assert service.requests == []  # nothing was submitted to the SQL service
+        assert server.business_requests() == []  # and no model rowset page was read
 
 
 def build_binding_candidate_source(server: Any) -> dict[str, Any]:

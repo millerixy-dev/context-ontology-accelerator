@@ -12,18 +12,17 @@ mirror relation ``materials_id -> item_material_requirement.materials_id``,
 which is the approved relation the tested joins need — either direction alone
 would prove a join pair, and here only the mirror one matches ``ON``.
 
-Page reads run over a stub reader with canned per-path rowsets (the synthetic
-matter/material snapshot), so fault injection (502, revocation timing) is
-deterministic; sessions run through a recording wrapper over the real
-``LocalSqlEngine`` so every ``register`` and ``close`` is observable.
+VS-SDM-014 — the serve's execution route is the whole-plan pushdown backend:
+one SQL submission per approved plan to the canned :class:`SqlFixtureService`
+on the formal SQL path, both participants echoed back, zero model rowset
+reads. Fault injection (502, echo drift, slow submission, revocation timing)
+lives on the service and the probes, not on page readers or sessions.
 """
 
 from __future__ import annotations
 
 import json
 import sys
-import time
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -50,16 +49,14 @@ from coa_serve.orchestrator import Orchestrator  # noqa: E402
 from coa_serve.tier2.cedar_authorizer import NullCedarAuthorizer  # noqa: E402
 from coa_serve.tier2.sql_firewall import SQLFirewall  # noqa: E402
 from coa_serve.tier2.strategy import StructuredQueryTier  # noqa: E402
-from sdm_connector.api_client import SdmApiError  # noqa: E402
 from sdm_connector.binding_manifest import BindingManifest  # noqa: E402
-from sdm_connector.credentials import SdmCredentialResolver  # noqa: E402
 from sdm_connector.readiness import (  # noqa: E402
     READY_FLAG_FIELD,
     ActivationCoordinator,
     ReadinessRecordStore,
 )
 from sdm_connector.registry import ConnectorRegistry  # noqa: E402
-from sdm_connector.sql_engine import LocalSqlEngine  # noqa: E402
+from sdm_connector.sql_pushdown import SdmPushdownEngine  # noqa: E402
 from sdm_connector.sql_serve import (  # noqa: E402
     FederatedAssembly,
     FederatedModel,
@@ -77,21 +74,20 @@ from vs_sdm_04_harness import (  # noqa: E402
     DATABASE,
     METADATA_REF,
     NS,
-    QUERY_PATH,
     QUERY_REF,
-    QUERY_VALUE,
     SRC,
     TABLE,
     QueryFixtureServer,
+    SqlFixtureService,
     build_binding,
     build_manifest_entry,
-    build_rowset,
     make_protocol_reader,
+    make_sql_client,
+    sql_envelope,
 )
 from vs_sdm_05_harness import (  # noqa: E402
     ALLOWED_CLIENTS,
     APPROVED_COLUMNS,
-    CREDENTIAL_ENV,
     ONTOLOGY_PREFIX,
     PROPOSAL_ID,
     SERVE_PORT,
@@ -114,7 +110,6 @@ pytestmark = pytest.mark.unit
 
 COMPANION_CODE = "S00018M"
 COMPANION_TABLE = "item_material"
-COMPANION_QUERY_PATH = "/api/v1/semantic/item_material/query"
 COMPANION_VERSION = "v1"
 COMPANION_RELEASE = "S00018M-v1"
 COMPANION_CHECKSUM = "sha256:" + "b" * 64
@@ -125,7 +120,6 @@ COMPANION_COLUMN_SPECS = (
     ("warehouse_code", "VARCHAR"),
 )
 COMPANION_APPROVED = ("id", "materials_id", "materials_name")
-COMPANION_ORDER_KEYS = ("id",)
 
 PRIMARY_JOIN_COLUMN = "materials_id"
 COMPANION_JOIN_COLUMN = "materials_id"
@@ -187,11 +181,6 @@ def build_companion_rowset() -> list[dict[str, Any]]:
     ]
 
 
-def default_rowsets() -> dict[str, list[dict[str, Any]]]:
-    """The canned rowsets both stub page readers serve, keyed by query path."""
-    return {QUERY_PATH: build_rowset(2), COMPANION_QUERY_PATH: build_companion_rowset()}
-
-
 def build_companion_entry() -> dict[str, Any]:
     """The version-manifest entry for the companion model's published contract."""
     entry = {
@@ -224,7 +213,7 @@ def build_companion_candidate(entry: dict[str, Any]) -> dict[str, Any]:
         "modelVersion": COMPANION_VERSION,
         "tableId": f"{DATABASE}.{COMPANION_TABLE}",
         "discoveryDigest": entry["contractDigest"],
-        "primaryKey": list(COMPANION_ORDER_KEYS),
+        "primaryKey": ("id",),
         "foreignKeys": [{"column": COMPANION_JOIN_COLUMN, "refTable": TABLE, "refColumn": PRIMARY_JOIN_COLUMN}],
         "proposalId": PROPOSAL_ID,
         "structuralFingerprint": STRUCTURAL_FINGERPRINT,
@@ -244,104 +233,88 @@ def companion_protocol() -> dict[str, Any]:
         "checksum": COMPANION_CHECKSUM,
         "status": "PUBLISHED",
         "apiProtocol": {
-            "queryPath": COMPANION_QUERY_PATH,
-            "defaultPageSize": 100,
-            "maxPageSize": 500,
-            "sortRequired": True,
-            "pageEndSemantics": "page-returned-rows",
+            "queryPath": f"/api/v1/semantic/{COMPANION_TABLE}/query",
         },
     }
 
 
-class StubRowReader:
-    """A page reader over canned per-path rowsets with fault and probe hooks."""
-
-    def __init__(
-        self,
-        rowsets: dict[str, list[dict[str, Any]]],
-        *,
-        fail_on: dict[str, int] | None = None,
-        batch_for: dict[str, str] | None = None,
-        slow_on: dict[str, float] | None = None,
-        columns_for: dict[str, tuple[str, ...]] | None = None,
-        on_page_served: Callable[[str, int], None] | None = None,
-    ) -> None:
-        self.rowsets = rowsets
-        self.fail_on = dict(fail_on or {})
-        self.batch_for = dict(batch_for or {})
-        self.slow_on = dict(slow_on or {})
-        self.columns_for = dict(columns_for or {})
-        self.on_page_served = on_page_served
-        self.requests: list[tuple[str, int, str, str]] = []
-
-    def read_page(self, query_path: str, *, page: int, page_size: int, sort: str, batch: str) -> dict[str, Any]:
-        self.requests.append((query_path, page, sort, batch))
-        if self.fail_on.get(query_path) == page:
-            raise SdmApiError("query", 502, "SDM rejected the request")
-        if query_path in self.slow_on:
-            time.sleep(self.slow_on[query_path])
-        rows = self.rowsets.get(query_path, [])
-        allowed = self.columns_for.get(query_path)
-        if allowed is not None:
-            # The query credential restricts the returned columns before delivery.
-            rows = [{key: row[key] for key in allowed if key in row} for row in rows]
-        served = rows[(page - 1) * page_size : page * page_size]
-        if self.on_page_served is not None:
-            self.on_page_served(query_path, page)
-        return {
-            "version": COMPANION_VERSION if query_path == COMPANION_QUERY_PATH else "v3",
-            "checksum": COMPANION_CHECKSUM if query_path == COMPANION_QUERY_PATH else "sha256:primary",
-            "batch": self.batch_for.get(query_path, batch),
-            "page": page,
-            "pageSize": page_size,
-            "rows": served,
-        }
+def join_participants() -> list[dict[str, str]]:
+    """The participant echo a verified federated envelope must carry back."""
+    return [
+        {"code": CODE, "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS},
+        {"code": COMPANION_CODE, "publishedVersion": COMPANION_VERSION, "snapshot": SNAPSHOT_BASIS},
+    ]
 
 
-class RecordingSession:
-    """A session wrapper over the real engine, recording register and close."""
-
-    def __init__(self, execute_raises: Exception | None = None) -> None:
-        self._engine = LocalSqlEngine()
-        self._execute_raises = execute_raises
-        self.registered: list[tuple[str, list[tuple[str, str]], int]] = []
-        self.executed: list[str] = []
-        self.closed = False
-
-    def register(self, relation: str, schema_columns: list[tuple[str, str]], rows: list[dict[str, Any]]) -> None:
-        self.registered.append((relation, [(name, data_type) for name, data_type in schema_columns], len(rows)))
-        self._engine.register(relation, schema_columns, rows)
-
-    def execute(self, statement: str, *, limit_rows: int, deadline: float | None = None) -> Any:
-        self.executed.append(statement)
-        if self._execute_raises is not None:
-            raise self._execute_raises
-        return self._engine.execute(statement, limit_rows=limit_rows, deadline=deadline)
-
-    def close(self) -> None:
-        self.closed = True
-        self._engine.close()
+def respond_join_inner(service: SqlFixtureService) -> None:
+    """The canned INNER JOIN answer: both P-0001/P-0002 rows ride M-0001."""
+    service.respond_default(
+        200,
+        sql_envelope(
+            ("id", "materials_id", "materials_name"),
+            [
+                {"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"},
+                {"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"},
+            ],
+            participants=join_participants(),
+        ),
+    )
 
 
-class RecordingSessionFactory:
-    """Hands each execution its own recording session."""
+def respond_join_left(service: SqlFixtureService) -> None:
+    """The canned LEFT JOIN answer: M-0002 stays unmatched with null companion columns."""
+    service.respond_default(
+        200,
+        sql_envelope(
+            ("id", "materials_id", "materials_name"),
+            [
+                {"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"},
+                {"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"},
+                {"id": 2, "materials_id": "M-0002", "materials_name": None},
+            ],
+            participants=join_participants(),
+        ),
+    )
 
-    def __init__(self, execute_raises: Exception | None = None) -> None:
-        self._execute_raises = execute_raises
-        self.sessions: list[RecordingSession] = []
 
-    def __call__(self) -> RecordingSession:
-        session = RecordingSession(execute_raises=self._execute_raises)
-        self.sessions.append(session)
-        return session
+def respond_join_count(service: SqlFixtureService) -> None:
+    """The canned grouped count answer: M-0001 counts 2, M-0002 counts 0."""
+    service.respond_default(
+        200,
+        sql_envelope(
+            ("materials_id", "material_cnt"),
+            [{"materials_id": "M-0001", "material_cnt": 2}, {"materials_id": "M-0002", "material_cnt": 0}],
+            participants=join_participants(),
+        ),
+    )
 
-    @property
-    def registered_relations(self) -> list[str]:
-        return [relation for session in self.sessions for relation, _, _ in session.registered]
+
+class CountingPushdown(SdmPushdownEngine):
+    """The real engine plus a release counter the lifecycle assertions read."""
+
+    def __init__(self, **kwargs: object) -> None:
+        super().__init__(**kwargs)  # type: ignore[arg-type]
+        self.closed = 0
+
+    async def aclose(self) -> None:
+        self.closed += 1
+
+
+class BackendTracker:
+    """A backend factory recording every engine it created and its closure."""
+
+    def __init__(self, server: QueryFixtureServer) -> None:
+        self.engines: list[CountingPushdown] = []
+        self._client = make_sql_client(server)
+
+    def __call__(self) -> CountingPushdown:
+        engine = CountingPushdown(client=self._client)
+        self.engines.append(engine)
+        return engine
 
     @property
     def all_closed(self) -> bool:
-        return all(session.closed for session in self.sessions)
+        return all(engine.closed == 1 for engine in self.engines)
 
 
 class FederationTrust:
@@ -420,19 +393,12 @@ class FederationServeStack:
         server: QueryFixtureServer,
         *,
         writer: StubSqlWriter,
-        rowsets: dict[str, list[dict[str, Any]]] | None = None,
-        fail_on: dict[str, int] | None = None,
-        batch_for: dict[str, str] | None = None,
-        slow_on: dict[str, float] | None = None,
-        columns_for: dict[str, tuple[str, ...]] | None = None,
-        on_page_served: Callable[[str, int], None] | None = None,
         federation: bool = True,
         query_budget_s: float = 30.0,
         snapshot_basis: str = SNAPSHOT_BASIS,
         audit: list[dict[str, Any]] | None = None,
-        session_factory: RecordingSessionFactory | None = None,
-        max_full_rows: int = 50_000,
         backend_factory: Any | None = None,
+        service: SqlFixtureService | None = None,
     ) -> None:
         self.trust = trust
         self.validator = StubValidator()
@@ -452,20 +418,8 @@ class FederationServeStack:
             (NS, CODE): fixture_credential(APPROVED_COLUMNS),
             (NS, COMPANION_CODE): fixture_credential(COMPANION_APPROVED),
         }
-        self.reader = StubRowReader(
-            rowsets or default_rowsets(),
-            fail_on=fail_on,
-            batch_for=batch_for,
-            slow_on=slow_on,
-            columns_for=columns_for
-            if columns_for is not None
-            else {
-                QUERY_PATH: APPROVED_COLUMNS,
-                COMPANION_QUERY_PATH: COMPANION_APPROVED,
-            },
-            on_page_served=on_page_served,
-        )
-        self.session_factory = session_factory or RecordingSessionFactory()
+        self.service = service if service is not None else SqlFixtureService()
+        self.service.attach(server)
         self.companion_protocol_doc = companion_protocol()
 
         federation_arg = None
@@ -487,19 +441,18 @@ class FederationServeStack:
             model_codes = (CODE, COMPANION_CODE)
             approved_tables = (str(trust.entry["table"]), COMPANION_TABLE)
 
+        if backend_factory is None:
+            client = make_sql_client(server)
+            backend_factory = lambda: SdmPushdownEngine(client=client)  # noqa: E731 — one backend per execution
         strategy = SdmSqlStrategy(
             sql_generator=self.writer,
             firewall=SQLFirewall(cedar_authorizer=NullCedarAuthorizer()),
             binding=build_binding(server.endpoint),
             manifest_entry=trust.entry,
             protocol_reader=make_protocol_reader(server, self.resolutions),
-            credential_resolver=SdmCredentialResolver(environ=dict(CREDENTIAL_ENV)),
             snapshot_basis=snapshot_basis,
-            page_reader_factory=self._page_reader_factory,
             probe_factory=self._probe_factory,
             activation_reader=self._active_release,
-            session_factory=self.session_factory,
-            max_full_rows=max_full_rows,
             federation=federation_arg,
             backend_factory=backend_factory,
             scope_resolver=fixture_scope_resolver(self.subject_grants, self.credential_scopes),
@@ -532,10 +485,6 @@ class FederationServeStack:
             approved_tables=approved_tables,
         )
 
-    def _page_reader_factory(self, bearer: str) -> StubRowReader:
-        assert bearer == f"Bearer {QUERY_VALUE}"
-        return self.reader
-
     def _probe_factory(self, bearer_header: str, namespace: str) -> ControlledProbe:
         probe = ControlledProbe(bearer_header, namespace, self)
         self.probes.append(probe)
@@ -557,9 +506,8 @@ class FederationServeStack:
 def federation_stack(
     tmp_path: Path, writer: StubSqlWriter | None = None, **kwargs: Any
 ) -> tuple[QueryFixtureServer, FederationServeStack]:
-    """A fixture server with the synthetic snapshot and its activated federated serve."""
+    """A fixture server with the canned SQL service and its activated federated serve."""
     loopback = QueryFixtureServer()
-    loopback.httpd.rows = build_rowset(2)
     companion_only = kwargs.pop("companion", None)
     trust = FederationTrust(tmp_path, loopback.endpoint)
     trust.activate(**({"companion": companion_only} if companion_only is not None else {}))

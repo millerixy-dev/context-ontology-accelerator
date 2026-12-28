@@ -59,7 +59,6 @@ from coa_serve.tier2.cedar_authorizer import NullCedarAuthorizer  # noqa: E402
 from coa_serve.tier2.sql_firewall import SQLFirewall  # noqa: E402
 from coa_serve.tier2.strategy import StructuredQueryTier  # noqa: E402
 from sdm_connector.binding_manifest import BindingManifest  # noqa: E402
-from sdm_connector.credentials import SdmCredentialResolver  # noqa: E402
 from sdm_connector.readiness import (  # noqa: E402
     READY_FLAG_FIELD,
     ActivationCoordinator,
@@ -71,7 +70,7 @@ from sdm_connector.scope_resolution import (  # noqa: E402
     ScopeResolver,
     SubjectGrant,
 )
-from sdm_connector.sql_engine import LocalSqlEngine  # noqa: E402
+from sdm_connector.sql_pushdown import SdmPushdownEngine  # noqa: E402
 from sdm_connector.sql_serve import SdmSqlStrategy, SqlServeApp  # noqa: E402
 from sdm_connector.version_manifest import VersionManifest  # noqa: E402
 
@@ -94,12 +93,14 @@ from vs_sdm_04_harness import (  # noqa: E402
     SRC,
     TABLE,
     QueryFixtureServer,
+    SqlFixtureService,
     build_binding,
     build_binding_candidate,
     build_manifest_entry,
     build_rowset,
-    make_page_reader_factory,
     make_protocol_reader,
+    make_sql_client,
+    sql_envelope,
 )
 
 pytestmark = pytest.mark.unit
@@ -427,7 +428,12 @@ class TrustState:
 
 
 class ServeStack:
-    """The assembled SqlServeApp plus every lever its suites control."""
+    """The assembled SqlServeApp plus every lever its suites control.
+
+    VS-SDM-014 — the strategy's execution route is the whole-plan pushdown
+    backend over the fixture server's formal SQL path; the rowset page reader
+    and the in-process compute engine no longer exist.
+    """
 
     def __init__(
         self,
@@ -440,7 +446,6 @@ class ServeStack:
         audit: list[dict[str, Any]] | None = None,
         validator: StubValidator | None = None,
         backend_factory: Any | None = None,
-        session_factory: Any = LocalSqlEngine,
     ) -> None:
         self.trust = trust
         self.validator = validator or StubValidator()
@@ -459,6 +464,9 @@ class ServeStack:
         self.credential_scopes: dict[tuple[str, str], dict[str, Any]] = {
             (NS, CODE): fixture_credential(APPROVED_COLUMNS),
         }
+        if backend_factory is None:
+            client = make_sql_client(server)
+            backend_factory = lambda: SdmPushdownEngine(client=client)  # noqa: E731 — one backend per execution
         strategy = SdmSqlStrategy(
             sql_generator=self.writer,
             # The firewall's Cedar *policy* layer is the NullCedarAuthorizer seam
@@ -468,13 +476,9 @@ class ServeStack:
             binding=build_binding(server.endpoint),
             manifest_entry=trust.entry,
             protocol_reader=make_protocol_reader(server, self.resolutions),
-            credential_resolver=SdmCredentialResolver(environ=dict(CREDENTIAL_ENV)),
             snapshot_basis=snapshot_basis,
-            page_reader_factory=make_page_reader_factory(server),
             probe_factory=self._probe_factory,
             activation_reader=self._active_release,
-            session_factory=session_factory,
-            max_full_rows=50_000,
             backend_factory=backend_factory,
             scope_resolver=fixture_scope_resolver(self.subject_grants, self.credential_scopes),
         )
@@ -735,8 +739,31 @@ def activated(trust: TrustState) -> dict[str, Any]:
     return trust.coordinator.activate(NS, SRC, CODE)
 
 
+DETAIL_TYPES = {"materials_name": "Utf8", "copy_cnt": "Int64", "material_necessity": "Boolean"}
+
+
+def canned_detail(rows: int) -> list[dict[str, Any]]:
+    """The SDM-computed detail projection over the first ``rows`` snapshot rows."""
+    return [{column: row[column] for column in DETAIL_COLUMNS} for row in build_rowset(rows)]
+
+
+def attach_canned_sql(server: QueryFixtureServer, *, rows: int = 501) -> SqlFixtureService:
+    """A canned SQL service answering the standard detail projection on ``server``.
+
+    VS-SDM-014 — the serve's execution route submits whole approved plans to
+    the formal SQL path; every stack-backed suite reads its delivery answers
+    from this service and can override ``respond_default`` per test.
+    """
+    service = SqlFixtureService()
+    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, canned_detail(rows), types=DETAIL_TYPES))
+    service.attach(server)
+    server.sql_service = service  # type: ignore[attr-defined]
+    return service
+
+
 def fixture_server(rows: int = 501) -> QueryFixtureServer:
-    """A fixture server carrying the standard 501-row snapshot."""
+    """A fixture server carrying the standard snapshot and its canned SQL service."""
     server = QueryFixtureServer()
     server.httpd.rows = build_rowset(rows)
+    attach_canned_sql(server, rows=rows)
     return server

@@ -4,13 +4,17 @@
 
 按需解析的参与集合仍沿用 06/07/08 的逐模型契约与独立授权：INNER 两行、LEFT 三行、
 按右键计数 2 和 0；同名列不串权（调用方对 B 的 materials_id 无授权时，A 的同名列
-不能替它放行）；共享预算约束两侧合计行集。冻结的参与集合在页间与交付前复核：
-单侧撤权、第二侧 502、超时、批次不符与读取后撤回 B 的就绪记录都整体取消、释放
-会话并零部分交付。
+不能替它放行）；共享预算约束两侧合计行集——最终上限 N+1 随唯一一笔提交发出，
+不限制聚合输入。
+
+VS-SDM-014 之后整个联合计划是一次整体 SQL 下推：不存在页间复核与会话，冻结的
+参与集合改为在提交前、执行中及交付前复核：单侧撤权、服务 401/403/502、超时、
+批次不符与读取后撤回 B 的就绪记录都整单取消并零部分交付，错误脱敏。
 """
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import pytest
@@ -18,16 +22,27 @@ import pytest
 # isort: off
 
 # The harness puts deploy/sdm-connector and tests/unit on sys.path first.
-from vs_sdm_04_harness import DATABASE, NS, QUERY_PATH, SRC, TABLE
-from vs_sdm_05_harness import TEST_SUBJECT, StubSqlWriter, post_invoke, refusal_body, serve_body, sql_payload
+from vs_sdm_04_harness import NS, QUERY_BEARER, SRC, sql_envelope
+from vs_sdm_05_harness import (
+    TEST_SUBJECT,
+    StubSqlWriter,
+    post_invoke,
+    refusal_body,
+    serve_body,
+    sql_payload,
+    stage_outcomes,
+)
 from vs_sdm_06_harness import (
     COMPANION_CODE,
-    COMPANION_QUERY_PATH,
-    COMPANION_TABLE,
     JOIN_COUNT_SQL,
     JOIN_INNER_SQL,
     JOIN_LEFT_SQL,
+    TABLE,
     federation_stack,
+    join_participants,
+    respond_join_count,
+    respond_join_inner,
+    respond_join_left,
 )
 
 pytestmark = pytest.mark.unit
@@ -35,35 +50,45 @@ pytestmark = pytest.mark.unit
 # Same-name columns: materials_id is published and approved on both models; the join
 # reads it on both sides, so each side needs its own grant.
 JOIN_ON_SHARED_NAME_SQL = JOIN_INNER_SQL
+JOIN_COLUMNS = ("id", "materials_id", "materials_name")
+ONE_MATCHED_ROW = [{"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"}]
 
 
 def federated_stack(tmp_path: Any, sql: str, **kwargs: Any) -> tuple[Any, Any]:
     return federation_stack(tmp_path, StubSqlWriter(sql), **kwargs)
 
 
-def companion_path_reads(stack: Any) -> list[Any]:
-    return [request for request in stack.reader.requests if request[0] == COMPANION_QUERY_PATH]
+def submissions(stack: Any) -> list[dict[str, Any] | None]:
+    """The SQL service bodies this stack submitted."""
+    return list(stack.service.requests)
 
 
-def all_sessions_closed(stack: Any) -> bool:
-    return all(session.closed for session in stack.session_factory.sessions)
+def all_submissions_name_both_participants(stack: Any) -> bool:
+    """Whether every submission carried the whole approved plan, participants included."""
+    return bool(submissions(stack)) and all(
+        request is not None
+        and COMPANION_CODE in request["statement"]
+        and request["participants"] == join_participants()
+        for request in submissions(stack)
+    )
 
 
 class TestPerModelAuthorization:
     """任务 2.1：逐模型契约与独立授权，同名列不串权，共享预算。"""
 
     @pytest.mark.parametrize(
-        ("sql", "expected"),
+        ("sql", "respond", "expected"),
         [
+            pytest.param(JOIN_INNER_SQL, respond_join_inner, "two rows, multiplicity kept", id="inner"),
             pytest.param(
-                JOIN_INNER_SQL, [{"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"}] * 2, id="inner"
+                JOIN_LEFT_SQL, respond_join_left, "three rows, the unmatched one null on the companion side", id="left"
             ),
-            pytest.param(JOIN_LEFT_SQL, "three rows, the unmatched one null on the companion side", id="left"),
-            pytest.param(JOIN_COUNT_SQL, {"M-0001": 2, "M-0002": 0}, id="count"),
+            pytest.param(JOIN_COUNT_SQL, respond_join_count, {"M-0001": 2, "M-0002": 0}, id="count"),
         ],
     )
-    async def test_the_synthetic_relation_replays_inner_left_and_counts(self, tmp_path, sql, expected) -> None:
+    async def test_the_synthetic_relation_replays_inner_left_and_counts(self, tmp_path, sql, respond, expected) -> None:
         loopback, stack = federated_stack(tmp_path, sql)
+        respond(stack.service)
         rows = serve_body(await post_invoke(stack, sql_payload()))["result"]["resultRows"]
         if sql == JOIN_LEFT_SQL:
             assert len(rows) == 3
@@ -71,11 +96,12 @@ class TestPerModelAuthorization:
         elif sql == JOIN_COUNT_SQL:
             assert {row["materials_id"]: row["material_cnt"] for row in rows} == expected
         else:
-            assert rows == expected
-        assert [relation for relation, _, _ in stack.session_factory.sessions[0].registered] == [
-            TABLE,
-            COMPANION_TABLE,
-        ]
+            assert rows == ONE_MATCHED_ROW * 2
+        submitted = submissions(stack)
+        assert len(submitted) == 1  # the whole plan went to the approved service once
+        assert submitted[0] is not None and COMPANION_CODE in submitted[0]["statement"]
+        assert submitted[0]["participants"] == join_participants()
+        assert loopback.business_requests() == []  # no model rowset page was read on either side
         loopback.close()
 
     async def test_a_same_name_column_needs_its_own_grant_on_each_side(self, tmp_path) -> None:
@@ -84,7 +110,8 @@ class TestPerModelAuthorization:
         stack.subject_grants[(TEST_SUBJECT, NS, COMPANION_CODE)]["readableColumns"] = ["id", "materials_name"]
         body = refusal_body(await post_invoke(stack, sql_payload()))
         assert body["statusCode"] == 403
-        assert stack.reader.requests == []
+        assert stack.service.requests == []  # refused before the single submission
+        assert loopback.business_requests() == []
         loopback.close()
 
     async def test_the_companion_column_needs_the_companion_credential_scope(self, tmp_path) -> None:
@@ -93,93 +120,122 @@ class TestPerModelAuthorization:
         stack.credential_scopes[(NS, COMPANION_CODE)]["reachableColumns"] = ["id", "materials_id"]
         body = refusal_body(await post_invoke(stack, sql_payload()))
         assert body["statusCode"] == 403  # materials_name is outside B's credential scope
-        assert stack.reader.requests == []
+        assert stack.service.requests == []
+        assert loopback.business_requests() == []
         loopback.close()
 
-    async def test_the_shared_budget_bounds_both_sides_together(self, tmp_path) -> None:
-        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL, max_full_rows=2)
-        body = refusal_body(await post_invoke(stack, sql_payload()))
-        assert body["statusCode"] == 502
-        assert "result" not in body
-        assert stack.session_factory.sessions == []
+    async def test_the_shared_budget_rides_the_single_submission_and_bounds_the_final_rows(self, tmp_path) -> None:
+        """共享预算：最终上限 N+1 随唯一一笔提交发出，两侧合计结果按 N 截断，不限制聚合输入。"""
+        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
+        three_rows = ONE_MATCHED_ROW * 3
+        stack.service.respond_default(
+            200, sql_envelope(JOIN_COLUMNS, three_rows, has_more=True, participants=join_participants())
+        )
+        body = serve_body(await post_invoke(stack, sql_payload(options={"maxResults": 2})))
+        submitted = submissions(stack)
+        assert len(submitted) == 1 and submitted[0] is not None
+        assert submitted[0]["maxRows"] == 3  # N+1 over both sides together, one submission
+        assert len(body["result"]["resultRows"]) == 2  # the N+1st row only proved truncation
+        assert loopback.business_requests() == []
         loopback.close()
 
 
 class TestFrozenParticipantRecheck:
-    """任务 2.2：按冻结的参与集合在页间与交付前复核，整体取消并释放资源。"""
+    """任务 2.2：冻结的参与集合在提交前、执行中及交付前复核，整体取消并零部分交付。"""
 
-    async def test_single_side_revocation_mid_read_cancels_the_whole_plan(self, tmp_path) -> None:
-        """单侧撤权：读取 B 的首页后收窄调用方对 B 的授权，探针在页间复核到 B 的 pin。"""
+    async def test_single_side_revocation_mid_execution_cancels_the_whole_plan(self, tmp_path) -> None:
+        """单侧撤权：提交后、交付前收窄调用方对 B 的授权，探针在交付前复核到 B 的 pin。"""
         loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
+        respond_join_inner(stack.service)
 
-        def narrow_companion_grant(path: str, page: int) -> None:
-            if path == COMPANION_QUERY_PATH:
-                stack.subject_grants[(TEST_SUBJECT, NS, COMPANION_CODE)]["readableColumns"] = ["id"]
+        def narrow_companion_grant() -> None:
+            stack.subject_grants[(TEST_SUBJECT, NS, COMPANION_CODE)]["readableColumns"] = ["id"]
 
-        stack.reader.on_page_served = narrow_companion_grant
+        stack.service.on_submit = narrow_companion_grant
         body = refusal_body(await post_invoke(stack, sql_payload()))
         assert body["statusCode"] == 403
         assert body["error"] == "AccessDeniedError"
         assert "result" not in body
-        assert companion_path_reads(stack)  # B was being read when its grant narrowed
-        assert all_sessions_closed(stack)
+        assert all_submissions_name_both_participants(stack)  # B was bound in flight when its grant narrowed
+        assert loopback.business_requests() == []
         loopback.close()
 
-    async def test_second_side_502_cancels_before_delivery(self, tmp_path) -> None:
-        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL, fail_on={COMPANION_QUERY_PATH: 1})
-        body = refusal_body(await post_invoke(stack, sql_payload()))
-        assert body["statusCode"] == 502
-        assert "result" not in body
-        assert all_sessions_closed(stack)
-        loopback.close()
-
-    async def test_second_side_timeout_cancels_before_delivery(self, tmp_path) -> None:
-        loopback, stack = federated_stack(
-            tmp_path, JOIN_INNER_SQL, slow_on={COMPANION_QUERY_PATH: 1.2}, query_budget_s=1.0
-        )
-        body = refusal_body(await post_invoke(stack, sql_payload()))
-        assert body["statusCode"] == 502
-        assert "result" not in body
-        assert all_sessions_closed(stack)
-        loopback.close()
-
-    async def test_batch_mismatch_cancels_before_delivery(self, tmp_path) -> None:
-        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL, batch_for={COMPANION_QUERY_PATH: "batch-other"})
-        body = refusal_body(await post_invoke(stack, sql_payload()))
-        assert body["statusCode"] == 502
-        assert "result" not in body
-        assert all_sessions_closed(stack)
-        loopback.close()
-
-    async def test_withdrawing_the_bound_companion_before_delivery_refuses(self, tmp_path) -> None:
-        """交付前复核覆盖按需绑定的 B：读取后撤回 B 的就绪记录，整体不交付。"""
+    @pytest.mark.parametrize("status", [401, 403, 502])
+    async def test_a_refusing_or_failing_service_cancels_before_delivery(self, tmp_path, status: int) -> None:
+        """服务拒绝（401/403）或故障（502）整单失败：零交付，零行集读取，不试用第二种凭据。"""
         loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
-
-        def withdraw_companion(path: str, page: int) -> None:
-            if path == COMPANION_QUERY_PATH:
-                stack.trust.records.remove(NS, SRC, COMPANION_CODE)
-
-        stack.reader.on_page_served = withdraw_companion
+        stack.service.respond_default(status, {"message": "injected fault"})
         body = refusal_body(await post_invoke(stack, sql_payload()))
         assert body["statusCode"] == 502
         assert body["error"] == "DataSourceUnavailableError"
         assert "result" not in body
-        assert companion_path_reads(stack)
-        assert all_sessions_closed(stack)
+        assert "injected fault" not in str(body)  # the service's own message never reaches the client
+        assert all_submissions_name_both_participants(stack)
+        sql_reads = loopback.sql_requests()
+        assert sql_reads and all(request["authorization"] == QUERY_BEARER for request in sql_reads)
+        assert loopback.business_requests() == []
+        loopback.close()
+
+    async def test_a_slow_service_times_out_before_delivery(self, tmp_path) -> None:
+        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL, query_budget_s=1.0)
+        respond_join_inner(stack.service)
+        stack.service.on_submit = lambda: time.sleep(1.2)
+        body = refusal_body(await post_invoke(stack, sql_payload()))
+        assert body["statusCode"] == 502
+        assert "result" not in body
+        assert submissions(stack)
+        assert loopback.business_requests() == []
+        loopback.close()
+
+    async def test_batch_mismatch_cancels_before_delivery(self, tmp_path) -> None:
+        """批次不符：回显的 B 以别的批次计算，结果在交付前整单失败。"""
+        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
+        echo = join_participants()
+        echo[1]["snapshot"] = "batch-other"
+        stack.service.respond_default(200, sql_envelope(JOIN_COLUMNS, ONE_MATCHED_ROW * 2, participants=echo))
+        body = refusal_body(await post_invoke(stack, sql_payload()))
+        assert body["statusCode"] == 502
+        assert "result" not in body
+        assert all_submissions_name_both_participants(stack)  # the submission still named the approved batch
+        assert stage_outcomes(stack) == [("error", "dispatch")]
+        loopback.close()
+
+    async def test_withdrawing_the_bound_companion_before_delivery_refuses(self, tmp_path) -> None:
+        """交付前复核覆盖按需绑定的 B：提交后撤回 B 的就绪记录，整体不交付。"""
+        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
+        respond_join_inner(stack.service)
+
+        def withdraw_companion() -> None:
+            stack.trust.records.remove(NS, SRC, COMPANION_CODE)
+
+        stack.service.on_submit = withdraw_companion
+        body = refusal_body(await post_invoke(stack, sql_payload()))
+        assert body["statusCode"] == 502
+        assert body["error"] == "DataSourceUnavailableError"
+        assert "result" not in body
+        assert all_submissions_name_both_participants(stack)
+        assert loopback.business_requests() == []
         loopback.close()
 
     async def test_an_unreferenced_companion_withdrawal_before_delivery_does_not_block(self, tmp_path) -> None:
-        """未参与计划的 B 在读取后失效，不影响 A 的单表交付。"""
-        loopback, stack = federated_stack(
-            tmp_path, f"SELECT materials_name, copy_cnt FROM {DATABASE}.{TABLE} ORDER BY id"
+        """未参与计划的 B 在提交后失效，不影响 A 的单表交付。"""
+        loopback, stack = federated_stack(tmp_path, f"SELECT materials_name, copy_cnt FROM sdm_gz.{TABLE} ORDER BY id")
+        stack.service.respond_default(
+            200,
+            sql_envelope(
+                ("materials_name", "copy_cnt"),
+                [{"materials_name": "材料-0001", "copy_cnt": 2}],
+            ),
         )
 
-        def withdraw_companion(path: str, page: int) -> None:
-            if path == QUERY_PATH:
-                stack.trust.records.remove(NS, SRC, COMPANION_CODE)
+        def withdraw_companion() -> None:
+            stack.trust.records.remove(NS, SRC, COMPANION_CODE)
 
-        stack.reader.on_page_served = withdraw_companion
+        stack.service.on_submit = withdraw_companion
         body = serve_body(await post_invoke(stack, sql_payload()))
         assert body["result"]["resultRows"]
-        assert companion_path_reads(stack) == []
+        submitted = submissions(stack)
+        assert len(submitted) == 1 and submitted[0] is not None
+        assert [binding["code"] for binding in submitted[0]["participants"]] == ["S00017H"]
+        assert loopback.business_requests() == []
         loopback.close()

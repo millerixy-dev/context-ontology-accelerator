@@ -104,18 +104,14 @@ from pydantic import ValidationError as PydanticValidationError
 
 from .api_client import SdmApiClient
 from .binding_manifest import BindingManifest
-from .credentials import CredentialResolutionError, SdmCredentialResolver
-from .execution_backend import DATAFUSION_BACKEND_NAME, resolve_execution_backend_factory
+from .credentials import SdmCredentialResolver
 from .federation import FederatedParticipant, FederatedPlanPolicy, ParticipantResolver
 from .query_credentials import (
     AUTH_MODES,
     BEARER_AUTH_MODE,
-    QueryClientFactory,
-    QueryCredentialProvider,
     select_query_credential_provider,
 )
 from .query_executor import (
-    DEFAULT_MAX_FULL_ROWS,
     RequestBudget,
     SdmExecutionFailed,
     SdmExecutionRefused,
@@ -139,7 +135,6 @@ from .scope_resolution import (
     ScopeResolver,
     SubjectScopeStore,
 )
-from .sql_engine import LocalSqlEngine
 from .sql_pushdown import SDM_BACKEND_NAME, SdmPushdownEngine, SdmSqlClient
 from .version_manifest import VersionManifest
 
@@ -434,18 +429,13 @@ class SdmSqlStrategy:
         binding: ConnectorBinding,
         manifest_entry: dict[str, Any],
         protocol_reader: Callable[[], Any],
-        credential_resolver: SdmCredentialResolver,
         snapshot_basis: str,
-        page_reader_factory: Callable[[str], Any],
         probe_factory: Callable[[str, str], Callable[[], None]],
         activation_reader: Callable[[], str | None],
         oss_ontology_index: str = "",
-        session_factory: Callable[[], Any] | None = None,
         health_reader: Callable[[], Any] | None = None,
-        max_full_rows: int = DEFAULT_MAX_FULL_ROWS,
         budget_fallback_s: float = DEFAULT_BUDGET_FALLBACK_S,
         federation: FederatedAssembly | None = None,
-        query_credential_provider: QueryCredentialProvider | None = None,
         backend_factory: Callable[[], Any] | None = None,
         scope_resolver: ScopeResolver | None = None,
     ) -> None:
@@ -455,18 +445,13 @@ class SdmSqlStrategy:
         self._binding = binding
         self._manifest = manifest_entry
         self._protocol_reader = protocol_reader
-        self._credentials = credential_resolver
         self._snapshot_basis = snapshot_basis
-        self._page_reader_factory = page_reader_factory
         self._probe_factory = probe_factory
         self._activation_reader = activation_reader
         self._oss_ontology_index = oss_ontology_index
-        self._session_factory = session_factory or LocalSqlEngine
         self._health_reader = health_reader
-        self._max_full_rows = max_full_rows
         self._budget_fallback_s = budget_fallback_s
         self._federation = federation
-        self._query_credential_provider = query_credential_provider
         self._backend_factory = backend_factory
         self._scope_resolver = scope_resolver
 
@@ -480,26 +465,11 @@ class SdmSqlStrategy:
         if not user_id or not data_source_id:
             raise RuntimeError("the trusted profile or dataSourceId is missing from the dispatch")
         # The executor's approval chain re-checks the candidate the dispatch
-        # verified: the composite order keys, the cited discovery snapshot and
-        # the active release all come from the readiness record, never from
-        # assembly-time copies or request payload.
+        # verified: the cited discovery snapshot and the active release all
+        # come from the readiness record, never from assembly-time copies or
+        # request payload. The query credential rides only with the SQL
+        # submission, resolved per request through the assembly's provider.
         records = trust.records if trust.records is not None else {str(trust.record["code"]): trust.record}
-        query_bearer = ""
-        if self._query_credential_provider is None or self._query_credential_provider.kind == BEARER_AUTH_MODE:
-            # Bearer compat entry: the admission-time resolution rides in the
-            # context and the page-reader factory cross-checks it against the
-            # read-time resolution before the first page. An API-key
-            # deployment resolves nothing here — its credential never enters
-            # the bearer field.
-            try:
-                query_bearer = (
-                    self._query_credential_provider.resolve()
-                    if self._query_credential_provider is not None
-                    else self._credentials.bearer_for(self._binding.query_credential_ref)
-                )
-            except CredentialResolutionError:
-                logger.warning("sdm_sql_credential_unavailable", extra={"ref": self._binding.query_credential_ref})
-                raise DataSourceUnavailableError("The query credential is not configured.") from None
 
         # EP8.1 — the request's scopes come from independent evidence, never
         # from copying the approval projection into both fields. A missing
@@ -507,9 +477,8 @@ class SdmSqlStrategy:
         # equivalence or an over-broad credential refuses here, before any
         # executor — and therefore before any business read — exists.
         scopes, resolver = self._scope_evidence(user_id, namespace, records)
-        # EP10.3 — the pins and proofs grow as the federated policy binds a
-        # companion, so every later probe and path check covers it too.
-        proofs = dict(resolver.issue_proofs(scopes))
+        # EP10.3 — the pins grow as the federated policy binds a companion,
+        # so every later probe covers it too.
         pins = {code: self._scope_pin(user_id, namespace, scope) for code, scope in scopes.items()}
 
         if self._federation is None:
@@ -524,7 +493,7 @@ class SdmSqlStrategy:
             )
         else:
             policy, authorized, credential_scope = self._federated_policy(
-                records, scopes, proofs, pins, user_id, namespace, trust
+                records, scopes, pins, user_id, namespace, trust
             )
 
         executor = SdmQueryExecutor(
@@ -534,21 +503,13 @@ class SdmSqlStrategy:
                 source_id=data_source_id,
                 authorized_columns=authorized,
                 credential_scope_columns=credential_scope,
-                query_bearer=query_bearer,
                 snapshot_basis=self._snapshot_basis,
                 authorization_probe=self._request_probe(user_id, trust.bearer_header, namespace, resolver, pins),
-                # EP8.4 — per-model path proofs derived from the same resolved
-                # evidence: a grant that permits SQL computation only issues a
-                # proof whose detail path refuses before any plan executes.
-                scope_proofs=proofs,
                 budget=RequestBudget(wall_clock_seconds=self._budget_seconds(context)),
             ),
             policy=policy,
-            page_reader_factory=self._page_reader_factory,
-            session_factory=self._session_factory,
-            health_reader=self._health_reader,
-            max_full_rows=self._max_full_rows,
             backend_factory=self._backend_factory,
+            health_reader=self._health_reader,
         )
         monitored = _MonitoredExecutor(executor)
         strategy = NLtoSQLStrategy(
@@ -637,7 +598,6 @@ class SdmSqlStrategy:
         self,
         records: Mapping[str, dict[str, Any]],
         scopes: Mapping[str, ModelScopeEvidence],
-        proofs: dict[str, Any],
         pins: dict[str, RequestScopePin],
         user_id: str,
         namespace: str,
@@ -645,12 +605,12 @@ class SdmSqlStrategy:
     ) -> tuple[FederatedPlanPolicy, frozenset[str], frozenset[str]]:
         """The federated plan policy seeded with the primary only (EP10.1).
 
-        Each participant's SingleModelPolicy re-runs its own approval chain,
-        live protocol and order-key checks; the join structure, its approved
-        relation and the per-model scope evidence are the federated policy's
-        checks. A companion is bound on demand when a plan names it: its
-        readiness record comes from the dispatch's participant hook and its
-        scope evidence from the request's independent resolver, never from an
+        Each participant's SingleModelPolicy re-runs its own approval chain
+        and live protocol checks; the join structure, its approved relation
+        and the per-model scope evidence are the federated policy's checks. A
+        companion is bound on demand when a plan names it: its readiness
+        record comes from the dispatch's participant hook and its scope
+        evidence from the request's independent resolver, never from an
         assembly-time copy. The request context carries only the primary's
         proven scopes — they feed the shared context checks, while every
         per-model authorization uses that model's own evidence record; the
@@ -673,7 +633,7 @@ class SdmSqlStrategy:
             ),
         )
 
-        def bind(model: Any, record: Mapping[str, Any]) -> tuple[FederatedParticipant, ModelScopeEvidence, Any]:
+        def bind(model: Any, record: Mapping[str, Any]) -> tuple[FederatedParticipant, ModelScopeEvidence]:
             code = str(model.code)
             approvals = {code: frozenset(str(column) for column in record["fingerprint"]["approvedColumns"])}
             try:
@@ -682,7 +642,6 @@ class SdmSqlStrategy:
                 logger.warning("sdm_sql_scope_refused", extra={"reason": error.reason})
                 raise
             scope = bound[code]
-            proofs.update(scope_resolver.issue_proofs(bound))
             pins[code] = self._scope_pin(user_id, namespace, scope)
             manifest_entry = dict(model.manifest_entry)
             participant = FederatedParticipant(
@@ -696,13 +655,12 @@ class SdmSqlStrategy:
                     activation_reader=model.activation_reader,
                 ),
             )
-            return participant, scope, proofs[code]
+            return participant, scope
 
         resolver = ParticipantResolver(
             primary=primary,
             primary_record=records[primary_code],
             primary_scope=scopes[primary_code],
-            primary_proof=proofs[primary_code],
             companions=self._federation.companions,
             record_of=trust.verify_participant,
             bind=bind,
@@ -981,10 +939,9 @@ class SqlServeConfig:
     single-model serve. ``query_auth_mode`` selects the outbound query
     credential kind (EP7.3): ``bearer`` keeps the legacy compat entry, and
     ``api_key`` resolves an ``X-API-Key`` per request — never via the bearer
-    field. ``execution_backend`` names the ExecutionBackend the deployment
-    binds at startup (EP13.1): ``sdm`` (the default) submits whole approved
-    plans to the configured SQL service, ``datafusion`` computes over the
-    rowset API, and anything else refuses the start.
+    field. SQL executes only through the approved SDM service (VS-SDM-014):
+    ``sqlQueryPath`` must name that submission path, and the retired
+    ``executionBackend`` field refuses the start with a migration pointer.
     ``subject_scope_path`` and ``credential_scope_path`` name the two
     independent scope evidence stores (EP8.1); either without the other
     refuses at startup, both absent keeps the serve startable while every
@@ -1006,7 +963,6 @@ class SqlServeConfig:
     snapshot_basis: str
     federation_models: tuple[str, ...] = ()
     query_auth_mode: str = BEARER_AUTH_MODE
-    execution_backend: str = SDM_BACKEND_NAME
     sql_query_path: str = ""
     subject_scope_path: str = ""
     credential_scope_path: str = ""
@@ -1050,26 +1006,30 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
         )
     if "executionBackend" in raw:
         raw_backend = raw["executionBackend"]
-        if not isinstance(raw_backend, str) or not raw_backend.strip():
+        if raw_backend == SDM_BACKEND_NAME or (
+            isinstance(raw_backend, str) and raw_backend.strip() == SDM_BACKEND_NAME
+        ):
+            # VS-SDM-014 — the explicit default stays legal for operator configs.
+            pass
+        else:
             raise SqlServeConfigError(
-                f"serve config field 'executionBackend' must be '{SDM_BACKEND_NAME}' or '{DATAFUSION_BACKEND_NAME}'"
+                "serve config field 'executionBackend' was removed by vs-sdm-014-sdm-only-execution: SQL "
+                "executes only through the approved SDM SQL service; remove the field (or set it to "
+                f"'{SDM_BACKEND_NAME}') and configure 'sqlQueryPath' — see deploy/sdm-connector/README.md "
+                "section 'SQL Serve 单入口部署与迁移'"
             )
-        execution_backend = raw_backend.strip()
-        if execution_backend not in (SDM_BACKEND_NAME, DATAFUSION_BACKEND_NAME):
-            raise SqlServeConfigError(
-                f"serve config field 'executionBackend' must be '{SDM_BACKEND_NAME}' or "
-                f"'{DATAFUSION_BACKEND_NAME}', got {raw_backend!r}"
-            )
-    else:
-        # EP13.1 — omitted means the deployment default: the approved SQL service.
-        execution_backend = SDM_BACKEND_NAME
-    sql_query_path = str(raw.get("sqlQueryPath", ""))
-    if sql_query_path and not _is_sql_path(sql_query_path.strip()):
-        raise SqlServeConfigError("serve config field 'sqlQueryPath' must be a usable path on the approved origin")
-    if execution_backend == SDM_BACKEND_NAME and not sql_query_path.strip():
+    sql_query_path = raw.get("sqlQueryPath")
+    if not isinstance(sql_query_path, str) or not sql_query_path.strip():
         raise SqlServeConfigError(
-            "serve config field 'sqlQueryPath' must name the approved SQL service path when the pushdown "
-            "backend is selected"
+            "serve config field 'sqlQueryPath' must name the approved SDM SQL service submission path"
+        )
+    sql_query_path = sql_query_path.strip()
+    if not _is_sql_path(sql_query_path):
+        raise SqlServeConfigError("serve config field 'sqlQueryPath' must be a usable path on the approved origin")
+    if _is_console_trial_path(sql_query_path) or _is_rowset_query_path(sql_query_path):
+        raise SqlServeConfigError(
+            "serve config field 'sqlQueryPath' must name the approved SQL service submission path; "
+            "console trial and published rowset addresses never take plan submissions"
         )
     subject_scope_path = str(raw.get("subjectScopePath", ""))
     if subject_scope_path and not subject_scope_path.strip():
@@ -1102,8 +1062,7 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
         snapshot_basis=snapshot.strip(),
         federation_models=tuple(federation_models),
         query_auth_mode=auth_mode,
-        execution_backend=execution_backend.strip(),
-        sql_query_path=sql_query_path.strip(),
+        sql_query_path=sql_query_path,
         subject_scope_path=subject_scope_path.strip(),
         credential_scope_path=credential_scope_path.strip(),
         release_evidence_path=release_evidence_path.strip(),
@@ -1118,6 +1077,16 @@ def _is_sql_path(sql_path: str) -> bool:
     import re
 
     return bool(re.fullmatch(r"/[A-Za-z0-9._~/-]+", sql_path)) and "//" not in sql_path
+
+
+def _is_console_trial_path(sql_path: str) -> bool:
+    """Whether the path addresses the console trial interface instead of the SQL service."""
+    return sql_path.startswith("/v1/console/views/") or sql_path.endswith("/execute-sql")
+
+
+def _is_rowset_query_path(sql_path: str) -> bool:
+    """Whether the path addresses the published rowset API instead of the SQL service."""
+    return sql_path.startswith("/api/v1/semantic/") and sql_path.endswith("/query")
 
 
 def sources_reader_from_env() -> Callable[[str, str], dict[str, Any] | None]:
@@ -1317,29 +1286,19 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
     query_credentials = select_query_credential_provider(
         config.query_auth_mode, resolver=resolver, ref=binding.query_credential_ref
     )
-    backend_factory: Callable[[], Any]
-    if config.execution_backend == SDM_BACKEND_NAME:
-        # EP13.2 — one startup-resolved backend factory: the deployment default
-        # submits whole approved plans to the configured SQL service on the
-        # approved origin, with the same EP7.3 credential provider the paged
-        # reader uses. The pairing itself is validated at config load.
-        sql_client = SdmSqlClient(
-            binding.endpoint,
-            config.sql_query_path,
-            credential_provider=query_credentials,
-        )
+    # VS-SDM-014 — one execution route: whole approved plans are submitted to
+    # the configured SQL service on the approved origin, with the EP7.3
+    # credential provider resolving the query credential per submission.
+    sql_client = SdmSqlClient(
+        binding.endpoint,
+        config.sql_query_path,
+        credential_provider=query_credentials,
+    )
 
-        def build_pushdown_backend() -> Any:
-            return SdmPushdownEngine(client=sql_client)
+    def build_pushdown_backend() -> Any:
+        return SdmPushdownEngine(client=sql_client)
 
-        backend_factory = build_pushdown_backend
-    else:
-        try:
-            backend_factory = resolve_execution_backend_factory(config.execution_backend)
-        except ValueError as error:
-            raise SqlServeConfigError(
-                f"serve config field 'executionBackend' names no registered backend: {error}"
-            ) from None
+    backend_factory: Callable[[], Any] = build_pushdown_backend
     # EP8.1 — the two scope evidence stores are independent sources; both or
     # neither. A half-configured deployment would refuse every query at
     # resolution time, so the misconfiguration surfaces at startup instead.
@@ -1370,12 +1329,9 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         binding=binding,
         manifest_entry=entry,
         protocol_reader=runtime_contracts.protocol_reader(config.model_code),
-        credential_resolver=resolver,
         snapshot_basis=config.snapshot_basis,
-        page_reader_factory=QueryClientFactory(endpoint=binding.endpoint, provider=query_credentials),
         probe_factory=_admission_probe_factory(validator, identity_provider_factory, requested_clients),
         activation_reader=read_active_release,
-        query_credential_provider=query_credentials,
         backend_factory=backend_factory,
         scope_resolver=scope_resolver,
         federation=(
