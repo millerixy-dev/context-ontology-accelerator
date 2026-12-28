@@ -108,7 +108,7 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 | [vs-console-induce-prefix-reuse](../../openspec/changes/archive/2026-12-26-vs-console-induce-prefix-reuse/) | 已归档 | **独立交付**；关联 Namespace 设置及本体归纳、受理，不归入 VS-CONSOLE-02。 |
 | [vs-console-serve-mcp-page](../../openspec/changes/archive/2026-12-26-vs-console-serve-mcp-page/) | 已归档 | **独立控制台 change**；关联 MCP 页面入口和配置提示，不等同 VS-MCP-01 的发现能力或 MCP 运行时就绪。 |
 | [vs-native-mcp-extension-compatibility](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/) | 已归档 | **跨切片支撑**；通用 MCP 分派扩展，是 VS-SDM-05 的前置能力。 |
-| [vs-sdm-envelope-adaptation](../../openspec/changes/vs-sdm-envelope-adaptation/) | 活动 | **VS-SDM-09 的关联阻塞修复 change**；SDM 元数据适配解除真实验收的部分阻塞，也影响 VS-SDM-10。适配与真实模型验收分别记录；查询成功页契约问题不由本项解决。 |
+| [vs-sdm-envelope-adaptation](../../openspec/changes/archive/2026-12-28-vs-sdm-envelope-adaptation/) | 已归档（2026-12-28） | **VS-SDM-09 的关联阻塞修复 change**；SDM 元数据适配解除真实验收的部分阻塞，也影响 VS-SDM-10。适配与真实模型验收分别记录；查询成功页契约问题不由本项解决。 |
 | [vs-semantic-model-sql-view](../../openspec/changes/vs-semantic-model-sql-view/) | 活动 | **总体 change（Epic）**；覆盖 SDM-07–13 及 014 的实施安排及 SDM-09/10 验收，见其设计和任务索引，不作为各切片的实施 change。 |
 
 ## 原生本体发布与单实例 Fuseki

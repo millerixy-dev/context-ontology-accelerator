@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　vs-sdm-09 真实验收记录与凭据到位（见 [design.md](design.md#context)）。合入后从 [vs-sdm-09 任务 2.2](../vs-sdm-09-real-model-acceptance/tasks.md) 恢复实施，SDM-10 依赖其真实单模型验收。
+**实施依赖**　vs-sdm-09 真实验收记录与凭据到位（见 [design.md](design.md#context)）。合入后从 [vs-sdm-09 任务 2.2](../../vs-sdm-09-real-model-acceptance/tasks.md) 恢复实施，SDM-10 依赖其真实单模型验收。
 
 ## 1. 线上形状探测与映射表
 
@@ -19,4 +19,4 @@
 
 ## Workflow follow-up
 
-- 合入后按 [vs-sdm-09 验收记录](../vs-sdm-09-real-model-acceptance/acceptance.md) 从任务 2.2 起继续（目录回读、键证据、原生审核、归纳部署、激活、闭环 serve、3.2/4.1/4.2/4.3），全部完成后归档并同步 `sdm-tier2-mcp` 主规格；本变更随 vs-sdm-09 收口时归档。
+- 合入后按 [vs-sdm-09 验收记录](../../vs-sdm-09-real-model-acceptance/acceptance.md) 从任务 2.2 起继续（目录回读、键证据、原生审核、归纳部署、激活、闭环 serve、3.2/4.1/4.2/4.3），全部完成后归档并同步 `sdm-tier2-mcp` 主规格；本变更随 vs-sdm-09 收口时归档。
