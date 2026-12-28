@@ -2,14 +2,14 @@
 
 ## Why
 
-VS-SDM-014 把执行入口统一到 SDM 正式 SQL API，其连接器实现按当时推定的夹具契约锁定：提交体 `{statement, participants, maxRows}`，响应要求 `columns + columnTypes + rows（对象行）+ hasMore + participants 回显`。2026-12-28 对真实服务定位并实测了正式 SQL API `POST /v1/sql/query`（证据见 vs-sdm-09 的 upstream-feedback「2026-12-28 补充」）：请求体为 `{sql}` 或 `{model}` 二选一；响应仅回显 `columns/rows（数组行）/row_count/sql/semantic_sql/mode/timings/query_id`，无 `columnTypes`、无 `hasMore`、无 `participants` 回显；服务端追加硬性 `LIMIT 500` 且语句自带 LIMIT 被覆盖。按既有信封校验，连接器对真实服务整体 fail-closed 拒绝（`sql-result-columns`/`sql-result-types`/`sql-result-end`/`sql-result-echo`），这使 vs-sdm-09 任务 2.2 的闭环真实 Serve 交付及其后的 3.2、4.1–4.3 全部硬阻塞，SDM-10 依赖 09 的真实单模型验收记录。用户已确认推进路径：先适配解除阻塞，同时把上游确认项作为并行跟进登记（不作为本变更的前置依赖）。
+VS-SDM-014 把执行入口统一到 SDM 正式 SQL API，其连接器实现按当时推定的夹具契约锁定：提交体 `{statement, participants, maxRows}`，响应要求 `columns + columnTypes + rows（对象行）+ hasMore + participants 回显`。2026-12-28 对真实服务定位并实测了正式 SQL API `POST /v1/sql/query`（证据见 vs-sdm-09 的 upstream-feedback「2026-12-28 补充」）：请求体为 `{sql}` 或 `{model}` 二选一；响应仅回显 `columns/rows（数组行）/row_count/sql/semantic_sql/mode/timings/query_id`，无 `columnTypes`、无 `hasMore`、无 `participants` 回显；服务端追加硬性 `LIMIT 500` 且语句自带 LIMIT 被覆盖。按既有信封校验，连接器对真实服务整体 fail-closed 拒绝（`sql-result-columns`/`sql-result-end`/`sql-result-echo`），这使 vs-sdm-09 任务 2.2 的闭环真实 Serve 交付及其后的 3.2、4.1–4.3 全部硬阻塞，SDM-10 依赖 09 的真实单模型验收记录。用户已确认推进路径：先适配解除阻塞，同时把上游确认项作为并行跟进登记（不作为本变更的前置依赖）。
 
 ## What Changes
 
 - 自托管 SDM 连接器（`deploy/sdm-connector`）的 SQL 下推执行路径适配真实 `POST /v1/sql/query` 契约：
   - 提交体改为 `{"sql": <获准语句>}` 单键（SQL 模式），不再发送 `participants`/`maxRows`；语句经既有编译目标渲染管线产出，寻址保持获准逻辑表名，提交渲染时把逻辑表名改写为获准发布编码（当前两模型两者相同，改写为幂等兜底），改写后仍走既有 `_verify_target` 全量复核。
   - 结果信封校验适配真实响应：`columns`（有序唯一列名）+ `rows`（数组形式，按列序严格归一化为对象行）+ `row_count`（与行数一致性核对）；列集合仍必须等于获准计划投影（既有 `expected_columns` 检查保留）；`semantic_sql`/`mode` 仅记录，不作为验收门。
-  - `columnTypes` 不取自响应：从审批冻结的发现清单（有序公开列及其声明类型）取，随 `ApprovedPlan` 冻结；响应列与清单类型键集不一致时整体拒绝。
+  - `columnTypes` 不取自响应：从审批冻结的发现清单（有序公开列及其声明类型）取，随 `ApprovedPlan` 冻结。清单已声明的结果列按声明类型交付；获准语句自身派生的清单外投影（聚合别名等）不虚构已审核类型（实施期 DP-5 修订：严格键集一致会拒绝计数与分组查询）；结果列集合必须等于获准计划投影，不一致整体拒绝。
   - 结果边界 fail-closed 语义替代 `hasMore`：`row_count` 达到服务硬上限（500）时无法区分完整与截断，整体拒绝；`row_count > 计划上限` 时仅交付计划上限行并标记 `truncated=true`（行数证据可证明存在更多行）；`row_count < 计划上限` 且语句自带的 LIMIT 大于行数（或无 LIMIT）时判定完整；语句自带 LIMIT 恰好等于行数时同样不可判定，整体拒绝。
   - 参与者绑定回显缺失的替代门：绑定与版本漂移在提交前由既有实时协议核对（`_check_live_protocol`）把关；响应无回显导致提交瞬间到服务执行瞬间存在模型改版的残余窗口，按记录如实登记为缩水保证，不虚构绑定证据。
 - 明确不在本变更范围：模型行集 API（`/api/v1/semantic/{code}/query`）的成功页漂移（继续 fail-closed，仅服务于键证据读取的既有路径）；上游三项确认（SQL 模式绑定回显、截断标志或等价完成性判定依据、服务上限可配置）已登记在 vs-sdm-09 的 upstream-feedback，等待上游答复后再升级保证，不阻塞本变更。

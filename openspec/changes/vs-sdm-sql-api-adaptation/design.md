@@ -23,7 +23,8 @@
   3. `row_count < plan.max_rows` 且（语句无 LIMIT 或 LIMIT > row_count）→ 完整交付，`truncated=false`；
   4. 语句自带 LIMIT 恰好等于 `row_count` → 拒绝（`sql-result-end`）：LIMIT 自身可能截断，不可判定。
   否决「row_count==max_rows 视为完整」：与 014 的可证明截断语义冲突；调用方可提高计划上限或显式加 LIMIT 后重试。
-- **DP-5　列类型来源**　响应无 `columnTypes`，类型取自审批冻结的发现清单（版本清单的有序公开列及声明类型），随 `ApprovedPlan.approved_column_types` 冻结；响应列名与清单类型键集不一致时拒绝（`sql-result-types`）。禁止从响应值推断类型或用自托管默认类型冒充已审核类型。
+- **DP-5　列类型来源**　响应无 `columnTypes`，类型取自审批冻结的发现清单（版本清单的有序公开列及声明类型），随 `ApprovedPlan.approved_column_types` 冻结。清单已声明的结果列按声明类型交付；获准语句自身派生的清单外列（聚合别名等，如 `row_cnt`）从清单取不到已审核类型，按「不虚构」原则交付行值但不声明类型；禁止从响应值推断类型或用自托管默认类型冒充已审核类型。结果列集合必须与获准计划投影一致，不一致整体拒绝（`sql-result-columns`）。
+  - **DP-5 修订（实施期）**　初稿曾定「响应列名与清单类型键集不一致即拒绝（`sql-result-types`）」。实施时发现该规则会拒绝一切聚合与分组查询（别名 `row_cnt`/`material_count` 不是清单列），与同规格「跨页计数」「关联计划」场景冲突。故改为上述「声明列引用类型、派生列不声明类型、列集合对齐获准投影」规则；拒绝语义并入列集合校验，不再保留独立的 `sql-result-types` 拒绝码。
 - **DP-6　数组行归一化**　在信封校验内按列序把数组行无损映射为对象行；长度≠列数即拒绝（`sql-result-rows`），仅此一条固定映射规则，不做位置猜测或类型转换。
 - **DP-7　其余响应字段**　`semantic_sql`/`mode`/`timings`/`query_id` 仅留审计记录，不作为验收门（`mode != "semantic"` 不拒绝：服务端语义未承诺该字段稳定）；`row_count` 必须为整数且等于归一化后行数，否则拒绝（`sql-result-rows`）。
 
