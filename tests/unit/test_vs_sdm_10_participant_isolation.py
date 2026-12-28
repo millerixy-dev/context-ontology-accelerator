@@ -35,7 +35,6 @@ from vs_sdm_04_harness import (
     sql_envelope,
 )
 from vs_sdm_05_harness import (
-    DETAIL_TYPES,
     SERVE_ORIGIN,
     SERVE_PORT,
     SNAPSHOT_BASIS,
@@ -62,7 +61,6 @@ from vs_sdm_06_harness import (
     build_companion_entry,
     companion_protocol,
     federation_stack,
-    join_participants,
     respond_join_inner,
 )
 from vs_sdm_07_harness import (
@@ -100,7 +98,6 @@ JOIN_UNQUALIFIED_ON_SQL = (
 FOREIGN_CODE = "S00000Z"
 
 DETAIL_GRANT = ("id", "materials_id", "materials_name", "copy_cnt", "material_necessity")
-NAMED_PARTICIPANTS = [{"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS}]
 SOURCES_TABLE = "test-sdm-10-isolation"
 
 
@@ -190,8 +187,8 @@ def submissions(stack: Any) -> list[dict[str, Any] | None]:
 
 
 def respond_detail(stack: Any) -> None:
-    """The canned single-model detail answer with the primary's binding echoed."""
-    stack.service.respond_default(200, sql_envelope(DETAIL_COLUMNS, canned_detail(2), types=DETAIL_TYPES))
+    """The canned single-model detail answer."""
+    stack.service.respond_default(200, sql_envelope(DETAIL_COLUMNS, canned_detail(2)))
 
 
 def verified_codes(trust: FederationTrust) -> list[str]:
@@ -218,9 +215,9 @@ class TestUnreadyCompanionIsolation:
         assert body["result"]["resultRows"]  # A's rows are delivered
         submitted = submissions(stack)
         assert len(submitted) == 1  # one whole-plan SQL submission for A
-        assert submitted[0] is not None and submitted[0]["participants"] == [
-            {"code": "S00017H", "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS}
-        ]  # the binding echo names A only
+        assert submitted[0] is not None and set(submitted[0]) == {"sql"}
+        # the single sql body names A only, by its published code
+        assert "S00017H" in submitted[0]["sql"] and COMPANION_CODE not in submitted[0]["sql"]
         assert loopback.business_requests() == []  # the model rowset path saw nothing
         assert COMPANION_CODE not in codes  # B's readiness was never consulted
         loopback.close()
@@ -264,13 +261,13 @@ class TestUnreadyCompanionIsolation:
         assert body["result"]["resultRows"]
         submitted = submissions(stack)
         assert len(submitted) == 1 and submitted[0] is not None
-        assert [binding["code"] for binding in submitted[0]["participants"]] == ["S00017H"]
+        assert set(submitted[0]) == {"sql"} and "S00017H" in submitted[0]["sql"]
         assert loopback.business_requests() == []
         loopback.close()
 
 
 class TestWholePlanSubmission:
-    """任务 1.2 / VS-SDM-014：联合计划恰有一次提交，参与者回显必须与提交体一致。"""
+    """任务 1.2 / VS-SDM-014：联合计划恰有一次提交，提交体单键呈现全部获准参与者。"""
 
     async def test_the_join_is_one_submission_naming_exactly_the_bound_participants(self, tmp_path) -> None:
         loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
@@ -279,52 +276,27 @@ class TestWholePlanSubmission:
         assert len(body["result"]["resultRows"]) == 2
         submitted = submissions(stack)
         assert len(submitted) == 1  # no per-participant read: the whole plan went out once
-        assert submitted[0] is not None and submitted[0]["participants"] == join_participants()
-        assert COMPANION_CODE in submitted[0]["statement"] and "S00017H" in submitted[0]["statement"]
-        assert submitted[0]["maxRows"] > 0
+        assert submitted[0] is not None and set(submitted[0]) == {"sql"}
+        assert COMPANION_CODE in submitted[0]["sql"] and "S00017H" in submitted[0]["sql"]
         assert len(loopback.sql_requests()) == 1
         assert loopback.business_requests() == []  # the model rowset path saw nothing on either side
         loopback.close()
 
-    @pytest.mark.parametrize(
-        ("drift",),
-        [
-            pytest.param("missing", id="missing participant"),
-            pytest.param("extra", id="extra participant"),
-            pytest.param("foreign", id="foreign participant"),
-        ],
-    )
-    async def test_a_participant_echo_that_differs_from_the_submission_fails_before_delivery(
-        self, tmp_path, drift: str
-    ) -> None:
-        """回显与提交体不一致（缺一方、多一方或换成其他模型）整单失败，零交付。"""
+    async def test_unknown_echo_fields_carry_no_verification_weight(self, tmp_path) -> None:
+        """真实契约无参与者回显：缺、多或换成其他模型的回显字段都不是交付证据，
+        交付只依赖提交前逐模型实时协议核对。"""
         loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
-        echo = join_participants()
-        if drift == "missing":
-            echo = echo[:1]
-        elif drift == "extra":
-            echo = [*echo, {"code": FOREIGN_CODE, "publishedVersion": "v9", "snapshot": SNAPSHOT_BASIS}]
-        else:
-            echo[1]["code"] = FOREIGN_CODE
-        stack.service.respond_default(
-            200,
-            sql_envelope(
-                ("id", "materials_id", "materials_name"),
-                [{"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"}],
-                participants=echo,
-            ),
+        payload = sql_envelope(
+            ("id", "materials_id", "materials_name"),
+            [{"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"}],
         )
-        body = refusal_body(await post_invoke(stack, sql_payload()))
-        assert body["statusCode"] == 502
-        assert body["error"] == "DataSourceUnavailableError"
-        assert "result" not in body  # zero delivery
-        # a failing plan is retried once; what must hold is that every submission
-        # named the approved pair and nothing was read from the model rowset path
-        assert submissions(stack) and all(
-            request and request["participants"] == join_participants() for request in submissions(stack)
-        )
+        # every echo shape the old contract demanded — foreign, extra, partial — is inert
+        payload["participants"] = [{"code": FOREIGN_CODE, "publishedVersion": "v9", "snapshot": SNAPSHOT_BASIS}]
+        stack.service.respond_default(200, payload)
+        body = serve_body(await post_invoke(stack, sql_payload()))
+        assert len(body["result"]["resultRows"]) == 1
+        assert submissions(stack) and all(request and set(request) == {"sql"} for request in submissions(stack))
         assert loopback.business_requests() == []
-        assert stage_outcomes(stack) == [("error", "dispatch")]
         loopback.close()
 
 
@@ -401,9 +373,9 @@ class TestPlanParticipantResolution:
         respond_join_inner(stack.service)
         serve_body(await post_invoke(stack, sql_payload()))
         submitted = submissions(stack)
-        assert len(submitted) == 1 and submitted[0] is not None
-        assert [binding["code"] for binding in submitted[0]["participants"]] == ["S00017H", COMPANION_CODE]
-        assert FOREIGN_CODE not in submitted[0]["statement"]
+        assert len(submitted) == 1 and submitted[0] is not None and set(submitted[0]) == {"sql"}
+        assert "S00017H" in submitted[0]["sql"] and COMPANION_CODE in submitted[0]["sql"]
+        assert FOREIGN_CODE not in submitted[0]["sql"]
         loopback.close()
 
 
@@ -456,9 +428,7 @@ class TestRealFactoryReplay:
             route_console_for={NAMED_VIEW_ID: named_protocol_doc(), COMPANION_CODE: companion_protocol()},
         )
         service = SqlFixtureService()
-        service.respond_default(
-            200, sql_envelope(DETAIL_COLUMNS, canned_detail(2), types=DETAIL_TYPES, participants=NAMED_PARTICIPANTS)
-        )
+        service.respond_default(200, sql_envelope(DETAIL_COLUMNS, canned_detail(2)))
         # the recording server registers a request handler, not the service object
         server.attach_sql_service(service.handle)
         try:
@@ -478,7 +448,7 @@ class TestRealFactoryReplay:
                 assert body["result"]["resultRows"]
                 submitted = server.sql_requests()
                 assert len(submitted) == 1  # one SQL submission carried the detail
-                assert submitted[0]["body"]["participants"] == NAMED_PARTICIPANTS
+                assert submitted[0]["body"]["sql"] and COMPANION_CODE not in submitted[0]["body"]["sql"]
                 assert server.business_requests() == []  # the model rowset path saw nothing
                 assert server.business_requests(NAMED_QUERY_PATH) == []
                 strategy._sql_generator = StubSqlWriter(JOIN_INNER_SQL)

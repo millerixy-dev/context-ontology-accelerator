@@ -24,7 +24,6 @@ from vs_sdm_04_harness import (
     sql_envelope,
 )
 from vs_sdm_05_harness import (
-    SNAPSHOT_BASIS,
     RecordingContext,
     ServeBackedClient,
     StubSqlWriter,
@@ -101,15 +100,14 @@ class TestFailureIsolationAndMcp:
         assert "result" not in body
         loopback.close()
 
-    async def test_open_ended_envelope_refuses_the_result_boundary(self, tmp_path) -> None:
-        """结果边界：hasMore 携带的行数不是 N+1 证据时整单失败（014 服务结果边界）。"""
+    async def test_service_cap_boundary_refuses_the_result(self, tmp_path) -> None:
+        """结果边界：row_count 恰为服务硬上限（500）时无法区分完整与截断，整单失败。"""
         loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
         stack.service.respond_default(
             200,
             sql_envelope(
                 ("id", "materials_id", "materials_name"),
-                [{"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"}],
-                has_more=True,
+                [{"id": n, "materials_id": "M-0001", "materials_name": "螺栓"} for n in range(1, 501)],
             ),
         )
         body = refusal_body(await post_invoke(stack, sql_payload()))
@@ -132,16 +130,15 @@ class TestFailureIsolationAndMcp:
         assert "result" not in body
         loopback.close()
 
-    async def test_submission_carries_one_binding_per_participant(self, tmp_path) -> None:
+    async def test_submission_addresses_both_participants_by_published_code(self, tmp_path) -> None:
         loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
         respond_join_inner(stack.service)
         serve_body(await post_invoke(stack, sql_payload()))
         first = submissions(stack)[0]
         assert first is not None
-        assert first["participants"] == [
-            {"code": "S00017H", "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS},
-            {"code": COMPANION_CODE, "publishedVersion": "v1", "snapshot": SNAPSHOT_BASIS},
-        ]
+        assert set(first) == {"sql"}  # one key; the real contract carries no participant list
+        assert "S00017H" in first["sql"] and COMPANION_CODE in first["sql"]
+        assert "item_material_requirement" not in first["sql"]
         assert loopback.business_requests() == []
         loopback.close()
 

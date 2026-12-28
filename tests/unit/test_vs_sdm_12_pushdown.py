@@ -57,13 +57,7 @@ from vs_sdm_05_harness import (
     serve_body,
     sql_payload,
 )
-from vs_sdm_06_harness import (
-    COMPANION_CODE,
-    COMPANION_TABLE,
-    FederationServeStack,
-    FederationTrust,
-    join_participants,
-)
+from vs_sdm_06_harness import COMPANION_CODE, COMPANION_TABLE, FederationServeStack, FederationTrust
 from sdm_connector.credentials import CredentialResolutionError
 from sdm_connector.execution_backend import LogicalPlan
 from sdm_connector.query_executor import (
@@ -78,7 +72,6 @@ from sdm_connector.sql_serve import SqlServeConfigError, load_sql_serve_config
 pytestmark = pytest.mark.unit
 
 PRIMARY_TABLE = TABLE
-PRIMARY_VERSION = "v3"
 COUNT_SQL = f"SELECT COUNT(materials_name) AS row_cnt FROM {DATABASE}.{TABLE}"
 NESTED_SQL = (
     f"SELECT materials_type, COUNT(*) AS material_count, SUM(copy_cnt) AS copy_total FROM {DATABASE}.{TABLE} "
@@ -86,8 +79,6 @@ NESTED_SQL = (
 )
 LIMITED_SQL = f"SELECT materials_name FROM {DATABASE}.{TABLE} ORDER BY id LIMIT 10"
 DESC_SQL = f"SELECT materials_name FROM {DATABASE}.{TABLE} ORDER BY copy_cnt DESC"
-
-PRIMARY_BINDING = {"code": CODE, "publishedVersion": PRIMARY_VERSION, "snapshot": SNAPSHOT_BASIS}
 
 
 def make_pushdown_client(server: QueryFixtureServer, *, mode: str = "bearer") -> SdmSqlClient:
@@ -121,25 +112,21 @@ class TestSqlClientSubmission:
     def test_a_submission_posts_the_whole_plan_with_bindings(self) -> None:
         server = QueryFixtureServer()
         service = SqlFixtureService()
-        service.respond_default(200, sql_envelope(("row_cnt",), [{"row_cnt": 501}], types={"row_cnt": "Int64"}))
+        service.respond_default(200, sql_envelope(("row_cnt",), [{"row_cnt": 501}]))
         service.attach(server)
         client = make_pushdown_client(server)
         try:
             payload = client.submit(
                 f"SELECT COUNT(*) FROM {CODE}",
-                (PRIMARY_BINDING,),
-                max_rows=501,
                 timeout=5.0,
             )
         finally:
             server.close()
-        assert payload["rows"] == [{"row_cnt": 501}]
+        assert payload["rows"] == [[501]]
         assert len(service.requests) == 1  # exactly one whole-plan submission
         body = service.requests[0]
         assert body is not None
-        assert body["statement"] == f"SELECT COUNT(*) FROM {CODE}"
-        assert body["maxRows"] == 501
-        assert body["participants"] == [PRIMARY_BINDING]
+        assert body == {"sql": f"SELECT COUNT(*) FROM {CODE}"}  # the real API's single sql body
         assert server.served_paths()[0]["path"] == SQL_PATH  # the formal SQL path, never the rowset
         assert server.served_paths()[0]["authorization"] == QUERY_BEARER
 
@@ -150,10 +137,10 @@ class TestSqlClientSubmission:
         service.attach(server)
         client = make_pushdown_client(server, mode="api_key")
         try:
-            payload = client.submit("SELECT 1", (), max_rows=10, timeout=5.0)
+            payload = client.submit("SELECT 1", timeout=5.0)
         finally:
             server.close()
-        assert payload["rows"] == [{"row_cnt": 1}]
+        assert payload["rows"] == [[1]]
         record = server.served_paths()[0]
         assert record["x_api_key"] == QUERY_VALUE
         assert record["authorization"] == ""  # an API key never rides the bearer field
@@ -168,7 +155,7 @@ class TestSqlClientSubmission:
         statement = f"SELECT COUNT(*) FROM {CODE}"
         try:
             with pytest.raises(SdmExecutionFailed) as failed:
-                client.submit(statement, (), max_rows=10, timeout=5.0)
+                client.submit(statement, timeout=5.0)
         finally:
             server.close()
         assert failed.value.reason == ("sql-service-refused" if status in (401, 403) else "sql-service-unavailable")
@@ -184,7 +171,7 @@ class TestSqlClientSubmission:
         client = make_pushdown_client(server)
         try:
             with pytest.raises(SdmExecutionFailed) as failed:
-                client.submit("SELECT 1", (), max_rows=10, timeout=5.0)
+                client.submit("SELECT 1", timeout=5.0)
         finally:
             server.close()
         assert failed.value.reason == "sql-service-unavailable"
@@ -205,7 +192,7 @@ class TestSqlClientSubmission:
         client = SdmSqlClient(server.endpoint, SQL_PATH, credential_provider=MissingProvider())  # type: ignore[arg-type]
         try:
             with pytest.raises(SdmExecutionFailed) as failed:
-                client.submit("SELECT 1", (), max_rows=10, timeout=5.0)
+                client.submit("SELECT 1", timeout=5.0)
         finally:
             server.close()
         assert failed.value.reason == "query-credential-unavailable"
@@ -221,7 +208,7 @@ class TestSqlClientSubmission:
         client = make_pushdown_client(server)
         try:
             with pytest.raises(SdmExecutionFailed) as failed:
-                client.submit("SELECT 1", (), max_rows=10, timeout=0.2)
+                client.submit("SELECT 1", timeout=0.2)
         finally:
             server.close()
         assert failed.value.reason == "sql-service-unavailable"
@@ -319,7 +306,7 @@ class TestPushdownDelivery:
     async def test_count_over_501_rows_arrives_in_one_sql_request(self, tmp_path: Any) -> None:
         server = fixture_server(rows=501)
         service = SqlFixtureService()
-        service.respond_default(200, sql_envelope(("row_cnt",), [{"row_cnt": 501}], types={"row_cnt": "Int64"}))
+        service.respond_default(200, sql_envelope(("row_cnt",), [{"row_cnt": 501}]))
         service.attach(server)
         trust = TrustState(tmp_path, server.endpoint)
         activated(trust)
@@ -335,8 +322,7 @@ class TestPushdownDelivery:
         assert len(service.requests) == 1
         submitted = service.requests[0]
         assert submitted is not None
-        assert submitted["statement"] == f"SELECT COUNT(materials_name) AS row_cnt FROM {CODE}"  # bare code, no catalog
-        assert submitted["maxRows"] == 10001  # the serve's 10000-row ceiling plus one: the N+1 evidence
+        assert submitted == {"sql": f"SELECT COUNT(materials_name) AS row_cnt FROM {CODE}"}  # the single-key body
 
     async def test_grouping_and_nested_aggregates_stay_one_submission(self, tmp_path: Any) -> None:
         server = fixture_server(rows=501)
@@ -349,7 +335,6 @@ class TestPushdownDelivery:
                     {"materials_type": "A", "material_count": 500, "copy_total": 1000},
                     {"materials_type": "B", "material_count": 1, "copy_total": 2},
                 ],
-                types={"materials_type": "Utf8", "material_count": "Int64", "copy_total": "Int64"},
             ),
         )
         service.attach(server)
@@ -377,7 +362,7 @@ class TestPushdownDelivery:
             ),
         )
         service = stack.service
-        service.respond_default(200, sql_envelope(("id",), [{"id": 1}, {"id": 2}], participants=join_participants()))
+        service.respond_default(200, sql_envelope(("id",), [{"id": 1}, {"id": 2}]))
         try:
             body = serve_body(await post_invoke(stack, sql_payload()))
         finally:
@@ -387,13 +372,13 @@ class TestPushdownDelivery:
         assert len(service.requests) == 1
         submitted = service.requests[0]
         assert submitted is not None
-        assert {entry["code"] for entry in submitted["participants"]} == {CODE, COMPANION_CODE}
-        assert CODE in submitted["statement"] and COMPANION_CODE in submitted["statement"]
-        assert PRIMARY_TABLE not in submitted["statement"] and COMPANION_TABLE not in submitted["statement"]
+        assert set(submitted) == {"sql"}  # one key; no participant echo exists on the real contract
+        assert CODE in submitted["sql"] and COMPANION_CODE in submitted["sql"]
+        assert PRIMARY_TABLE not in submitted["sql"] and COMPANION_TABLE not in submitted["sql"]
 
 
 class TestResultEnvelope:
-    """任务 2.2 — 空集、缺列、错版、类型与行宽漂移、用户 LIMIT、N 与 N+1 边界。"""
+    """任务 2.2 — 空集、派生列类型、列集与行宽漂移、row_count 一致性、LIMIT 与边界矩阵。"""
 
     async def _execute(
         self,
@@ -411,29 +396,35 @@ class TestResultEnvelope:
     async def test_an_empty_set_still_carries_the_declared_types(self) -> None:
         server = QueryFixtureServer()
         service = SqlFixtureService()
-        service.respond_default(
-            200,
-            sql_envelope(
-                ("materials_name", "copy_cnt", "material_necessity"),
-                [],
-                types={"materials_name": "Utf8", "copy_cnt": "Int64", "material_necessity": "Boolean"},
-            ),
-        )
+        service.respond_default(200, sql_envelope(("materials_name", "copy_cnt", "material_necessity"), []))
         service.attach(server)
         result = await self._execute(server)
         assert result.row_count == 0
         assert result.truncated is False
-        assert result.column_types == {"materials_name": "Utf8", "copy_cnt": "Int64", "material_necessity": "Boolean"}
+        assert result.column_types == {
+            "materials_name": "VARCHAR",
+            "copy_cnt": "BIGINT",
+            "material_necessity": "BOOLEAN",
+        }
         assert len(service.requests) == 1  # the empty answer still cost one submission
 
-    async def test_a_missing_column_type_refuses_the_whole_result(self) -> None:
+    async def test_an_aggregate_alias_is_delivered_without_a_fabricated_type(self) -> None:
+        """The alias is the approved statement's own derived column: no manifest
+        type exists, so none is claimed — the declared columns stay typed."""
         server = QueryFixtureServer()
         service = SqlFixtureService()
-        service.respond_default(200, sql_envelope(("materials_name", "copy_cnt"), [], types={"materials_name": "Utf8"}))
+        service.respond_default(
+            200,
+            sql_envelope(("materials_type", "material_count"), [{"materials_type": "A", "material_count": 500}]),
+        )
         service.attach(server)
-        with pytest.raises(SdmExecutionFailed) as failed:
-            await self._execute(server)
-        assert failed.value.reason == "sql-result-types"
+        aggregate = (
+            f"SELECT materials_type, COUNT(*) AS material_count FROM {DATABASE}.{TABLE} "
+            "GROUP BY materials_type ORDER BY materials_type"
+        )
+        result = await self._execute(server, statement=aggregate)
+        assert result.row_count == 1
+        assert result.column_types == {"materials_type": "VARCHAR"}  # no fabricated "material_count" type
 
     async def test_unusable_or_duplicate_columns_refuse_the_whole_result(self) -> None:
         server = QueryFixtureServer()
@@ -448,7 +439,7 @@ class TestResultEnvelope:
         assert len(service.requests) == 1  # one submission, then the whole result was dropped
 
     async def test_columns_outside_or_reordered_against_the_plan_refuse_the_whole_result(self) -> None:
-        """列与声明不一致：缺列、多列或重排的结果整单丢弃（014 真实响应与声明不一致）。"""
+        """列与声明不一致：缺列、多列或重排的结果整单丢弃（真实响应与声明不一致）。"""
         for columns in (
             ("copy_cnt", "materials_name", "material_necessity"),
             ("materials_name", "copy_cnt"),
@@ -467,51 +458,60 @@ class TestResultEnvelope:
     async def test_a_row_width_drift_refuses_the_whole_result(self) -> None:
         server = QueryFixtureServer()
         service = SqlFixtureService()
-        service.respond_default(200, sql_envelope(("materials_name", "copy_cnt"), [{"materials_name": "材料-0001"}]))
+        # a raw array row shorter than the declared columns — position is never guessed
+        service.respond_default(
+            200, sql_envelope(("materials_name", "copy_cnt", "material_necessity"), [["材料-0001"]])
+        )
         service.attach(server)
         with pytest.raises(SdmExecutionFailed) as failed:
             await self._execute(server)
         assert failed.value.reason == "sql-result-rows"
 
-    async def test_a_drifted_participant_echo_refuses_the_whole_result(self) -> None:
+    async def test_unknown_echo_fields_carry_no_verification_weight(self) -> None:
+        """The real contract has no participant echo: stale echo-shaped fields are
+        ignored, not evidence — drift is gated by the pre-submission protocol check."""
+        server = QueryFixtureServer()
+        service = SqlFixtureService()
+        payload = sql_envelope(
+            ("materials_name", "copy_cnt", "material_necessity"),
+            [{"materials_name": "材料-0001", "copy_cnt": 1, "material_necessity": True}],
+        )
+        payload["participants"] = [{"code": CODE, "publishedVersion": "v1", "snapshot": "batch-other"}]
+        payload["model_version"] = "v1"
+        payload["definition_checksum"] = "stale"
+        service.respond_default(200, payload)
+        service.attach(server)
+        result = await self._execute(server)
+        assert result.row_count == 1  # delivered on the pre-submission gate alone
+        assert result.truncated is False
+
+    async def test_a_row_count_disagreement_refuses_the_whole_result(self) -> None:
         server = QueryFixtureServer()
         service = SqlFixtureService()
         service.respond_default(
             200,
-            sql_envelope(
-                ("materials_name",),
-                [{"materials_name": "材料-0001"}],
-                participants=[{"code": CODE, "publishedVersion": "v2", "snapshot": SNAPSHOT_BASIS}],
-            ),
+            sql_envelope(("materials_name",), [{"materials_name": "材料-0001"}], row_count=5),
         )
         service.attach(server)
         with pytest.raises(SdmExecutionFailed) as failed:
             await self._execute(server)
-        assert failed.value.reason == "version-drift"
+        assert failed.value.reason == "sql-result-rows"
+        assert len(service.requests) == 1
 
-    async def test_a_missing_participant_echo_refuses_the_whole_result(self) -> None:
+    async def test_a_missing_row_count_refuses_instead_of_guessing(self) -> None:
         server = QueryFixtureServer()
         service = SqlFixtureService()
         payload = sql_envelope(("materials_name",), [{"materials_name": "材料-0001"}])
-        del payload["participants"]
+        del payload["row_count"]
         service.respond_default(200, payload)
         service.attach(server)
         with pytest.raises(SdmExecutionFailed) as failed:
             await self._execute(server)
-        assert failed.value.reason == "sql-result-echo"
+        assert failed.value.reason == "sql-result-rows"
 
-    async def test_a_missing_end_flag_refuses_instead_of_guessing(self) -> None:
-        server = QueryFixtureServer()
-        service = SqlFixtureService()
-        payload = sql_envelope(("materials_name",), [{"materials_name": "材料-0001"}])
-        del payload["hasMore"]
-        service.respond_default(200, payload)
-        service.attach(server)
-        with pytest.raises(SdmExecutionFailed) as failed:
-            await self._execute(server)
-        assert failed.value.reason == "sql-result-end"
-
-    async def test_a_user_limit_is_kept_and_never_counts_as_truncation(self) -> None:
+    async def test_a_user_limit_that_may_have_truncated_refuses(self) -> None:
+        """The service's hard LIMIT overrides the statement's own LIMIT — a row count
+        landing exactly on it cannot distinguish completeness from truncation."""
         server = QueryFixtureServer()
         service = SqlFixtureService()
         service.respond_default(
@@ -519,14 +519,27 @@ class TestResultEnvelope:
             sql_envelope(("materials_name",), [{"materials_name": f"材料-{n:04d}"} for n in range(1, 11)]),
         )
         service.attach(server)
+        with pytest.raises(SdmExecutionFailed) as failed:
+            await self._execute(server, statement=LIMITED_SQL)
+        assert failed.value.reason == "sql-result-end"
+        assert len(service.requests) == 1
+
+    async def test_a_user_limit_below_the_row_count_proves_completeness(self) -> None:
+        server = QueryFixtureServer()
+        service = SqlFixtureService()
+        service.respond_default(
+            200,
+            sql_envelope(("materials_name",), [{"materials_name": f"材料-{n:04d}"} for n in range(1, 10)]),
+        )
+        service.attach(server)
         result = await self._execute(server, statement=LIMITED_SQL)
-        assert result.row_count == 10
+        assert result.row_count == 9
         assert result.truncated is False
         submitted = service.requests[0]
         assert submitted is not None
-        assert submitted["statement"].endswith("LIMIT 10")  # the statement's own LIMIT stayed
+        assert submitted["sql"].endswith("LIMIT 10")  # the statement's own LIMIT stayed in the submission
 
-    async def test_the_n_plus_one_boundary_marks_truncation(self) -> None:
+    async def test_more_rows_than_the_ceiling_mark_truncation(self) -> None:
         server = QueryFixtureServer()
         service = SqlFixtureService()
         service.respond_default(
@@ -534,48 +547,47 @@ class TestResultEnvelope:
             sql_envelope(
                 ("materials_name", "copy_cnt", "material_necessity"),
                 [{"materials_name": f"材料-{n:04d}", "copy_cnt": 2, "material_necessity": True} for n in range(1, 502)],
-                has_more=True,
             ),
         )
         service.attach(server)
         result = await self._execute(server, max_rows=500)
         assert result.row_count == 500  # capped to the final ceiling
-        assert result.truncated is True  # the N+1st row proved there was more
+        assert result.truncated is True  # the 501st row is positive evidence there was more
+        assert result.rows[-1]["materials_name"] == "材料-0500"
         submitted = service.requests[0]
         assert submitted is not None
-        assert submitted["maxRows"] == 501  # the ceiling rode as plan.max_rows + 1
+        assert set(submitted) == {"sql"}  # no ceiling parameter exists on the real contract
 
-    async def test_more_rows_than_the_ceiling_without_an_end_flag_refuses(self) -> None:
+    async def test_rows_just_over_a_small_ceiling_mark_truncation(self) -> None:
         server = QueryFixtureServer()
         service = SqlFixtureService()
         service.respond_default(
             200,
             sql_envelope(
-                ("materials_name",),
-                [{"materials_name": f"材料-{n:04d}"} for n in range(1, 5)],  # four rows against a ceiling of three
-                has_more=False,  # claims completeness yet exceeds the requested ceiling
+                ("materials_name", "copy_cnt", "material_necessity"),
+                [{"materials_name": f"材料-{n:04d}", "copy_cnt": 2, "material_necessity": True} for n in range(1, 5)],
             ),
         )
         service.attach(server)
-        with pytest.raises(SdmExecutionFailed) as failed:
-            await self._execute(server, max_rows=2)
-        assert failed.value.reason == "sql-result-end"
+        result = await self._execute(server, max_rows=2)
+        assert result.row_count == 2
+        assert result.truncated is True
 
-    async def test_an_ambiguous_service_cap_refuses_instead_of_guessing(self) -> None:
+    @pytest.mark.parametrize("max_rows", (500, 1000))
+    async def test_a_boundary_row_count_refuses_instead_of_guessing(self, max_rows: int) -> None:
+        """Exactly the service's hard cap (500) or exactly the plan's ceiling cannot
+        prove completeness — the whole result refuses either way."""
         server = QueryFixtureServer()
         service = SqlFixtureService()
         service.respond_default(
             200,
-            sql_envelope(
-                ("materials_name",),
-                [{"materials_name": f"材料-{n:04d}"} for n in range(1, 4)],
-                has_more=True,  # more rows exist, but fewer than the requested ceiling arrived
-            ),
+            sql_envelope(("materials_name",), [{"materials_name": f"材料-{n:04d}"} for n in range(1, 501)]),
         )
         service.attach(server)
         with pytest.raises(SdmExecutionFailed) as failed:
-            await self._execute(server, max_rows=500)
+            await self._execute(server, max_rows=max_rows)
         assert failed.value.reason == "sql-result-end"
+        assert len(service.requests) == 1
 
     async def test_internal_fields_are_dropped_never_forwarded(self) -> None:
         server = QueryFixtureServer()

@@ -4,9 +4,11 @@
 
 VS-SDM-014 之后同一 501 行快照夹具（前 500 行 type A、第 501 行 type B、第 10/11 行
 明细重复对）经原生 ``query`` 工具与真实 SQL Serve 交付：每个问题向正式 SQL 路径提交
-一次整体下推，答出明细重数与 A=500、B=1 的分类计数，不读取模型行集。服务 502、
+一次整体下推，答出明细重数与 A=500、B=1 的分类计数，不读取模型行集；提交体单键
+``sql``，只携带查询凭据。服务 502、
 超时、缺快照与在途撤权都以受控错误终止——无部分交付、无伪空集、无云端替代调用，
-校正重试留在同一预算与快照内。传输层（真实 /mcp 端到端）由 1.4 套件覆盖，这里核对
+校正重试留在同一预算与快照内。真实契约无参与者回显：陈旧回显字段不是交付证据。
+传输层（真实 /mcp 端到端）由 1.4 套件覆盖，这里核对
 工具层到执行器的完整交付链。
 """
 
@@ -32,7 +34,6 @@ from vs_sdm_04_harness import (
 )
 from vs_sdm_05_harness import (
     AGGREGATE_SQL,
-    SNAPSHOT_BASIS,
     RecordingContext,
     ServeBackedClient,
     ServeStack,
@@ -55,7 +56,6 @@ AGGREGATE_SUBMISSION = (
     "SELECT materials_type, COUNT(*) AS material_count FROM S00017H "
     "GROUP BY materials_type ORDER BY material_count DESC NULLS LAST, materials_type"
 )
-PARTICIPANT = {"code": "S00017H", "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS}
 
 
 @pytest.fixture()
@@ -109,7 +109,6 @@ def respond_aggregate(loopback: Any) -> None:
         sql_envelope(
             (GROUP_COLUMN, "material_count"),
             [{GROUP_COLUMN: "A", "material_count": 500}, {GROUP_COLUMN: "B", "material_count": 1}],
-            types={GROUP_COLUMN: "Utf8", "material_count": "Int64"},
         ),
     )
 
@@ -150,16 +149,15 @@ class TestAcceptanceQuestions:
             assert len(client.payloads) == 2
             for payload, entry in zip(client.payloads, audit, strict=True):
                 assert entry["correlation_id"] == payload["requestId"]
-            # 每个问题一笔提交：计划按模型编码改名、参与者回显声明快照，且只携带查询凭据
+            # 每个问题一笔提交：计划按模型编码改名，提交体单键 sql，只携带查询凭据
             submitted = submissions(loopback)
-            assert [body["statement"] if body else None for body in submitted] == [
+            assert [body["sql"] if body else None for body in submitted] == [
                 DETAIL_SUBMISSION,
                 AGGREGATE_SUBMISSION,
             ]
             for body in submitted:
                 assert body is not None
-                assert body["participants"] == [PARTICIPANT]
-                assert body["maxRows"] == 1001
+                assert set(body) == {"sql"}  # the real contract carries the statement alone
             reads = loopback.sql_requests()
             assert len(reads) == 2
             for request in reads:
@@ -188,8 +186,7 @@ class TestAcceptanceQuestions:
             submitted = submissions(loopback)
             assert len(submitted) == 1
             assert submitted[0] is not None
-            assert submitted[0]["participants"] == [PARTICIPANT]
-            assert submitted[0]["statement"] == DETAIL_SUBMISSION
+            assert submitted[0]["sql"] == DETAIL_SUBMISSION
             reads = loopback.sql_requests()
             assert len(reads) == 1 and reads[0]["authorization"] == QUERY_BEARER
             # 两次探针：首次读取前与交付前，各在同一预算内复核一次
@@ -223,10 +220,10 @@ class TestFaultMatrix:
             assert client.payloads  # forwarded once through the SQL route, no cloud fallback
             assert audit[-1]["success"] is False
             assert stage_outcomes(stack) == [("error", "dispatch")]
-            # 校正重试再提交一次，每笔都绑定声明快照；零行集读取、零其他引擎
+            # 校正重试再提交一次，每笔都是单键 sql；零行集读取、零其他引擎
             submitted = submissions(loopback)
             assert submitted
-            assert all(body["participants"] == [PARTICIPANT] for body in submitted if body)
+            assert all(body is not None and set(body) == {"sql"} for body in submitted)
             assert loopback.business_requests() == []
         finally:
             loopback.close()
@@ -251,7 +248,7 @@ class TestFaultMatrix:
             assert rows[0]["materials_name"] == "材料-0001"
             submitted = submissions(loopback)
             assert len(submitted) == 2
-            assert [body["statement"] for body in submitted if body] == [DETAIL_SUBMISSION] * 2
+            assert [body["sql"] for body in submitted if body] == [DETAIL_SUBMISSION] * 2
             assert loopback.business_requests() == []
         finally:
             loopback.close()
@@ -309,33 +306,26 @@ class TestFaultMatrix:
         finally:
             loopback.close()
 
-    async def test_version_drift_in_the_echo_refuses_the_whole_result(
+    async def test_unknown_echo_fields_carry_no_verification_weight(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         reset_dispatch: None,
         no_native_fallback: None,
     ) -> None:
-        """参与者回显的快照基准与提交不一致：结果按漂移契约计算，整单失败。"""
+        """真实契约无参与者回显：陈旧回显字段不是证据，交付只依赖提交前实时协议核对。"""
         loopback, stack = serving_stack(tmp_path)
-        loopback.sql_service.respond_default(
-            200,
-            sql_envelope(
-                DETAIL_COLUMNS,
-                canned_detail(501),
-                types={"materials_name": "Utf8", "copy_cnt": "Int64", "material_necessity": "Boolean"},
-                participants=[{"code": "S00017H", "publishedVersion": "v3", "snapshot": "batch-other"}],
-            ),
-        )
+        payload = sql_envelope(DETAIL_COLUMNS, canned_detail(501))
+        payload["participants"] = [{"code": "S00017H", "publishedVersion": "v3", "snapshot": "batch-other"}]
+        loopback.sql_service.respond_default(200, payload)
         client = ServeBackedClient(stack)
         install_sql_route(monkeypatch, tmp_path, client)
         ctx = RecordingContext()
         try:
             result = await run_query(ctx, timeoutMs=5000)
-            parsed = error_of(result)
-            assert parsed["code"] == "SERVICE_UNAVAILABLE"
-            assert "resultRows" not in parsed
-            assert submissions(loopback)  # the drifted answer arrived, never delivered
+            rows = result.structuredContent["result"]["result"]["resultRows"]
+            assert len(rows) == 501
+            assert submissions(loopback)
             assert loopback.business_requests() == []
         finally:
             loopback.close()

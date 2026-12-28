@@ -73,7 +73,6 @@ AUDIENCE = "coa-local-api"
 KID = "kid-sdm05-surface"
 QUESTION = "该事项的每份材料叫什么、需要几份、是否必需？"
 DETAIL_SUBMISSION = "SELECT materials_name, copy_cnt, material_necessity FROM S00017H ORDER BY id"
-PARTICIPANT = {"code": "S00017H", "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}
 
 SUBJECT_BOTH = "subject-both"
 SUBJECT_QUERY = "subject-query"
@@ -497,12 +496,12 @@ class TestAuthorizationIndependence:
         assert payload["profile"]["userId"] == "query_user"
         assert payload["profile"]["namespace"] == NS
         assert stage_outcomes(running.stack) == [("admitted", "dispatch")]
-        # 501 行交付是一笔整体下推：模型编码改名、参与者回显、零行集读取
+        # 501 行交付是一笔整体下推：模型编码改名、提交体单键 sql、零行集读取
         submitted = submissions(running)
         assert len(submitted) == 1
         assert submitted[0] is not None
-        assert submitted[0]["statement"] == DETAIL_SUBMISSION
-        assert submitted[0]["participants"] == [PARTICIPANT]
+        assert submitted[0]["sql"] == DETAIL_SUBMISSION
+        assert set(submitted[0]) == {"sql"}
         assert zero_rowset_reads(running)
 
     async def test_both_permissions_deliver_end_to_end(self, sdm_surface: RunningSurface) -> None:

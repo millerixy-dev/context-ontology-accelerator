@@ -41,6 +41,7 @@ from sdm_connector.query_executor import (
     _bind_placeholders,
     _brief,
     _check_allowed_functions,
+    approved_column_types,
 )
 from sdm_connector.registry import ConnectorBinding
 from sdm_connector.scope_resolution import ModelScopeEvidence
@@ -569,6 +570,9 @@ class FederatedPlanPolicy:
                 )
             )
         primary_manifest = self._primary.manifest_entry
+        approved_types: dict[str, str] = {}
+        for participant in participants:
+            approved_types.update(approved_column_types(participant.manifest_entry))
         return ApprovedPlan(
             statement=final_statement,
             relation=str(primary_manifest["table"]),
@@ -581,4 +585,5 @@ class FederatedPlanPolicy:
             max_rows=max_rows,
             participants=tuple(specs),
             logical=logical,
+            approved_column_types=approved_types,
         )

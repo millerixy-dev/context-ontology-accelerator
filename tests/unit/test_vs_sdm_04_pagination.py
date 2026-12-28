@@ -39,8 +39,6 @@ from sdm_connector.query_executor import RequestBudget, SdmExecutionFailed, SdmE
 
 pytestmark = pytest.mark.unit
 
-DETAIL_TYPES = {"materials_name": "Utf8", "copy_cnt": "Int64", "material_necessity": "Boolean"}
-
 
 def make_server() -> QueryFixtureServer:
     """A fixture server with the canned SQL service; the rowset path stays empty."""
@@ -50,7 +48,7 @@ def make_server() -> QueryFixtureServer:
 def attach_detail(server: QueryFixtureServer, rows: list[dict[str, object]]) -> SqlFixtureService:
     """A canned SQL service answering the detail projection with ``rows``."""
     service = SqlFixtureService()
-    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, rows, types=DETAIL_TYPES))
+    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, rows))
     service.attach(server)
     return service
 
@@ -61,9 +59,9 @@ def canned_detail(row_count: int) -> list[dict[str, object]]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("row_count", (0, 1, 500, 501, 1000))
+@pytest.mark.parametrize("row_count", (0, 1, 501, 999))
 async def test_row_boundaries_arrive_in_one_sql_submission(row_count: int) -> None:
-    """Each historical paging boundary is one SQL submission with zero rowset reads."""
+    """Each decidable row boundary is one SQL submission with zero rowset reads."""
     server = make_server()
     service = attach_detail(server, canned_detail(row_count))
     executor = make_executor(server, make_context(server.endpoint))
@@ -72,6 +70,22 @@ async def test_row_boundaries_arrive_in_one_sql_submission(row_count: int) -> No
     assert result.truncated is False
     assert len(service.requests) == 1  # the whole plan went once to the approved service
     assert server.business_requests() == []  # no model paging, at any boundary
+    server.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("row_count", (500, 1000))
+async def test_undecidable_row_boundaries_refuse_instead_of_guessing(row_count: int) -> None:
+    """A row count landing exactly on the service cap (500) or the plan ceiling (1000)
+    cannot prove completeness without an end flag — the whole result refuses."""
+    server = make_server()
+    service = attach_detail(server, canned_detail(row_count))
+    executor = make_executor(server, make_context(server.endpoint))
+    with pytest.raises(SdmExecutionFailed) as failed:
+        await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000, timeout_seconds=30)
+    assert failed.value.reason == "sql-result-end"
+    assert len(service.requests) == 1
+    assert server.business_requests() == []
     server.close()
 
 
@@ -115,11 +129,11 @@ async def test_count_projections_over_nullable_columns_stay_value_counts() -> No
     count_nullable = "SELECT COUNT(requirement_qty) AS filled_cnt FROM sdm_gz.item_material_requirement"
     service.respond_for(
         f"SELECT COUNT(*) AS row_cnt FROM {CODE}",
-        sql_envelope(("row_cnt",), [{"row_cnt": 501}], types={"row_cnt": "Int64"}),
+        sql_envelope(("row_cnt",), [{"row_cnt": 501}]),
     )
     service.respond_for(
         f"SELECT COUNT(requirement_qty) AS filled_cnt FROM {CODE}",
-        sql_envelope(("filled_cnt",), [{"filled_cnt": 167}], types={"filled_cnt": "Int64"}),
+        sql_envelope(("filled_cnt",), [{"filled_cnt": 167}]),
     )
     service.attach(server)
     context = make_context(
@@ -148,7 +162,6 @@ async def test_aggregate_computes_over_the_whole_authorized_input() -> None:
         sql_envelope(
             ("materials_type", "material_count"),
             [{"materials_type": "A", "material_count": 500}, {"materials_type": "B", "material_count": 1}],
-            types={"materials_type": "Utf8", "material_count": "Int64"},
         ),
     )
     service.attach(server)
@@ -167,7 +180,7 @@ async def test_aggregate_computes_over_the_whole_authorized_input() -> None:
 @pytest.mark.asyncio
 async def test_an_approved_join_is_one_submission_over_both_models() -> None:
     """An approved two-model JOIN submits once with both participant bindings."""
-    from vs_sdm_06_harness import COMPANION_CODE, COMPANION_TABLE, COMPANION_VERSION
+    from vs_sdm_06_harness import COMPANION_TABLE
     from vs_sdm_04_harness import TABLE, SQL_PATH, make_sql_client
     from sdm_connector.sql_pushdown import SdmPushdownEngine
 
@@ -176,14 +189,7 @@ async def test_an_approved_join_is_one_submission_over_both_models() -> None:
     join_sql = f"SELECT r.id FROM sdm_gz.{TABLE} r JOIN sdm_gz.{COMPANION_TABLE} m ON r.materials_id = m.materials_id"
     service.respond_default(
         200,
-        sql_envelope(
-            ("id",),
-            [{"id": 1}, {"id": 2}],
-            participants=[
-                {"code": CODE, "publishedVersion": "v3", "snapshot": "batch-2026-12-26"},
-                {"code": COMPANION_CODE, "publishedVersion": COMPANION_VERSION, "snapshot": "batch-2026-12-26"},
-            ],
-        ),
+        sql_envelope(("id",), [{"id": 1}, {"id": 2}]),
     )
     service.attach(server)
     executor = make_executor(
@@ -232,46 +238,19 @@ async def test_http_502_fails_the_whole_query() -> None:
 
 
 @pytest.mark.asyncio
-async def test_version_echo_drift_fails_the_whole_query() -> None:
-    """A result computed over a different participant version refuses whole."""
+async def test_unknown_echo_fields_carry_no_verification_weight() -> None:
+    """The real contract has no participant echo: a stale echo-shaped field is inert —
+    drift is gated by the pre-submission live protocol check, not the response."""
     server = make_server()
     service = SqlFixtureService()
-    service.respond_default(
-        200,
-        sql_envelope(
-            DETAIL_COLUMNS,
-            canned_detail(1),
-            types=DETAIL_TYPES,
-            participants=[{"code": CODE, "publishedVersion": "v2", "snapshot": "batch-2026-12-26"}],
-        ),
-    )
+    payload = sql_envelope(DETAIL_COLUMNS, canned_detail(1))
+    payload["participants"] = [{"code": CODE, "publishedVersion": "v2", "snapshot": "batch-other-snapshot"}]
+    service.respond_default(200, payload)
     service.attach(server)
     executor = make_executor(server, make_context(server.endpoint))
-    with pytest.raises(SdmExecutionFailed) as failed:
-        await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000, timeout_seconds=30)
-    assert failed.value.reason == "version-drift"
-    server.close()
-
-
-@pytest.mark.asyncio
-async def test_snapshot_echo_drift_fails_the_whole_query() -> None:
-    """A result computed over a different snapshot basis refuses whole."""
-    server = make_server()
-    service = SqlFixtureService()
-    service.respond_default(
-        200,
-        sql_envelope(
-            DETAIL_COLUMNS,
-            canned_detail(1),
-            types=DETAIL_TYPES,
-            participants=[{"code": CODE, "publishedVersion": "v3", "snapshot": "batch-other-snapshot"}],
-        ),
-    )
-    service.attach(server)
-    executor = make_executor(server, make_context(server.endpoint))
-    with pytest.raises(SdmExecutionFailed) as failed:
-        await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000, timeout_seconds=30)
-    assert failed.value.reason == "version-drift"
+    result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000, timeout_seconds=30)
+    assert result.row_count == 1
+    assert result.truncated is False
     server.close()
 
 
@@ -296,7 +275,7 @@ async def test_failed_submission_leaves_no_partial_result() -> None:
     server = make_server()
     service = SqlFixtureService()
     service.respond(502, {"message": "bad gateway"})
-    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, canned_detail(501), types=DETAIL_TYPES))
+    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, canned_detail(501)))
     service.attach(server)
     executor = make_executor(server, make_context(server.endpoint))
     with pytest.raises(SdmExecutionFailed):

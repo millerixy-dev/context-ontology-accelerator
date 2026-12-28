@@ -184,7 +184,10 @@ class ApprovedPlan:
     per-model read bindings of a federated plan (EP6); a single-model plan
     leaves it empty and :meth:`read_specs` derives the one spec. ``logical``
     is the EP11.1 frozen caller-side plan (EP11) — SQL execution requires it:
-    a plan without one refuses before any submission.
+    a plan without one refuses before any submission. ``approved_column_types``
+    freezes the declared types of every participant's public columns from the
+    discovery manifest at approval time: the real SQL API does not echo types,
+    so this record is the only type source a result may cite.
     """
 
     statement: str
@@ -198,6 +201,7 @@ class ApprovedPlan:
     max_rows: int
     participants: tuple[ModelReadSpec, ...] = ()
     logical: LogicalPlan | None = None
+    approved_column_types: Mapping[str, str] = field(default_factory=dict)
 
     def read_specs(self) -> tuple[ModelReadSpec, ...]:
         """One read binding per participating model, primary first."""
@@ -211,6 +215,22 @@ class ApprovedPlan:
                 snapshot_basis=self.snapshot_basis,
             ),
         )
+
+
+def approved_column_types(manifest: Mapping[str, Any]) -> dict[str, str]:
+    """The declared types of a manifest entry's public columns, frozen at approval.
+
+    The real SQL API does not echo column types, so the approved discovery
+    record is the only type source a result may cite; a response column
+    without an approved declaration refuses at envelope verification.
+    """
+    return {
+        str(column["name"]): str(column["dataType"])
+        for column in manifest.get("columns", [])
+        if isinstance(column, Mapping)
+        and str(column.get("name", "")).strip()
+        and str(column.get("dataType", "")).strip()
+    }
 
 
 @runtime_checkable
@@ -297,6 +317,7 @@ class SingleModelPolicy:
             referenced_columns=final_columns,
             max_rows=max_rows,
             logical=logical,
+            approved_column_types=approved_column_types(self._manifest),
         )
 
     def verify_activation(self, context: TrustedQueryContext) -> dict[str, Any]:

@@ -90,7 +90,6 @@ METADATA_ONLY_ENV = {"SDM_CREDENTIAL_SDM_METADATA": METADATA_VALUE}
 MINIMAL_ANSWER = sql_envelope(
     ("materials_name",),
     [{"materials_name": "材料-0001"}, {"materials_name": "材料-0002"}],
-    types={"materials_name": "Utf8"},
 )
 
 GrantStore = dict[tuple[str, str, str], dict[str, Any]]
@@ -387,8 +386,8 @@ class TestServeStageRecheck:
         assert set(wide[0]) == {"materials_name", "copy_cnt", "material_necessity"}
         assert set(narrow[0]) == {"materials_name"}  # B's narrower pin never saw A's scope
         # B's approved plan is the narrow projection; the wider columns never left COA for B
-        assert "copy_cnt" in server_a.sql_requests()[0]["body"]["statement"]
-        assert "copy_cnt" not in server_b.sql_requests()[0]["body"]["statement"]
+        assert "copy_cnt" in server_a.sql_requests()[0]["body"]["sql"]
+        assert "copy_cnt" not in server_b.sql_requests()[0]["body"]["sql"]
         assert server_a.business_requests() == [] and server_b.business_requests() == []
         server_a.close()
         server_b.close()
@@ -416,7 +415,7 @@ class TestServeStageRecheck:
         assert len(rows) == 2 and set(rows[0]) == {"materials_name"}
         assert len(writer.correct_calls) == 1  # the refused shot triggered exactly one correction
         assert len(server.sql_requests()) == 1  # only the corrected shot reached the service
-        assert "copy_cnt" not in server.sql_requests()[0]["body"]["statement"]  # the overbroad shot never left
+        assert "copy_cnt" not in server.sql_requests()[0]["body"]["sql"]  # the overbroad shot never left
         assert server.business_requests() == []
         server.close()
 

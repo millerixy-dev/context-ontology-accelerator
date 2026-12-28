@@ -80,7 +80,6 @@ MINIMAL_SQL = f"SELECT materials_name FROM {DATABASE}.{TABLE} ORDER BY id"
 MINIMAL_ANSWER = sql_envelope(
     ("materials_name",),
     [{"materials_name": "材料-0001"}, {"materials_name": "材料-0002"}],
-    types={"materials_name": "Utf8"},
 )
 
 
@@ -257,6 +256,7 @@ class TestFederatedPerModelScopes:
         assert len(stack.service.requests) == 1  # one whole-plan submission over both models
         submission = stack.service.requests[0]
         assert submission is not None
-        assert [item["code"] for item in submission["participants"]] == [CODE, COMPANION_CODE]
+        assert set(submission) == {"sql"}  # the real contract carries the statement alone
+        assert CODE in submission["sql"] and COMPANION_CODE in submission["sql"]
         assert loopback.business_requests() == []  # neither model's rowset page was read
         loopback.close()

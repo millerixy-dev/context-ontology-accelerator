@@ -34,7 +34,6 @@ from vs_sdm_04_harness import (
     sql_envelope,
 )
 from vs_sdm_05_harness import (
-    DETAIL_TYPES,
     SERVE_ORIGIN,
     SERVE_PORT,
     TEST_TOKEN_VALUE,
@@ -164,21 +163,9 @@ def replay_args(tmp_path: Path, **config_kwargs: Any) -> Any:
 
 
 def named_detail_service(rows: int = REPLAY_ROWS) -> SqlFixtureService:
-    """A canned SQL service answering the named model's detail projection once.
-
-    The envelope echoes the named model's own contract — the pushdown refuses a
-    result computed over any other participant binding (VS-SDM-014 version drift).
-    """
+    """A canned SQL service answering the named model's detail projection once."""
     service = SqlFixtureService()
-    service.respond_default(
-        200,
-        sql_envelope(
-            DETAIL_COLUMNS,
-            canned_detail(rows),
-            types=DETAIL_TYPES,
-            participants=[{"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}],
-        ),
-    )
+    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, canned_detail(rows)))
     return service
 
 
@@ -217,10 +204,8 @@ class TestDefaultAssembly:
         assert len(service.requests) == 1  # exactly one whole-plan SQL submission
         submitted = service.requests[0]
         assert submitted is not None
-        assert submitted["statement"].upper().startswith("SELECT")
-        assert submitted["participants"] == [
-            {"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}
-        ]
+        assert submitted["sql"].upper().startswith("SELECT")
+        assert set(submitted) == {"sql"}  # the real contract carries the statement alone
         assert [request["path"] for request in server.sql_requests()] == [SQL_PATH]  # only the formal path was posted
         assert server.business_requests() == []  # no model rowset page was read
 

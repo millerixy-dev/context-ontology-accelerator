@@ -42,7 +42,6 @@ from vs_sdm_06_harness import (
     COMPANION_APPROVED,
     COMPANION_CODE,
     COMPANION_TABLE,
-    COMPANION_VERSION,
     JOIN_INNER_SQL,
     build_companion_entry,
     companion_protocol,
@@ -80,7 +79,6 @@ from sdm_connector.sql_serve import (
 pytestmark = pytest.mark.unit
 
 RETIRED_BACKEND_NAME = "datafusion"
-NAMED_VERSION = "v3"
 DETAIL_GRANT = ("id", "materials_id", *DETAIL_COLUMNS, GROUP_COLUMN)
 SOURCES_TABLE = "test-sdm-13-routing"
 NAMED_COLUMNS = DETAIL_COLUMNS
@@ -274,7 +272,7 @@ class SqlService:
 
 
 class EchoingSqlService(SqlService):
-    """The service echoes the submission's own participant bindings back."""
+    """The service returns the canned payload, optionally adding an echo-shaped field."""
 
     def __init__(self, payload: dict[str, Any], *, drift_version: str | None = None, status: int = 200) -> None:
         super().__init__(payload, status=status)
@@ -282,21 +280,23 @@ class EchoingSqlService(SqlService):
 
     def handle(self, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
         self.requests.append(body)
-        bindings = (body or {}).get("participants", [])
-        if self._drift_version is not None:
-            bindings = [dict(participant, publishedVersion=self._drift_version) for participant in bindings]
         payload = dict(self._payload)
-        payload["participants"] = bindings
+        if self._drift_version is not None:
+            # the real contract has no participant echo; a stale echo-shaped field is inert
+            payload["participants"] = [{"code": NAMED_CODE, "publishedVersion": self._drift_version}]
         return self._status, payload
 
 
 def sql_envelope(columns: tuple[str, ...], rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """The record-type result envelope minus the echo, which the service supplies."""
+    """The real ``POST /v1/sql/query`` result envelope."""
+    array_rows = [[row[column] for column in columns] for row in rows]
     return {
         "columns": list(columns),
-        "columnTypes": {column: "Utf8" for column in columns},
-        "rows": rows,
-        "hasMore": False,
+        "rows": array_rows,
+        "row_count": len(array_rows),
+        "sql": "SELECT 1",
+        "semantic_sql": "SELECT 1",
+        "mode": "semantic",
     }
 
 
@@ -491,11 +491,9 @@ class TestDefaultRouting:
         assert len(service.requests) == 1  # exactly one whole-plan SQL submission
         submitted = service.requests[0]
         assert submitted is not None
-        assert submitted["statement"].upper().startswith("SELECT")
-        assert DATABASE not in submitted["statement"]  # the catalog never reaches the service
-        assert submitted["participants"] == [
-            {"code": NAMED_CODE, "publishedVersion": NAMED_VERSION, "snapshot": SNAPSHOT_BASIS}
-        ]
+        assert submitted["sql"].upper().startswith("SELECT")
+        assert DATABASE not in submitted["sql"]  # the catalog never reaches the service
+        assert set(submitted) == {"sql"}  # the real contract carries the statement alone
         assert [request["path"] for request in sql_submissions(server)] == [SQL_PATH]  # only the SQL path takes plans
         assert paged_reads(server, QUERY_PATH) == []  # no model rowset was ever read
 
@@ -512,11 +510,10 @@ class TestDefaultRouting:
         assert len(service.requests) == 1  # one whole-plan submission over both models
         submitted = service.requests[0]
         assert submitted is not None
-        assert "S00018M" in submitted["statement"]  # the companion relation rides its published code
-        assert DATABASE not in submitted["statement"]
-        versions = {binding["code"]: binding["publishedVersion"] for binding in submitted["participants"]}
-        assert versions == {NAMED_CODE: NAMED_VERSION, COMPANION_CODE: COMPANION_VERSION}
-        assert {binding["snapshot"] for binding in submitted["participants"]} == {SNAPSHOT_BASIS}
+        assert "S00018M" in submitted["sql"]  # the companion relation rides its published code
+        assert NAMED_CODE in submitted["sql"]
+        assert DATABASE not in submitted["sql"]
+        assert set(submitted) == {"sql"}
         assert [request["path"] for request in sql_submissions(server)] == [SQL_PATH]
         assert paged_reads(server, QUERY_PATH) == []  # no primary rowset read
         assert paged_reads(server, COMPANION_QUERY_PATH) == []  # no companion rowset read
@@ -527,7 +524,6 @@ class TestDefaultRouting:
             ({"status": 401}, "DataSourceUnavailableError"),
             ({"status": 403}, "DataSourceUnavailableError"),
             ({"status": 502}, "DataSourceUnavailableError"),
-            ({"drift_version": "v2"}, "DataSourceUnavailableError"),
         ],
     )
     async def test_a_failed_submission_never_falls_back_to_the_rowset_api(
@@ -545,10 +541,22 @@ class TestDefaultRouting:
         assert body["error"] == expected_error
         assert "result" not in body  # no partial result is delivered
         assert service.requests  # the submission was made and its failure is final
-        statements = {(request or {}).get("statement", "") for request in service.requests}
+        statements = {(request or {}).get("sql", "") for request in service.requests}
         assert len(statements) == 1  # every attempt (the native retry shot included) resubmits the same whole plan
         assert [request["path"] for request in sql_submissions(server)] == [SQL_PATH] * len(service.requests)
         assert paged_reads(server, QUERY_PATH) == []  # the rowset API was never tried
+
+    async def test_a_stale_echo_field_is_inert_and_the_result_still_delivers(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None
+    ) -> None:
+        """The real contract has no participant echo: a stale echo-shaped field is not evidence."""
+        service = EchoingSqlService(
+            sql_envelope(NAMED_COLUMNS, project_rows(build_rowset(2), NAMED_COLUMNS)), drift_version="v2"
+        )
+        server, body = await self._named_replay(tmp_path, monkeypatch, service)
+        assert len(body["result"]["resultRows"]) == 2
+        assert service.requests
+        server.close()
 
     async def test_an_unsupported_statement_refuses_before_any_submission(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay_env: None

@@ -38,7 +38,7 @@ from vs_sdm_04_harness import (
     make_context,
     sql_envelope,
 )
-from vs_sdm_05_harness import DETAIL_TYPES, canned_detail
+from vs_sdm_05_harness import canned_detail
 from vs_sdm_07_harness import (
     API_KEY_VALUE,
     METADATA_VALUE,
@@ -170,15 +170,7 @@ class TestPublishedRowsetReplay:
     async def test_the_rowset_evidence_comes_from_one_whole_plan_submission(self, tmp_path: Path) -> None:
         server = ContractRecordingServer()
         service = SqlFixtureService()
-        service.respond_default(
-            200,
-            sql_envelope(
-                DETAIL_COLUMNS,
-                canned_detail(501),
-                types=DETAIL_TYPES,
-                participants=[{"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}],
-            ),
-        )
+        service.respond_default(200, sql_envelope(DETAIL_COLUMNS, canned_detail(501)))
         server.attach_sql_service(service.handle)
         executor = make_executor(server, tmp_path)
         result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
@@ -202,10 +194,8 @@ class TestPublishedRowsetReplay:
         # path over the approved binding; the rowset path itself was never read
         submissions = server.sql_requests()
         assert len(submissions) == 1 and submissions[0]["path"] == SQL_PATH
-        assert submissions[0]["body"]["participants"] == [
-            {"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}
-        ]
-        assert submissions[0]["body"]["maxRows"] == 1001
+        assert set(submissions[0]["body"]) == {"sql"}  # the real contract carries the statement alone
+        assert NAMED_CODE in submissions[0]["body"]["sql"]
         assert server.business_requests() == []
         assert len(server.console_requests()) == 1
         assert len(service.requests) == 1

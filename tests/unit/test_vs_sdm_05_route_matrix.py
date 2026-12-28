@@ -121,7 +121,7 @@ class TestDelivery:
                 assert audit[-1]["tool"] == "query" and audit[-1]["user_id"] == "alice"
                 assert audit[-1]["correlation_id"] == correlation_id
             submitted = submissions(loopback)
-            assert all(body is not None and body["maxRows"] == 1001 for body in submitted)  # maxResults 1000 + N+1
+            assert all(body is not None and set(body) == {"sql"} for body in submitted)
             assert loopback.business_requests() == []  # zero model rowset pages
         finally:
             loopback.close()

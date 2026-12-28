@@ -41,17 +41,11 @@ from vs_sdm_05_harness import (
     stage_outcomes,
 )
 
-from coa_serve.tier2.strategy import MAX_RESULT_ROWS
-
 from sdm_connector.sql_serve import SqlPayloadError, validate_sql_payload
 
 pytestmark = pytest.mark.unit
 
 CODE = "S00017H"
-SNAPSHOT_BASIS = "batch-2026-12-26"
-PARTICIPANT = {"code": CODE, "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS}
-# The native row cap is the plan's final-output limit; the submission carries N+1 as its end evidence.
-SUBMISSION_MAX_ROWS = MAX_RESULT_ROWS + 1
 
 
 def submissions(server: Any) -> list[dict[str, Any] | None]:
@@ -339,9 +333,8 @@ class TestDelivery:
         assert len(submissions(server)) == 1
         submitted = submissions(server)[0]
         assert submitted is not None
-        assert submitted["statement"] == "SELECT materials_name, copy_cnt, material_necessity FROM S00017H ORDER BY id"
-        assert submitted["participants"] == [PARTICIPANT]
-        assert submitted["maxRows"] == SUBMISSION_MAX_ROWS
+        assert submitted["sql"] == "SELECT materials_name, copy_cnt, material_necessity FROM S00017H ORDER BY id"
+        assert set(submitted) == {"sql"}  # the real contract carries the statement alone
         assert zero_business_reads(server)
         server.close()
 
@@ -369,7 +362,6 @@ class TestDelivery:
             sql_envelope(
                 (GROUP_COLUMN, "material_count"),
                 [{GROUP_COLUMN: "A", "material_count": 500}, {GROUP_COLUMN: "B", "material_count": 1}],
-                types={GROUP_COLUMN: "Utf8", "material_count": "Int64"},
             ),
         )
         body = serve_body(await post_invoke(stack, sql_payload()))
@@ -379,7 +371,7 @@ class TestDelivery:
         assert len(submissions(server)) == 1
         submitted = submissions(server)[0]
         assert submitted is not None
-        assert submitted["statement"] == (
+        assert submitted["sql"] == (
             "SELECT materials_type, COUNT(*) AS material_count FROM S00017H "
             "GROUP BY materials_type ORDER BY material_count DESC NULLS LAST, materials_type"
         )

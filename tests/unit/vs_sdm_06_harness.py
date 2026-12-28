@@ -238,14 +238,6 @@ def companion_protocol() -> dict[str, Any]:
     }
 
 
-def join_participants() -> list[dict[str, str]]:
-    """The participant echo a verified federated envelope must carry back."""
-    return [
-        {"code": CODE, "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS},
-        {"code": COMPANION_CODE, "publishedVersion": COMPANION_VERSION, "snapshot": SNAPSHOT_BASIS},
-    ]
-
-
 def respond_join_inner(service: SqlFixtureService) -> None:
     """The canned INNER JOIN answer: both P-0001/P-0002 rows ride M-0001."""
     service.respond_default(
@@ -256,7 +248,6 @@ def respond_join_inner(service: SqlFixtureService) -> None:
                 {"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"},
                 {"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"},
             ],
-            participants=join_participants(),
         ),
     )
 
@@ -272,7 +263,6 @@ def respond_join_left(service: SqlFixtureService) -> None:
                 {"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"},
                 {"id": 2, "materials_id": "M-0002", "materials_name": None},
             ],
-            participants=join_participants(),
         ),
     )
 
@@ -284,7 +274,6 @@ def respond_join_count(service: SqlFixtureService) -> None:
         sql_envelope(
             ("materials_id", "material_cnt"),
             [{"materials_id": "M-0001", "material_cnt": 2}, {"materials_id": "M-0002", "material_cnt": 0}],
-            participants=join_participants(),
         ),
     )
 

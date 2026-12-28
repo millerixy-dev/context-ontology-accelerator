@@ -50,7 +50,6 @@ from vs_sdm_06_harness import (
     QueryFixtureServer,
     companion_protocol,
     federation_stack,
-    join_participants,
     respond_join_count,
     respond_join_inner,
     respond_join_left,
@@ -93,7 +92,7 @@ class TestFederatedPlan:
         assert rows[1] == rows[0]
         assert len(submissions(stack)) == 1  # the whole plan went to the service once
         submitted = submissions(stack)[0]
-        assert submitted is not None and COMPANION_CODE in submitted["statement"]
+        assert submitted is not None and COMPANION_CODE in submitted["sql"]
         assert loopback.business_requests() == []  # no model rowset page was read
         loopback.close()
 
@@ -170,30 +169,19 @@ class TestFederatedPlan:
         assert no_submissions(stack)
         loopback.close()
 
-    async def test_companion_echo_drift_fails_before_delivery(self, tmp_path) -> None:
-        """参与者回显漂移：伴生以别的批次计算，结果在交付前整单失败。"""
+    async def test_unknown_echo_fields_carry_no_verification_weight(self, tmp_path) -> None:
+        """真实契约无参与者回显：陈旧回显字段不是证据，交付只依赖提交前协议核对。"""
         loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
-        echo = join_participants()
-        echo[1]["snapshot"] = "batch-other"
-        stack.service.respond_default(
-            200,
-            sql_envelope(
-                ("id", "materials_id", "materials_name"),
-                [{"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"}],
-                participants=echo,
-            ),
+        payload = sql_envelope(
+            ("id", "materials_id", "materials_name"),
+            [{"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"}],
         )
-        body = refusal_body(await post_invoke(stack, sql_payload()))
-        assert body["statusCode"] == 502
-        assert body["error"] == "DataSourceUnavailableError"
-        # the strategy retries a failing plan once, so more than one submission is legal;
-        # what must hold is zero delivery and zero rowset reads
-        assert submissions(stack) and all(
-            request and COMPANION_CODE in request["statement"] for request in submissions(stack)
-        )
+        payload["participants"] = [{"code": COMPANION_CODE, "publishedVersion": "v1", "snapshot": "batch-other"}]
+        stack.service.respond_default(200, payload)
+        body = serve_body(await post_invoke(stack, sql_payload()))
+        assert body["result"]["resultRows"] == [{"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"}]
+        assert len(submissions(stack)) == 1
         assert loopback.business_requests() == []
-        assert "result" not in body  # zero delivery
-        assert stage_outcomes(stack) == [("error", "dispatch")]
         loopback.close()
 
     async def test_broken_companion_protocol_refuses_before_submission(self, tmp_path) -> None:

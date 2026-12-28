@@ -50,12 +50,11 @@ from vs_sdm_04_harness import (
     SqlFixtureService,
     sql_envelope,
 )
-from vs_sdm_05_harness import SERVE_ORIGIN, SERVE_PORT, SNAPSHOT_BASIS, TEST_TOKEN_VALUE, StubSqlWriter
+from vs_sdm_05_harness import SERVE_ORIGIN, SERVE_PORT, TEST_TOKEN_VALUE, StubSqlWriter
 from vs_sdm_06_harness import (
     COMPANION_APPROVED,
     COMPANION_CODE,
     COMPANION_TABLE,
-    COMPANION_VERSION,
     JOIN_INNER_SQL,
     build_companion_entry,
     companion_protocol,
@@ -95,13 +94,6 @@ CONSOLE_PROTOCOL_PATHS = (
     f"/v1/console/views/{COMPANION_CODE}/api-protocol",
 )
 COMPANION_QUERY_PATH = companion_protocol()["apiProtocol"]["queryPath"]
-NAMED_PARTICIPANTS = [{"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS}]
-# The 06 harness's join_participants() echoes the 04 same-name code (S00017H); the
-# named-code primary here is published as item_material_requirement.
-FEDERATED_PARTICIPANTS = [
-    *NAMED_PARTICIPANTS,
-    {"code": COMPANION_CODE, "publishedVersion": COMPANION_VERSION, "snapshot": SNAPSHOT_BASIS},
-]
 
 
 def prepare_replay_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -216,7 +208,6 @@ class TestFederatedReplayThroughRealFactory:
                     {"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"},
                     {"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"},
                 ],
-                participants=FEDERATED_PARTICIPANTS,
             ),
         )
         config_path, paths = write_federated_files(server, tmp_path)
@@ -247,12 +238,8 @@ class TestFederatedReplayThroughRealFactory:
                 assert submission["path"] == SQL_PATH
                 assert submission["authorization"] == f"Bearer {QUERY_VALUE}"
                 assert submission["api_key"] == ""
-                assert submission["body"]["participants"] == [
-                    {"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS},
-                    {"code": COMPANION_CODE, "publishedVersion": COMPANION_VERSION, "snapshot": SNAPSHOT_BASIS},
-                ]
-                assert submission["body"]["maxRows"] == 10_001  # the serve's default maxResults (10000) + 1
-                statement = submission["body"]["statement"]
+                assert set(submission["body"]) == {"sql"}  # the real contract carries the statement alone
+                statement = submission["body"]["sql"]
                 assert COMPANION_TABLE in statement and NAMED_CODE in statement and DATABASE not in statement
                 assert server.business_requests() == []
                 assert server.business_requests(COMPANION_QUERY_PATH) == []
@@ -299,7 +286,7 @@ class TestFederatedReplayThroughRealFactory:
                 submissions = server.sql_requests()
                 assert len(submissions) == 2
                 assert all(submission["path"] == SQL_PATH for submission in submissions)
-                assert all(submission["body"]["participants"] == FEDERATED_PARTICIPANTS for submission in submissions)
+                assert all(set(submission["body"]) == {"sql"} for submission in submissions)
                 assert server.business_requests() == []
                 assert server.business_requests(COMPANION_QUERY_PATH) == []
                 assert QUERY_VALUE not in json.dumps(body)
@@ -326,7 +313,6 @@ class TestSingleTableApiKeyReplay:
                     {"materials_name": "材料-0001", "copy_cnt": 2, "material_necessity": True},
                     {"materials_name": "材料-0002", "copy_cnt": 2, "material_necessity": True},
                 ],
-                participants=NAMED_PARTICIPANTS,
             ),
         )
         entry = build_named_entry(server.endpoint)
@@ -357,7 +343,7 @@ class TestSingleTableApiKeyReplay:
                 assert submission["path"] == SQL_PATH
                 assert submission["api_key"] == API_KEY_VALUE
                 assert submission["authorization"] == ""
-                assert submission["body"]["participants"] == NAMED_PARTICIPANTS
+                assert set(submission["body"]) == {"sql"}  # the real contract carries the statement alone
                 assert server.business_requests() == []
                 assert [entry_["path"] for entry_ in server.console_requests()] == [
                     f"/v1/console/views/{NAMED_VIEW_ID}/api-protocol"

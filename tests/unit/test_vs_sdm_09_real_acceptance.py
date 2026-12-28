@@ -44,10 +44,8 @@ from vs_sdm_04_harness import (
     sql_envelope,
 )
 from vs_sdm_05_harness import (
-    DETAIL_TYPES,
     SERVE_ORIGIN,
     SERVE_PORT,
-    SNAPSHOT_BASIS,
     TEST_TOKEN_VALUE,
     StubSqlWriter,
     canned_detail,
@@ -86,8 +84,6 @@ DETAIL_GRANT = ("id", "materials_id", *DETAIL_COLUMNS, GROUP_COLUMN)
 FOREIGN_TABLE_SQL = "SELECT materials_name FROM sdm_gz.unrelated_table ORDER BY id"
 COUNT_SQL = f"SELECT COUNT(*) AS material_count FROM {DATABASE}.item_material_requirement"
 EVIDENCE_KEY = f"{NS}/{SRC}/{NAMED_CODE}"
-# The single-model binding echo the approved SQL service must restate.
-NAMED_PARTICIPANTS = [{"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": SNAPSHOT_BASIS}]
 QUERY_AUTH_BEARER = f"Bearer {QUERY_VALUE}"
 
 
@@ -98,9 +94,7 @@ def attach_detail_service(server: ContractRecordingServer, rows: int = 2) -> Sql
     in this suite is one POST to the formal SQL path and zero model rowset reads.
     """
     service = SqlFixtureService()
-    service.respond_default(
-        200, sql_envelope(DETAIL_COLUMNS, canned_detail(rows), types=DETAIL_TYPES, participants=NAMED_PARTICIPANTS)
-    )
+    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, canned_detail(rows)))
     # the recording server registers a request handler, not the service object
     server.attach_sql_service(service.handle)
     server.sql_service = service  # type: ignore[attr-defined]
@@ -252,7 +246,7 @@ class TestPremiseReplay:
             bearer_request = server.sql_requests()[0]  # the query credential rides the one SQL submission
             assert bearer_request["authorization"] == QUERY_AUTH_BEARER
             assert bearer_request["api_key"] == ""
-            assert bearer_request["body"]["participants"] == NAMED_PARTICIPANTS
+            assert set(bearer_request["body"]) == {"sql"}  # the real contract carries the statement alone
         # The second mode rebuilds over the same trust chain shape with an
         # api-key deployment: same assembly, different credential transport.
         home = tmp_path / "api-key"
@@ -277,16 +271,13 @@ class TestPremiseReplay:
             assert key_request["authorization"] == ""  # the API key never travels via Authorization
 
     @pytest.mark.parametrize(
-        ("sql", "columns", "types", "rows"),
+        ("sql", "columns", "rows"),
         [
-            pytest.param(DETAIL_SQL, DETAIL_COLUMNS, DETAIL_TYPES, canned_detail(2), id="detail"),
-            pytest.param(
-                COUNT_SQL, ("material_count",), {"material_count": "Int64"}, [{"material_count": 2}], id="count"
-            ),
+            pytest.param(DETAIL_SQL, DETAIL_COLUMNS, canned_detail(2), id="detail"),
+            pytest.param(COUNT_SQL, ("material_count",), [{"material_count": 2}], id="count"),
             pytest.param(
                 AGGREGATE_SQL,
                 (GROUP_COLUMN, "material_count"),
-                {GROUP_COLUMN: "Utf8", "material_count": "Int64"},
                 [{"materials_type": "A", "material_count": 1}, {"materials_type": "B", "material_count": 1}],
                 id="group",
             ),
@@ -299,20 +290,18 @@ class TestPremiseReplay:
         audit_jsonl: Path,
         sql: str,
         columns: tuple[str, ...],
-        types: dict[str, str],
         rows: list[dict[str, Any]],
     ) -> None:
         """明细、COUNT(*) 单独投影与分组计数各恰好一次提交，零模型行集读取（任务 3.1）。"""
         with self.assembly(tmp_path, monkeypatch, audit_jsonl, sql=sql) as (app, server, _paths):
             server.sql_service.respond_default(  # type: ignore[attr-defined]
-                200, sql_envelope(columns, rows, types=types, participants=NAMED_PARTICIPANTS)
+                200, sql_envelope(columns, rows)
             )
             body = serve_body(await invoke(app, sql_payload()))
             assert body["result"]["resultRows"] == rows
             submitted = server.sql_requests()
             assert len(submitted) == 1
-            assert submitted[0]["body"]["participants"] == NAMED_PARTICIPANTS
-            assert submitted[0]["body"]["maxRows"] > len(rows)
+            assert set(submitted[0]["body"]) == {"sql"}  # the real contract carries the statement alone
             assert server.business_requests() == []
 
     async def test_an_alias_data_source_refuses_before_any_business_read(

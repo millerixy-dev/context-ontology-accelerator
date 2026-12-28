@@ -45,7 +45,7 @@ from vs_sdm_04_harness import (
     make_context,
     sql_envelope,
 )
-from vs_sdm_05_harness import DETAIL_TYPES, canned_detail
+from vs_sdm_05_harness import canned_detail
 from vs_sdm_07_harness import (
     API_KEY_VALUE,
     NAMED_CODE,
@@ -87,17 +87,10 @@ def make_versions(tmp_path: Path, endpoint: str) -> VersionManifest:
     return versions
 
 
-def named_participants() -> list[dict[str, str]]:
-    """The participant echo a verified named-code envelope carries back."""
-    return [{"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}]
-
-
 def attach_detail_service(server: ContractRecordingServer) -> SqlFixtureService:
     """A canned SQL service answering the detail projection on the formal path."""
     service = SqlFixtureService()
-    service.respond_default(
-        200, sql_envelope(DETAIL_COLUMNS, canned_detail(501), types=DETAIL_TYPES, participants=named_participants())
-    )
+    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, canned_detail(501)))
     server.attach_sql_service(service.handle)
     return service
 
@@ -500,14 +493,6 @@ class TestAssemblyWiring:
         # one real submission through the assembled client carries the API key only
         backend._client.submit(
             "SELECT materials_name FROM item_material_requirement ORDER BY id",
-            (
-                {
-                    "code": NAMED_CODE,
-                    "publishedVersion": "v3",
-                    "snapshot": "batch-2026-12-26",
-                },
-            ),
-            max_rows=1001,
             timeout=10.0,
         )
         submissions = server.sql_requests()

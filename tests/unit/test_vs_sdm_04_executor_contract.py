@@ -68,8 +68,7 @@ def detail_rows(rows: int) -> list[dict[str, str]]:
 def attach_detail_service(server: QueryFixtureServer, *, rows: int = 501) -> SqlFixtureService:
     """A canned SQL service answering the standard detail projection."""
     service = SqlFixtureService()
-    types = {DETAIL_COLUMNS[0]: "Utf8", DETAIL_COLUMNS[1]: "Int64", DETAIL_COLUMNS[2]: "Boolean"}
-    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, detail_rows(rows), types=types))
+    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, detail_rows(rows)))
     service.attach(server)
     return service
 
@@ -324,7 +323,7 @@ async def test_scope_and_basis_gaps_refuse() -> None:
     hub = make_context(server.endpoint, authorized=("materials_name",), scope=("materials_name",))
     service.respond_for(
         f"SELECT materials_name FROM {CODE}",
-        sql_envelope(("materials_name",), [{"materials_name": "材料-0001"}], types={"materials_name": "Utf8"}),
+        sql_envelope(("materials_name",), [{"materials_name": "材料-0001"}]),
     )
     result = await make_executor(server, hub).execute(
         "SELECT materials_name FROM sdm_gz.item_material_requirement", namespace=NS, data_source_id=SRC

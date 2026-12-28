@@ -4,12 +4,13 @@
 
 按需解析的参与集合仍沿用 06/07/08 的逐模型契约与独立授权：INNER 两行、LEFT 三行、
 按右键计数 2 和 0；同名列不串权（调用方对 B 的 materials_id 无授权时，A 的同名列
-不能替它放行）；共享预算约束两侧合计行集——最终上限 N+1 随唯一一笔提交发出，
+不能替它放行）；共享预算约束两侧合计行集——超出最终上限的行数即截断证据，
 不限制聚合输入。
 
-VS-SDM-014 之后整个联合计划是一次整体 SQL 下推：不存在页间复核与会话，冻结的
-参与集合改为在提交前、执行中及交付前复核：单侧撤权、服务 401/403/502、超时、
-批次不符与读取后撤回 B 的就绪记录都整单取消并零部分交付，错误脱敏。
+VS-SDM-014 之后整个联合计划是一次整体 SQL 下推，提交体单键 `sql`：不存在页间复核
+与会话，冻结的参与集合改为在提交前、执行中及交付前复核：单侧撤权、服务 401/403/502、
+超时与读取后撤回 B 的就绪记录都整单取消并零部分交付，错误脱敏；真实契约无参与者
+回显，陈旧回显字段不是交付证据。
 """
 
 from __future__ import annotations
@@ -30,7 +31,6 @@ from vs_sdm_05_harness import (
     refusal_body,
     serve_body,
     sql_payload,
-    stage_outcomes,
 )
 from vs_sdm_06_harness import (
     COMPANION_CODE,
@@ -39,7 +39,6 @@ from vs_sdm_06_harness import (
     JOIN_LEFT_SQL,
     TABLE,
     federation_stack,
-    join_participants,
     respond_join_count,
     respond_join_inner,
     respond_join_left,
@@ -64,11 +63,9 @@ def submissions(stack: Any) -> list[dict[str, Any] | None]:
 
 
 def all_submissions_name_both_participants(stack: Any) -> bool:
-    """Whether every submission carried the whole approved plan, participants included."""
+    """Whether every submission carried the whole approved plan in the single sql body."""
     return bool(submissions(stack)) and all(
-        request is not None
-        and COMPANION_CODE in request["statement"]
-        and request["participants"] == join_participants()
+        request is not None and set(request) == {"sql"} and COMPANION_CODE in request["sql"]
         for request in submissions(stack)
     )
 
@@ -99,8 +96,8 @@ class TestPerModelAuthorization:
             assert rows == ONE_MATCHED_ROW * 2
         submitted = submissions(stack)
         assert len(submitted) == 1  # the whole plan went to the approved service once
-        assert submitted[0] is not None and COMPANION_CODE in submitted[0]["statement"]
-        assert submitted[0]["participants"] == join_participants()
+        assert submitted[0] is not None and set(submitted[0]) == {"sql"}
+        assert COMPANION_CODE in submitted[0]["sql"]
         assert loopback.business_requests() == []  # no model rowset page was read on either side
         loopback.close()
 
@@ -124,18 +121,15 @@ class TestPerModelAuthorization:
         assert loopback.business_requests() == []
         loopback.close()
 
-    async def test_the_shared_budget_rides_the_single_submission_and_bounds_the_final_rows(self, tmp_path) -> None:
-        """共享预算：最终上限 N+1 随唯一一笔提交发出，两侧合计结果按 N 截断，不限制聚合输入。"""
+    async def test_the_shared_budget_bounds_the_delivered_rows(self, tmp_path) -> None:
+        """共享预算：两侧合计结果超出最终上限即截断，不限制聚合输入；提交仍单键。"""
         loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
         three_rows = ONE_MATCHED_ROW * 3
-        stack.service.respond_default(
-            200, sql_envelope(JOIN_COLUMNS, three_rows, has_more=True, participants=join_participants())
-        )
+        stack.service.respond_default(200, sql_envelope(JOIN_COLUMNS, three_rows))
         body = serve_body(await post_invoke(stack, sql_payload(options={"maxResults": 2})))
         submitted = submissions(stack)
-        assert len(submitted) == 1 and submitted[0] is not None
-        assert submitted[0]["maxRows"] == 3  # N+1 over both sides together, one submission
-        assert len(body["result"]["resultRows"]) == 2  # the N+1st row only proved truncation
+        assert len(submitted) == 1 and submitted[0] is not None and set(submitted[0]) == {"sql"}
+        assert len(body["result"]["resultRows"]) == 2  # the 3rd row is positive evidence of more
         assert loopback.business_requests() == []
         loopback.close()
 
@@ -187,17 +181,16 @@ class TestFrozenParticipantRecheck:
         assert loopback.business_requests() == []
         loopback.close()
 
-    async def test_batch_mismatch_cancels_before_delivery(self, tmp_path) -> None:
-        """批次不符：回显的 B 以别的批次计算，结果在交付前整单失败。"""
+    async def test_unknown_echo_fields_carry_no_verification_weight(self, tmp_path) -> None:
+        """真实契约无参与者回显：陈旧批次字段不是证据，交付只依赖提交前逐模型实时协议核对。"""
         loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
-        echo = join_participants()
-        echo[1]["snapshot"] = "batch-other"
-        stack.service.respond_default(200, sql_envelope(JOIN_COLUMNS, ONE_MATCHED_ROW * 2, participants=echo))
-        body = refusal_body(await post_invoke(stack, sql_payload()))
-        assert body["statusCode"] == 502
-        assert "result" not in body
-        assert all_submissions_name_both_participants(stack)  # the submission still named the approved batch
-        assert stage_outcomes(stack) == [("error", "dispatch")]
+        payload = sql_envelope(JOIN_COLUMNS, ONE_MATCHED_ROW * 2)
+        payload["participants"] = [{"code": COMPANION_CODE, "publishedVersion": "v1", "snapshot": "batch-other"}]
+        stack.service.respond_default(200, payload)
+        body = serve_body(await post_invoke(stack, sql_payload()))
+        assert len(body["result"]["resultRows"]) == 2
+        assert all_submissions_name_both_participants(stack)  # the submission still named the approved plan
+        assert loopback.business_requests() == []
         loopback.close()
 
     async def test_withdrawing_the_bound_companion_before_delivery_refuses(self, tmp_path) -> None:
@@ -235,7 +228,7 @@ class TestFrozenParticipantRecheck:
         body = serve_body(await post_invoke(stack, sql_payload()))
         assert body["result"]["resultRows"]
         submitted = submissions(stack)
-        assert len(submitted) == 1 and submitted[0] is not None
-        assert [binding["code"] for binding in submitted[0]["participants"]] == ["S00017H"]
+        assert len(submitted) == 1 and submitted[0] is not None and set(submitted[0]) == {"sql"}
+        assert "S00017H" in submitted[0]["sql"] and COMPANION_CODE not in submitted[0]["sql"]
         assert loopback.business_requests() == []
         loopback.close()

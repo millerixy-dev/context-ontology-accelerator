@@ -45,7 +45,7 @@ from vs_sdm_04_harness import (
     sql_envelope,
     make_context,
 )
-from vs_sdm_05_harness import DETAIL_TYPES, canned_detail
+from vs_sdm_05_harness import canned_detail
 from vs_sdm_07_harness import (
     NAMED_ACTIVE_RELEASE,
     NAMED_CHECKSUM,
@@ -71,15 +71,6 @@ DETAIL_GRANT = ("id", "materials_id", *DETAIL_COLUMNS, GROUP_COLUMN)
 CONSOLE_PROTOCOL_PATH = f"/v1/console/views/{NAMED_VIEW_ID}/api-protocol"
 
 
-def named_participants() -> list[dict[str, str]]:
-    """The participant echo a verified named-code envelope carries back.
-
-    The named-code sample's published code is ``item_material_requirement``
-    (not the 04 harness's ``S00017H`` default), so the envelope must echo it.
-    """
-    return [{"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}]
-
-
 def attach_detail_service(server: ContractRecordingServer) -> SqlFixtureService:
     """A canned SQL service answering the detail projection on the formal path.
 
@@ -89,9 +80,7 @@ def attach_detail_service(server: ContractRecordingServer) -> SqlFixtureService:
     does the same against ``QueryFixtureServer``).
     """
     service = SqlFixtureService()
-    service.respond_default(
-        200, sql_envelope(DETAIL_COLUMNS, canned_detail(501), types=DETAIL_TYPES, participants=named_participants())
-    )
+    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, canned_detail(501)))
     server.attach_sql_service(service.handle)
     return service
 

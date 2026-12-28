@@ -739,7 +739,7 @@ def activated(trust: TrustState) -> dict[str, Any]:
     return trust.coordinator.activate(NS, SRC, CODE)
 
 
-DETAIL_TYPES = {"materials_name": "Utf8", "copy_cnt": "Int64", "material_necessity": "Boolean"}
+DETAIL_TYPES = {"materials_name": "VARCHAR", "copy_cnt": "BIGINT", "material_necessity": "BOOLEAN"}
 
 
 def canned_detail(rows: int) -> list[dict[str, Any]]:
@@ -755,7 +755,7 @@ def attach_canned_sql(server: QueryFixtureServer, *, rows: int = 501) -> SqlFixt
     from this service and can override ``respond_default`` per test.
     """
     service = SqlFixtureService()
-    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, canned_detail(rows), types=DETAIL_TYPES))
+    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, canned_detail(rows)))
     service.attach(server)
     server.sql_service = service  # type: ignore[attr-defined]
     return service

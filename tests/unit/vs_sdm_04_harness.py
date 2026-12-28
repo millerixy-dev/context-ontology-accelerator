@@ -68,7 +68,7 @@ QUERY_VALUE = "query-credential-123456"
 DATABASE = "sdm_gz"
 TABLE = "item_material_requirement"
 QUERY_PATH = "/api/v1/semantic/item_material_requirement/query"
-SQL_PATH = "/api/v1/sql/query"
+SQL_PATH = "/v1/sql/query"
 ARN = "arn:aws:lambda:us-east-1:000000000000:function:sdm-gz"
 
 METADATA_BEARER = f"Bearer {METADATA_VALUE}"
@@ -497,7 +497,7 @@ class SqlFixtureService:
             self.on_submit()
         if self.responses:
             return self.responses.pop(0)
-        statement = str(body.get("statement", "")) if body else ""
+        statement = str(body.get("sql", "")) if body else ""
         if statement in self.by_statement:
             return self.by_statement[statement]
         for fragment, response in self.by_fragment:
@@ -525,21 +525,23 @@ def sql_envelope(
     columns: tuple[str, ...],
     rows: list[dict[str, Any]],
     *,
-    types: dict[str, str] | None = None,
-    has_more: bool = False,
-    participants: list[dict[str, Any]] | None = None,
     resolved_sql: str | None = None,
+    row_count: int | None = None,
 ) -> dict[str, Any]:
-    """The record-type result envelope the pushdown contract locks."""
+    """The real ``POST /v1/sql/query`` result envelope (measured 2026-12-28).
+
+    ``rows`` arrive as arrays in column order and ``row_count`` echoes the
+    row count; the real contract has no ``columnTypes``, no ``hasMore`` and
+    no participant echo. ``row_count`` overrides the echoed count so drift
+    tests can forge a disagreement.
+    """
+    array_rows = [row if isinstance(row, list) else [row[column] for column in columns] for row in rows]
     payload: dict[str, Any] = {
         "columns": list(columns),
-        "columnTypes": types if types is not None else {column: "Utf8" for column in columns},
-        "rows": rows,
-        "hasMore": has_more,
-        "participants": participants
-        if participants is not None
-        else [{"code": CODE, "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}],
+        "rows": array_rows,
+        "row_count": len(array_rows) if row_count is None else row_count,
+        "sql": "SELECT 1",
+        "semantic_sql": resolved_sql if resolved_sql is not None else "SELECT 1",
+        "mode": "semantic",
     }
-    if resolved_sql is not None:
-        payload["resolvedSql"] = resolved_sql
     return payload

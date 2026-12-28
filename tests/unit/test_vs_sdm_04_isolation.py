@@ -88,8 +88,7 @@ def detail_rows(rows: int) -> list[dict[str, object]]:
 def attach_detail_service(server: QueryFixtureServer, *, rows: int = 501) -> SqlFixtureService:
     """A canned SQL service answering the standard detail projection."""
     service = SqlFixtureService()
-    types = {DETAIL_COLUMNS[0]: "Utf8", DETAIL_COLUMNS[1]: "Int64", DETAIL_COLUMNS[2]: "Boolean"}
-    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, detail_rows(rows), types=types))
+    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, detail_rows(rows)))
     service.attach(server)
     return service
 
@@ -222,13 +221,11 @@ async def test_revocation_before_delivery_blocks_delivery() -> None:
             envelope = sql_envelope(
                 DETAIL_COLUMNS,
                 [{"materials_name": "材料-0001", "copy_cnt": 1, "material_necessity": True}],
-                types={"materials_name": "Utf8", "copy_cnt": "Int64", "material_necessity": "Boolean"},
             )
         else:
             envelope = sql_envelope(
                 ("materials_type", "material_count"),
                 [{"materials_type": "A", "material_count": 1}],
-                types={"materials_type": "Utf8", "material_count": "Int64"},
             )
         service.respond_default(200, envelope)
         service.attach(server)

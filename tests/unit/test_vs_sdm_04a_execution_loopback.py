@@ -281,10 +281,7 @@ async def test_the_submission_keeps_the_caller_order_not_the_candidate_key(tmp_p
     executor = make_executor(server, make_context(server.endpoint), binding_candidate=candidate)
     result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
     assert result.row_count == 501
-    assert (
-        service.requests[0]["statement"]
-        == f"SELECT materials_name, copy_cnt, material_necessity FROM {CODE} ORDER BY id"
-    )
+    assert service.requests[0]["sql"] == f"SELECT materials_name, copy_cnt, material_necessity FROM {CODE} ORDER BY id"
     assert _row_reads(server) == 0
     server.close()
 
@@ -335,7 +332,6 @@ async def test_the_recorded_approval_serves_the_acceptance_questions_end_to_end(
         sql_envelope(
             ("materials_type", "material_count"),
             [{"materials_type": "A", "material_count": 500}, {"materials_type": "B", "material_count": 1}],
-            types={"materials_type": "Utf8", "material_count": "Int64"},
         ),
     )
     reads = _row_reads(server)
@@ -373,9 +369,7 @@ async def test_the_recorded_approval_serves_the_acceptance_questions_end_to_end(
     ]
     assert len(service.requests) == 2  # one submission per approved plan, zero rowset pages
     for request in service.requests:
-        assert request["participants"] == [
-            {"code": CODE, "publishedVersion": MODEL_VERSION, "snapshot": "batch-2026-12-26"}
-        ]
+        assert set(request) == {"sql"}  # the real contract carries the statement alone
     assert _row_reads(server) == reads
 
     def deactivate_after_submission() -> None:

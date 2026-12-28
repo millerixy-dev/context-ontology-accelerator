@@ -4,22 +4,23 @@
 
 VS-SDM-014 — every approved plan is ONE whole-plan SQL submission to the formal
 SQL path on the approved origin: no session, no page reader, zero GET rowset
-reads. The submission carries the approved facts the service must echo back —
-the participant code, published version and snapshot basis — and the final
-row ceiling (``max_rows + 1``) as the N+1 evidence. The response envelope
-(``columns``, ``columnTypes``, ``rows``, ``hasMore``, ``participants``) is
-verified whole: a row boundary that disagrees with ``hasMore``, a row shape
-that does not match the declared columns, a type map that does not cover the
-columns, a participant echo that names another version or snapshot, or a
-service fault fails the whole query — no partial result is ever delivered.
+reads. The submission body is the single ``sql`` key carrying the approved
+statement addressed by the published code. The real response envelope
+(``columns``, array ``rows``, ``row_count``, ``sql``, ``semantic_sql``,
+``mode``) has no ``columnTypes``, no ``hasMore`` and no participant echo:
+types are cited from the approval-frozen manifest where declared, derived
+columns deliver no claimed type, and a stale echo-shaped field is inert. The
+boundary is fail-closed — a ``row_count`` landing exactly on the service's
+hard cap (500), the plan's delivery ceiling or the statement's own LIMIT
+cannot prove completeness and refuses the whole query; more rows than the
+ceiling pass through and the executor caps them, marking the result truncated.
 
 The historical paging scenarios (same Hub value across the 500/501 boundary,
 a repeated full order key on page 2, a page echo naming another page, a
 mistyped page-2 value, a page-2 502) are rewritten to their 014 counterparts:
 the service computes over the complete authorized input and the executor
-verifies the one envelope it gets back. The 0/1/500/501/1000 row boundary
-matrix runs here as one submission each with ``hasMore`` consistent with the
-ceiling.
+verifies the one envelope it gets back. The row boundary matrix runs here as
+one submission each — decidable counts complete, undecidable counts refuse.
 """
 
 from __future__ import annotations
@@ -45,7 +46,6 @@ from vs_sdm_04_harness import (
     make_context,
     sql_envelope,
 )
-from vs_sdm_05_harness import DETAIL_TYPES
 from vs_sdm_07_harness import (
     NAMED_CODE,
     NAMED_QUERY_PATH,
@@ -60,7 +60,6 @@ pytestmark = pytest.mark.unit
 
 DETAIL_GRANT = ("id", "materials_id", *DETAIL_COLUMNS, GROUP_COLUMN)
 CONSOLE_PROTOCOL_PATH = f"/v1/console/views/{NAMED_VIEW_ID}/api-protocol"
-SNAPSHOT = "batch-2026-12-26"
 
 
 def make_versions(tmp_path: Path, endpoint: str) -> VersionManifest:
@@ -70,11 +69,6 @@ def make_versions(tmp_path: Path, endpoint: str) -> VersionManifest:
     versions = VersionManifest(tmp_path / "version-manifest.json")
     versions.record(build_named_entry(endpoint))
     return versions
-
-
-def named_participants() -> list[dict[str, str]]:
-    """The participant echo the named-code sample's envelope must carry back."""
-    return [{"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": SNAPSHOT}]
 
 
 def canned_detail(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -100,12 +94,9 @@ def attach_service(server: ContractRecordingServer) -> SqlFixtureService:
     return service
 
 
-def respond_detail(service: SqlFixtureService, rows: list[dict[str, Any]], *, has_more: bool = False) -> None:
-    """Answer the detail submission with ``rows`` and the named-code participant echo."""
-    service.respond_default(
-        200,
-        sql_envelope(DETAIL_COLUMNS, rows, types=DETAIL_TYPES, has_more=has_more, participants=named_participants()),
-    )
+def respond_detail(service: SqlFixtureService, rows: list[dict[str, Any]]) -> None:
+    """Answer the detail submission with ``rows`` in the real envelope shape."""
+    service.respond_default(200, sql_envelope(DETAIL_COLUMNS, rows))
 
 
 class TestSameHubAcrossTheBoundary:
@@ -125,22 +116,19 @@ class TestSameHubAcrossTheBoundary:
         submissions = server.sql_requests()
         assert len(submissions) == 1  # one whole-plan submission, no page walk
         assert submissions[0]["path"] == SQL_PATH
-        assert submissions[0]["body"]["participants"] == named_participants()
+        assert set(submissions[0]["body"]) == {"sql"}  # the real contract carries the statement alone
         assert server.business_requests() == []  # the rowset path is never read
-        assert service.requests[0]["maxRows"] == 1001  # the ceiling is max_rows + 1
         server.close()
 
 
 class TestResultBoundary:
-    """The 0/1/500/501/1000 row matrix: one submission each, hasMore consistent with the ceiling."""
+    """The row matrix: one submission each — decidable counts complete, undecidable refuse."""
 
-    @pytest.mark.parametrize("row_count", (0, 1, 500, 501, 1000))
-    async def test_each_boundary_is_one_submission_with_a_consistent_end_flag(
-        self, tmp_path: Path, row_count: int
-    ) -> None:
+    @pytest.mark.parametrize("row_count", (0, 1, 501, 999))
+    async def test_each_decidable_boundary_is_one_complete_submission(self, tmp_path: Path, row_count: int) -> None:
         server = ContractRecordingServer()
         service = attach_service(server)
-        respond_detail(service, canned_detail(build_rowset(row_count)), has_more=False)
+        respond_detail(service, canned_detail(build_rowset(row_count)))
         executor = make_executor(server, tmp_path)
         result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
         assert result.row_count == row_count
@@ -149,28 +137,13 @@ class TestResultBoundary:
         assert server.business_requests() == []
         server.close()
 
-    @pytest.mark.parametrize("row_count", (1001, 1500))
-    async def test_more_rows_than_the_ceiling_arrive_as_exactly_max_rows_and_truncate(
-        self, tmp_path: Path, row_count: int
-    ) -> None:
-        """hasMore True is only trusted when exactly the ceiling's rows came back."""
+    @pytest.mark.parametrize("row_count", (500, 1000))
+    async def test_undecidable_row_boundaries_refuse_instead_of_guessing(self, tmp_path: Path, row_count: int) -> None:
+        """A count landing exactly on the service cap (500) or the plan ceiling (1000)
+        cannot prove completeness without an end flag — the whole result refuses."""
         server = ContractRecordingServer()
         service = attach_service(server)
-        rows = canned_detail(build_rowset(row_count))
-        respond_detail(service, rows[:1001], has_more=True)
-        executor = make_executor(server, tmp_path)
-        result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
-        assert result.row_count == 1000  # the final row limit lands on the delivered result
-        assert result.truncated is True
-        assert len(server.sql_requests()) == 1  # no second submission for the rest
-        assert server.business_requests() == []
-        server.close()
-
-    async def test_an_open_ended_flag_with_the_wrong_row_count_fails_the_whole_query(self, tmp_path: Path) -> None:
-        """hasMore True with fewer than the ceiling's rows cannot prove truncation."""
-        server = ContractRecordingServer()
-        service = attach_service(server)
-        respond_detail(service, canned_detail(build_rowset(1)), has_more=True)
+        respond_detail(service, canned_detail(build_rowset(row_count)))
         executor = make_executor(server, tmp_path)
         with pytest.raises(SdmExecutionFailed) as failed:
             await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
@@ -179,30 +152,19 @@ class TestResultBoundary:
         assert server.business_requests() == []
         server.close()
 
-    async def test_a_closed_flag_with_more_rows_than_the_ceiling_fails_the_whole_query(self, tmp_path: Path) -> None:
-        """hasMore False with more than the ceiling's rows is a service cap the executor cannot trust."""
+    @pytest.mark.parametrize("row_count", (1001, 1500))
+    async def test_more_rows_than_the_ceiling_arrive_as_exactly_max_rows_and_truncate(
+        self, tmp_path: Path, row_count: int
+    ) -> None:
+        """More rows than the plan ceiling prove truncation: the executor caps and marks it."""
         server = ContractRecordingServer()
         service = attach_service(server)
-        # 1001 rows with hasMore False is the valid N+1 shape; 1002 exceeds the ceiling
-        respond_detail(service, canned_detail(build_rowset(1002)), has_more=False)
+        respond_detail(service, canned_detail(build_rowset(row_count)))
         executor = make_executor(server, tmp_path)
-        with pytest.raises(SdmExecutionFailed) as failed:
-            await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
-        assert failed.value.reason == "sql-result-end"
-        assert len(server.sql_requests()) == 1
-        assert server.business_requests() == []
-        server.close()
-
-    async def test_a_missing_end_flag_fails_the_whole_query(self, tmp_path: Path) -> None:
-        server = ContractRecordingServer()
-        service = attach_service(server)
-        payload = sql_envelope(DETAIL_COLUMNS, canned_detail(build_rowset(1)), types=DETAIL_TYPES)
-        payload.pop("hasMore")
-        service.respond_default(200, payload)
-        executor = make_executor(server, tmp_path)
-        with pytest.raises(SdmExecutionFailed) as failed:
-            await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
-        assert failed.value.reason == "sql-result-end"
+        result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
+        assert result.row_count == 1000  # the final row limit lands on the delivered result
+        assert result.truncated is True
+        assert len(server.sql_requests()) == 1  # no second submission for the rest
         assert server.business_requests() == []
         server.close()
 
@@ -213,17 +175,18 @@ class TestRowShapeAnomaly:
     @pytest.mark.parametrize(
         "rows",
         [
-            [{"materials_name": "x", "copy_cnt": 2}],  # a missing column
-            [{"materials_name": "x", "copy_cnt": 2, "material_necessity": True, "extra": 1}],  # an extra column
-            ["not-a-row"],  # not an object
+            [["材料-0001", 2]],  # a short row
+            [["材料-0001", 2, True, 1]],  # a wide row
+            ["not-a-row"],  # not an array
         ],
     )
-    async def test_a_row_shape_mismatch_fails_the_whole_query(self, tmp_path: Path, rows: list[dict[str, Any]]) -> None:
+    async def test_a_row_shape_mismatch_fails_the_whole_query(self, tmp_path: Path, rows: list[Any]) -> None:
         server = ContractRecordingServer()
         service = attach_service(server)
-        service.respond_default(
-            200, sql_envelope(DETAIL_COLUMNS, rows, types=DETAIL_TYPES, participants=named_participants())
-        )
+        payload = sql_envelope(DETAIL_COLUMNS, [])
+        payload["rows"] = rows
+        payload["row_count"] = len(rows)
+        service.respond_default(200, payload)
         executor = make_executor(server, tmp_path)
         with pytest.raises(SdmExecutionFailed) as failed:
             await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
@@ -232,22 +195,16 @@ class TestRowShapeAnomaly:
         assert server.business_requests() == []
         server.close()
 
-    async def test_a_type_map_not_covering_the_columns_fails_the_whole_query(self, tmp_path: Path) -> None:
+    async def test_a_row_count_disagreeing_with_the_rows_fails_the_whole_query(self, tmp_path: Path) -> None:
         server = ContractRecordingServer()
         service = attach_service(server)
-        service.respond_default(
-            200,
-            sql_envelope(
-                DETAIL_COLUMNS,
-                canned_detail(build_rowset(1)),
-                types={"materials_name": "Utf8", "copy_cnt": "Int64"},  # material_necessity undeclared
-                participants=named_participants(),
-            ),
-        )
+        payload = sql_envelope(DETAIL_COLUMNS, canned_detail(build_rowset(1)))
+        payload["row_count"] = 5
+        service.respond_default(200, payload)
         executor = make_executor(server, tmp_path)
         with pytest.raises(SdmExecutionFailed) as failed:
             await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
-        assert failed.value.reason == "sql-result-types"
+        assert failed.value.reason == "sql-result-rows"
         assert len(server.sql_requests()) == 1
         assert server.business_requests() == []
         server.close()
@@ -265,17 +222,9 @@ class TestRowShapeAnomaly:
     ) -> None:
         server = ContractRecordingServer()
         service = attach_service(server)
-        rows = [{column: "x" for column in columns if column}]
-        service.respond_default(
-            200,
-            {
-                "columns": list(columns),
-                "columnTypes": {column: "Utf8" for column in columns if column},
-                "rows": rows,
-                "hasMore": False,
-                "participants": named_participants(),
-            },
-        )
+        payload = sql_envelope(DETAIL_COLUMNS, [])
+        payload["columns"] = list(columns)
+        service.respond_default(200, payload)
         executor = make_executor(server, tmp_path)
         with pytest.raises(SdmExecutionFailed) as failed:
             await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
@@ -285,28 +234,19 @@ class TestRowShapeAnomaly:
         server.close()
 
 
-class TestParticipantEchoDrift:
-    """A result computed over another participant contract is discarded whole."""
+class TestUnknownEchoFields:
+    """The real contract has no participant echo: a stale echo-shaped field is inert."""
 
-    @pytest.mark.parametrize(
-        "echo",
-        [
-            [{"code": NAMED_CODE, "publishedVersion": "v2", "snapshot": SNAPSHOT}],  # another version
-            [{"code": NAMED_CODE, "publishedVersion": "v3", "snapshot": "batch-other"}],  # another snapshot
-            [{"code": "S00017H", "publishedVersion": "v3", "snapshot": SNAPSHOT}],  # the view id, not the code
-            [],  # no echo at all
-        ],
-    )
-    async def test_a_drifted_echo_fails_the_whole_query(self, tmp_path: Path, echo: list[dict[str, str]]) -> None:
+    async def test_a_stale_echo_field_carries_no_verification_weight(self, tmp_path: Path) -> None:
         server = ContractRecordingServer()
         service = attach_service(server)
-        service.respond_default(
-            200, sql_envelope(DETAIL_COLUMNS, canned_detail(build_rowset(1)), types=DETAIL_TYPES, participants=echo)
-        )
+        payload = sql_envelope(DETAIL_COLUMNS, canned_detail(build_rowset(1)))
+        payload["participants"] = [{"code": NAMED_CODE, "publishedVersion": "v2", "snapshot": "batch-other"}]
+        service.respond_default(200, payload)
         executor = make_executor(server, tmp_path)
-        with pytest.raises(SdmExecutionFailed) as failed:
-            await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
-        assert failed.value.reason == "version-drift"
+        result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
+        assert result.row_count == 1
+        assert result.truncated is False
         assert len(server.sql_requests()) == 1
         assert server.business_requests() == []
         server.close()
@@ -365,7 +305,7 @@ class TestEnvelopeConventions:
         result = await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
         assert result.row_count == 501
         assert result.truncated is False
-        assert set(DETAIL_COLUMNS) == set(result.column_types)
+        assert set(DETAIL_COLUMNS) == set(result.column_types)  # declared columns cite the manifest types
         assert result.engine == "sdm"
         submissions = server.sql_requests()
         assert len(submissions) == 1
@@ -373,11 +313,10 @@ class TestEnvelopeConventions:
         assert submission["path"] == SQL_PATH
         assert submission["authorization"] == f"Bearer {QUERY_VALUE}" and submission["api_key"] == ""
         body = submission["body"]
-        assert body["participants"] == named_participants()
-        assert body["maxRows"] == 1001
+        assert set(body) == {"sql"}  # the real contract carries the statement alone
         # the submitted statement addresses the model by its published code
         # (the catalog-qualified logical table is stripped), in the PG dialect
-        statement = body["statement"]
+        statement = body["sql"]
         assert f"FROM {NAMED_CODE}" in statement and "sdm_gz" not in statement
         assert statement.rstrip().endswith("ORDER BY id")
         assert all(column in statement for column in DETAIL_COLUMNS)
@@ -396,7 +335,7 @@ class TestEnvelopeConventions:
         executor = make_executor(server, tmp_path)
         sql = f"SELECT materials_name, copy_cnt, material_necessity FROM sdm_gz.{TABLE} ORDER BY copy_cnt DESC"
         await executor.execute(sql, namespace=NS, data_source_id=SRC, max_rows=1000)
-        statement = server.sql_requests()[0]["body"]["statement"]
+        statement = server.sql_requests()[0]["body"]["sql"]
         assert "ORDER BY copy_cnt DESC NULLS LAST" in statement
         assert "sdm_gz" not in statement
         server.close()

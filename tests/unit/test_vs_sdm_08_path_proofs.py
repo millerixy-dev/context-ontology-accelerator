@@ -70,9 +70,8 @@ CONSOLE_ONLY = "user-console-only"
 WITHOUT_GROUP_COLUMN = ("id", "materials_id", "materials_name", "copy_cnt", "material_necessity")
 AGGREGATE_QUESTION = "按材料类型统计物料数量"
 AGGREGATE_COLUMNS = ("materials_type", "material_count")
-AGGREGATE_TYPES = {"materials_type": "Utf8", "material_count": "Int64"}
 AGGREGATE_ROWS = [{"materials_type": "A", "material_count": 500}, {"materials_type": "B", "material_count": 1}]
-AGGREGATE_ANSWER = sql_envelope(AGGREGATE_COLUMNS, AGGREGATE_ROWS, types=AGGREGATE_TYPES)
+AGGREGATE_ANSWER = sql_envelope(AGGREGATE_COLUMNS, AGGREGATE_ROWS)
 
 
 class QuestionSqlWriter(StubSqlWriter):
@@ -104,7 +103,7 @@ def answer_aggregate(stack_or_server: Any) -> None:
         stack_or_server.sql_service.respond_matching("COUNT(*)", AGGREGATE_ANSWER)
 
 
-# 逐模型资格矩阵：(范围, 主模型 detailRead, 伴生模型 detailRead, 语句, 提交体携带的参与者)
+# 逐模型资格矩阵：(范围, 主模型 detailRead, 伴生模型 detailRead, 语句, 提交体寻址的模型)
 # VS-SDM-014：取行授权不再是 SQL 执行前提，每个格子都是同一笔整体提交。
 MATRIX = (
     ("primary", None, None, DETAIL_SQL, (CODE,)),
@@ -204,9 +203,7 @@ class TestSameIdentityPathQualification:
         aggregate = serve_body(await post_invoke(stack, sql_payload(AGGREGATE_QUESTION)))
         assert aggregate["result"]["resultRows"] == AGGREGATE_ROWS
         assert len(server.sql_requests()) == 2  # one submission per approved plan, neither path refused
-        assert [request["body"]["participants"] for request in server.sql_requests()] == [
-            [{"code": CODE, "publishedVersion": "v3", "snapshot": "batch-2026-12-26"}]
-        ] * 2
+        assert all(set(request["body"]) == {"sql"} for request in server.sql_requests())
         assert server.business_requests() == []  # detailRead never opens the rowset path either
         server.close()
 
@@ -274,7 +271,9 @@ class TestPerModelPathMatrix:
         body = serve_body(await post_invoke(stack, sql_payload(sql)))
         assert body["result"]["resultRows"]
         assert len(server.sql_requests()) == 1  # one whole-plan submission, whatever detailRead records
-        assert [item["code"] for item in server.sql_requests()[0]["body"]["participants"]] == list(participants)
+        submitted = server.sql_requests()[0]["body"]
+        assert set(submitted) == {"sql"}  # the real contract carries the statement alone
+        assert all(code in submitted["sql"] for code in participants)  # each participant rides its published code
         assert [probe.calls for probe in stack.probes] == [2]  # before-first-read and before-delivery
         assert server.business_requests() == []  # no model rowset page on any cell
         server.close()
