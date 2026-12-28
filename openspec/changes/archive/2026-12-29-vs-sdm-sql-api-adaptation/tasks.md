@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　[SDM-014](../archive/2026-12-28-vs-sdm-014-sdm-only-execution/design.md) 已归档，单入口执行语义为基线。真实契约证据见 [SDM-09 上游反馈](../vs-sdm-09-real-model-acceptance/upstream-feedback.md)2026-12-28 补充。解除 [SDM-09](../vs-sdm-09-real-model-acceptance/tasks.md) 任务 2.2 的闭环阻塞。
+**实施依赖**　[SDM-014](../../archive/2026-12-28-vs-sdm-014-sdm-only-execution/design.md) 已归档，单入口执行语义为基线。真实契约证据见 [SDM-09 上游反馈](../../vs-sdm-09-real-model-acceptance/upstream-feedback.md)2026-12-28 补充。解除 [SDM-09](../../vs-sdm-09-real-model-acceptance/tasks.md) 任务 2.2 的闭环阻塞。
 
 ## 1. 提交体与寻址适配
 

@@ -52,7 +52,7 @@ VS 状态按 AGENTS.md 定义；“已完成”限于验收记录明确的交付
 | VS-SDM-06 | 模型联邦 | 验收中 | [vs-sdm-06-model-federation](../../openspec/changes/archive/2026-12-27-vs-sdm-06-model-federation/)（已归档，实施） | [记录](../../openspec/changes/archive/2026-12-27-vs-sdm-06-model-federation/acceptance.md)：合成关系验收；真实获准关系延期，由 [SDM-10](../../openspec/changes/vs-sdm-10-federation-isolation/acceptance.md) 跟踪 |
 | VS-SDM-07 | 运行契约 | 已完成 | [vs-sdm-07-runtime-contract](../../openspec/changes/archive/2026-12-27-vs-sdm-07-runtime-contract/)（已归档，实施） | [记录](../../openspec/changes/archive/2026-12-27-vs-sdm-07-runtime-contract/acceptance.md)：夹具装配与拒绝链验收；真实模型交 09，原生回归 4 项既有失败见记录 |
 | VS-SDM-08 | 授权范围 | 已完成 | [vs-sdm-08-authorization-scope](../../openspec/changes/archive/2026-12-27-vs-sdm-08-authorization-scope/)（已归档，实施） | [记录](../../openspec/changes/archive/2026-12-27-vs-sdm-08-authorization-scope/acceptance.md)：夹具范围验收；真实授权存储及控制台维护入口未验证或不在范围 |
-| VS-SDM-09 | 真实模型验收 | 进行中 | [vs-sdm-09-real-model-acceptance](../../openspec/changes/vs-sdm-09-real-model-acceptance/)（活动，实施）；另见下方信封适配的阻塞关系 | [记录](../../openspec/changes/vs-sdm-09-real-model-acceptance/acceptance.md)：真实查询成功页及闭环受阻，若干实施和验收任务未完成 |
+| VS-SDM-09 | 真实模型验收 | 进行中 | [vs-sdm-09-real-model-acceptance](../../openspec/changes/vs-sdm-09-real-model-acceptance/)（活动，实施）；另见下方信封适配与 SQL API 适配的阻塞关系 | [记录](../../openspec/changes/vs-sdm-09-real-model-acceptance/acceptance.md)：真实查询成功页及闭环受阻，若干实施和验收任务未完成 |
 | VS-SDM-10 | 联邦隔离 | 进行中 | [vs-sdm-10-federation-isolation](../../openspec/changes/vs-sdm-10-federation-isolation/)（活动，实施） | [记录](../../openspec/changes/vs-sdm-10-federation-isolation/acceptance.md)：本机机制部分通过；真实关系和多项对照待 09 及获准关系 |
 | VS-SDM-11 | 执行后端 SPI | 已完成 | [vs-sdm-11-execution-backend-spi](../../openspec/changes/archive/2026-12-27-vs-sdm-11-execution-backend-spi/)（已归档，实施） | [记录](../../openspec/changes/archive/2026-12-27-vs-sdm-11-execution-backend-spi/acceptance.md)：本机 SPI 范围验收；真实模型交 09，原生回归 4 项既有失败见记录 |
 | VS-SDM-12 | SQL 下推 | 已完成 | [vs-sdm-12-sql-pushdown](../../openspec/changes/archive/2026-12-27-vs-sdm-12-sql-pushdown/)（已归档，实施） | [记录](../../openspec/changes/archive/2026-12-27-vs-sdm-12-sql-pushdown/acceptance.md)：夹具下推范围验收；真实服务待 09/10，报告列有回归失败 |
@@ -109,6 +109,7 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 | [vs-console-serve-mcp-page](../../openspec/changes/archive/2026-12-26-vs-console-serve-mcp-page/) | 已归档 | **独立控制台 change**；关联 MCP 页面入口和配置提示，不等同 VS-MCP-01 的发现能力或 MCP 运行时就绪。 |
 | [vs-native-mcp-extension-compatibility](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/) | 已归档 | **跨切片支撑**；通用 MCP 分派扩展，是 VS-SDM-05 的前置能力。 |
 | [vs-sdm-envelope-adaptation](../../openspec/changes/archive/2026-12-28-vs-sdm-envelope-adaptation/) | 已归档（2026-12-28） | **VS-SDM-09 的关联阻塞修复 change**；SDM 元数据适配解除真实验收的部分阻塞，也影响 VS-SDM-10。适配与真实模型验收分别记录；查询成功页契约问题不由本项解决。 |
+| [vs-sdm-sql-api-adaptation](../../openspec/changes/archive/2026-12-29-vs-sdm-sql-api-adaptation/) | 已归档（2026-12-29） | **VS-SDM-09 的关联阻塞修复 change**；连接器 SQL 下推路径适配真实 `/v1/sql/query` 契约，并前置 VS-SDM-10 联邦实施。真实服务端到端未执行，并入 [SDM-09 验收](../../openspec/changes/vs-sdm-09-real-model-acceptance/acceptance.md)跟踪。 |
 | [vs-semantic-model-sql-view](../../openspec/changes/vs-semantic-model-sql-view/) | 活动 | **总体 change（Epic）**；覆盖 SDM-07–13 及 014 的实施安排及 SDM-09/10 验收，见其设计和任务索引，不作为各切片的实施 change。 |
 
 ## 原生本体发布与单实例 Fuseki
