@@ -1,0 +1,16 @@
+{
+  "namespaceId": "REPLACE_NAMESPACE_ID",
+  "sourceId": "REPLACE_SOURCE_ID",
+  "modelCode": "item_impl_detail",
+  "registryPath": "/etc/coa/sdm/registry.json",
+  "versionManifestPath": "/etc/coa/sdm/versions.json",
+  "bindingManifestPath": "/etc/coa/sdm/bindings.json",
+  "readinessStorePath": "/etc/coa/sdm/readiness.json",
+  "subjectScopePath": "/etc/coa/sdm/subjects.json",
+  "credentialScopePath": "/etc/coa/sdm/credentials-scope.json",
+  "releaseEvidencePath": "/etc/coa/sdm/release-evidence.json",
+  "snapshotBasis": "REPLACE_APPROVED_SNAPSHOT_BASIS",
+  "queryAuthMode": "bearer",
+  "sqlQueryPath": "REPLACE_APPROVED_SDM_SQL_PATH",
+  "federationModels": []
+}

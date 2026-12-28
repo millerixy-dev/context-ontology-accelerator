@@ -4,6 +4,12 @@
 
 历史编号保持原样，不自动换算为新编号。台账中“关联”区分实施、总体覆盖、配套和阻塞等关系；关联不自动代表同一验收范围。负责人尚未统一登记，分配来源为下列链接的历史 change 或规划文档。
 
+## 当前查询排期
+
+1. [VS-SDM-014](#vs-sdm-014) 优先统一正式 SQL 执行入口。归档后完成 [VS-SDM-09](../../openspec/changes/vs-sdm-09-real-model-acceptance/tasks.md) 的 S00017G 单模型验收，核对真实授权、模型版本、数据读取范围和独立基准。VS-SDM-10 联邦验收单列。
+2. 原生本体绑定走 [008](#vs-ontology-008)，换版和迁移只验收 [005](#vs-ontology-005)、[006](#vs-ontology-006) 的 SDM 路径。绑定回环测试不能替代真实数据查询验收。
+3. 暂缓 Neo4j 专项，包括 VS02A 后续工作、VS02B、VS02C 和 [007](#vs-ontology-007)。保留原 VS 状态和 change 记录。SDM 交付无需等待这些切片。
+
 ## 领域与编号分配
 
 | 领域 | 范围 | 历史占用与新编号起点 |
@@ -26,9 +32,9 @@ VS 状态按 AGENTS.md 定义；“已完成”限于验收记录明确的交付
 | VS00 | 临时 schema 补丁 | 进行中 | [vs00-local-schema-patch](../../openspec/changes/vs00-local-schema-patch/)（活动，实施）；跟踪临时补丁 VS00-AUTH-01 的移除 | [记录](../../openspec/changes/vs00-local-schema-patch/tasks.md)：临时补丁已实施；移除及回归任务 2.1–2.3 未完成 |
 | VS01 | 本体及 Neo4j 模型发现 | 已完成 | [vs01-neo4j-model-discovery](../../openspec/changes/archive/2026-12-18-vs01-neo4j-model-discovery/)（已归档，实施） | [记录](../../docs/local/vs01-dev-environment.md)：本机 M1 范围通过；独立只读账号及正式图源激活当时延期，见该记录 7.2/7.3 |
 | VS02 | 单订单查询 | 已完成 | [vs02-neo4j-order-query](../../openspec/changes/archive/2026-12-20-vs02-neo4j-order-query/)（已归档，实施） | [记录](../../openspec/changes/archive/2026-12-20-vs02-neo4j-order-query/m2-acceptance.md)：M2 隔离合成图范围通过；真实部署、独立只读账号及缺图场景当时未验证 |
-| VS02A | 授权首单查询 | 验收中 | [vs02a-authorized-first-order-query](../../openspec/changes/vs02a-authorized-first-order-query/)（活动，实施）；另有关联的原生 MCP 配套实施与验收及固定测试账号，见下表 | [记录](../../openspec/changes/vs02a-authorized-first-order-query/acceptance.md)：真实服务首单及拒绝用例已验；任务 1.3 双进程专项仍未完成 |
-| VS02B | 在途撤权 | 规划中 | 暂无对应 change；[在途撤权设计](../architecture/authorization/implementation/first-order-query/vs02b-revocation.md)，规划中 | — |
-| VS02C | 部分关系查询 | 进行中 | [vs02c-cypher-capability-questions-partial](../../openspec/changes/vs02c-cypher-capability-questions-partial/)（活动，实施）；部分覆盖规划 VS03，具体边界见下节 | — |
+| VS02A | 授权首单查询 | 验收中 | [vs02a-authorized-first-order-query](../../openspec/changes/vs02a-authorized-first-order-query/)（活动，实施）；另有关联的原生 MCP 配套实施与验收及固定测试账号，见下表 | [记录](../../openspec/changes/vs02a-authorized-first-order-query/acceptance.md)：真实服务首单、拒绝用例与任务 1.3 双进程 OIDC 矩阵已验，后续暂缓 |
+| VS02B | 在途撤权 | 规划中 | 暂无对应 change；[在途撤权设计](../architecture/authorization/implementation/first-order-query/vs02b-revocation.md)，规划中 | 暂缓 |
+| VS02C | 部分关系查询 | 进行中 | [vs02c-cypher-capability-questions-partial](../../openspec/changes/vs02c-cypher-capability-questions-partial/)（活动，实施）；部分覆盖规划 VS03，具体边界见下节 | 暂缓 |
 | VS-POC-01 | 授权兼容性验证 | 已完成 | [vs-poc-01-local-authorization-compatibility](../../openspec/changes/archive/2026-12-20-vs-poc-01-local-authorization-compatibility/)（已归档，实施） | [记录](../../docs/architecture/authorization/related/local-engine-backend/vs-poc-01-compatibility-report.md)：两端同基线对照完成，未验证项为零 |
 | VS-AUTH-01 | 自托管授权 | 已完成 | [vs-auth-01-local-authorization](../../openspec/changes/archive/2026-12-20-vs-auth-01-local-authorization/)（已归档，实施） | [记录](../../docs/architecture/authorization/implementation/slices/vs-auth-01-acceptance-report.md)：A–F 验收通过；报告列有既有回归失败 |
 | VS-AUTH-02 | OIDC 身份接入 | 已完成 | [vs-auth-02-local-oidc](../../openspec/changes/archive/2026-12-20-vs-auth-02-local-oidc/)（已归档，实施） | [记录](../../docs/architecture/authorization/implementation/slices/vs-auth-02-acceptance-report.md)：6.1–6.4 集成验收通过 |
@@ -92,7 +98,7 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 
 | Change | 状态 | 归属及关联 |
 | --- | --- | --- |
-| [vs-native-mcp-local-query](../../openspec/changes/archive/2026-12-24-vs-native-mcp-local-query/) | 已归档 | **VS02A 配套实施与验收**：通过原生 MCP 复跑 VS02A；不替代 VS02A 尚未完成的任务。[历史基线记录](../architecture/authorization/related/local-engine-backend/vs-ontology-engine-local-backend-baseline.md)曾将此轮称为 VS-MCP-01，需与已有 VS-MCP-01 主 change 区分。 |
+| [vs-native-mcp-local-query](../../openspec/changes/archive/2026-12-24-vs-native-mcp-local-query/) | 已归档 | **VS02A 配套实施与验收**：通过原生 MCP 复跑 VS02A；验收范围以 VS02A 自身记录为准。[历史基线记录](../architecture/authorization/related/local-engine-backend/vs-ontology-engine-local-backend-baseline.md)曾将此轮称为 VS-MCP-01，需与已有 VS-MCP-01 主 change 区分。 |
 | [vs-local-fixed-test-accounts](../../openspec/changes/archive/2026-12-24-vs-local-fixed-test-accounts/) | 已归档 | **独立支撑 change**；关联 VS02A 测试环境，提供固定测试身份和可重复联调，不作为 VS02A 正式验收子项。 |
 | [vs-native-namespace-identity](../../openspec/changes/archive/2026-12-24-vs-native-namespace-identity/) | 已归档 | **独立交付**；复用 VS-ONTOLOGY-ENGINE-LOCAL-BACKEND 的装配，与 VS-CONSOLE-02 的独立方案及数据归属分开。 |
 | [vs-jdbc-source-local](../../openspec/changes/archive/2026-12-25-vs-jdbc-source-local/) | 已归档 | **独立交付**；登记 JDBC、扫描、表评审和数据目录，与 VS-ONTOLOGY-ENGINE-LOCAL-BACKEND 关联装配及数据流，非自动归属该 VS。 |
@@ -107,7 +113,7 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 
 ## 原生本体发布与单实例 Fuseki
 
-[Model 与 Serve 统一原生本体发布规划](./model-serve-native-release.md)已通过。以下编号按分支暂定。前置依赖指相应实施 change 的验收与归档，无需等待其他 VS 的整体验收。005、006 按后端分别留证，两个范围均通过才标记该片整体完成。
+[Model 与 Serve 统一原生本体发布规划](./model-serve-native-release.md)已通过。以下编号按分支暂定。前置依赖指相应实施 change 的验收与归档，无需等待其他 VS 的整体验收。005、006 当前仅验收 SDM 路径，Neo4j 暂缓，验收结论仅适用于已验证的范围。
 
 <a id="vs-ontology-002"></a>
 
@@ -145,12 +151,14 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 - 交付目标与验收范围　共用原生部署身份和只读模型快照，发现路由只登记一次。以测试替身验证独立注册、策略选择、卸载、冲突拒绝与故障隔离。
 - 前置依赖　[003](#vs-ontology-003) 的单实例读取，无具体查询后端依赖。
 - 关联 change　无实施 change，尚未创建。
-- 后续与历史关系　原 004 的 Neo4j 专项移至 [007](#vs-ontology-007)，新增 [008](#vs-ontology-008) 承接 SDM。两片独立实施和验收。
+- 后续与历史关系　原 004 的 Neo4j 专项移至 [007](#vs-ontology-007)，新增 [008](#vs-ontology-008) 承接 SDM。当前只推进 008。
 - 多 change 的 tag 主题　无
 
 <a id="vs-ontology-007"></a>
 
 ### VS-ONTOLOGY-007　Neo4j 原生本体绑定适配
+
+当前暂缓。以下保留原规划，SDM 绑定、换版与迁移均无需 007。
 
 - 编号状态　正式（已提交 dev/v0.4.0）
 - VS 状态　已完成
@@ -182,7 +190,7 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 - VS 状态　已完成
 - 负责人或分配来源　[单实例规划 005](./model-serve-native-release.md#vs-ontology-005)，负责人待确认
 - 交付目标与验收范围　分别验证排空、换版、绑定重验、部分失败、重启及回滚。原生部署失效关闭受管域，单后端故障仅关闭该后端。
-- 前置依赖　Neo4j 路径依赖 [007](#vs-ontology-007)，SDM 路径依赖 [008](#vs-ontology-008) 的绑定契约。两条路径可分别推进。
+- 前置依赖　当前只依赖 [008](#vs-ontology-008) 的 SDM 绑定契约。依赖 [007](#vs-ontology-007) 的 Neo4j 路径暂缓。
 - 关联 change　无实施 change，尚未创建。
 - 后续与历史关系　分别向 [006](#vs-ontology-006) 提供对应路径的换版与恢复证据。
 - 多 change 的 tag 主题　待确认，评估后按后端分别登记。
@@ -194,7 +202,7 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 - 编号状态　正式（已提交 dev/v0.4.0）
 - VS 状态　已完成
 - 负责人或分配来源　[单实例规划 006](./model-serve-native-release.md#vs-ontology-006)，负责人待确认
-- 交付目标与验收范围　分别核对仅 Neo4j、仅 SDM 配置。每套 K8s 仅保留一个 Fuseki，验证独立凭据、迁移、重建与恢复，更新部署文档。
+- 交付目标与验收范围　当前仅核对 SDM 配置，Neo4j 配置暂缓。每套 K8s 仅保留一个 Fuseki，验证独立凭据、迁移、重建与恢复，更新部署文档。
 - 前置依赖　[005](#vs-ontology-005) 对应后端的换版与恢复实施范围，无需另一后端整体验收。
 - 关联 change　无实施 change，尚未创建。
 - 后续与历史关系　承接[当前三实例编排](../../deploy/k8s/standalone/README.md)，保留旧数据恢复路径。SDM 真实查询放行另验。
