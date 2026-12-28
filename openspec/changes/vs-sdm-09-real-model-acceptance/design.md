@@ -6,19 +6,21 @@
 
 ### 实施依赖
 
-[SDM-13](../archive/2026-12-27-vs-sdm-13-execution-routing/design.md) 验收归档后实施，复核 07、08、11、12 的交付。向 [SDM-10](../vs-sdm-10-federation-isolation/design.md) 提供真实单模型验收记录，联邦不阻塞单表。 [总体依赖图](../vs-semantic-model-sql-view/design.md#implementation-plan) · [本切片验收规格](specs/sdm-tier2-mcp/spec.md)
+既有 13 基线验证保留。最终验收依赖 [SDM-014](../archive/2026-12-28-vs-sdm-014-sdm-only-execution/design.md) 归档。向 [SDM-10](../vs-sdm-10-federation-isolation/design.md) 提供真实单模型验收记录，联邦不阻塞单表。 [总体依赖图](../vs-semantic-model-sql-view/design.md#implementation-plan) · [本切片验收规格](specs/sdm-tier2-mcp/spec.md)
 
 ## Goals / Non-Goals
 
-验证真实 S00017H 在自托管环境下从 Scan、Catalog、Model 到 Serve 的闭环。复用现有部署和两项工具，新增受控验收编排与证据检查。排除多表 JOIN、全量工具接入和自动批准。
+以真实 S00017G 为当前候选，验证自托管环境下从 Scan、Catalog、Model 到 Serve 的闭环。S00017H 的函数故障和专属验收独立延期。复用现有部署和两项工具，新增受控验收编排与证据检查。排除多表 JOIN、全量工具接入和自动批准。
 
 ## Decisions
 
 1. **EP9.1 外围编排**　由受信运维入口运行 AcceptanceRunner，复用 Sources、专用 worker、[BindingWorkflow](../../../deploy/sdm-connector/sdm_connector/binding_workflow.py#L231) 和 [ActivationCoordinator](../../../deploy/sdm-connector/sdm_connector/readiness.py#L213)。模型与预期字段从验收配置输入。取得真实授权后核对当前发布与历史观察的差异，单独留存脱敏摘要。独立证明行键，禁止仅靠按待证键分页的结果自证。显式空关系保留零外键，关系不可读则阻止发布。
 2. **EP9.2 隔离验收与正常放行**　在普通流量尚未放行的受控域，通过仅部署者可启用、绑定指定主体与候选版本的验收入口执行。验收路径沿用 OIDC、Cedar、07、08 与全部就绪检查。验收实例和普通实例使用隔离的路由及资格记录，客户端参数无法切换模式。验收在与目标一致的域、源、审批和权限条件下运行。常规装配在就绪复核之外组合 ReleaseEvidenceGate，校验绑定、契约摘要、部署、范围和有效期，缺任一项则关闭。
-3. **EP9.3 独立基准**　以真实 OIDC 经原生 /mcp 完成 initialize、tools/list、describe_schema 和显式 query。发现和查询分别判权。用同权限、同版本、同数据快照的 SDM API 独立完整读取作参考，不能复用待测执行器的结果。按 materials_name、copy_cnt、material_necessity 比较类型化多重集，按 materials_type 比较 COUNT(*)，保留 NULL 和重复值。确保未截断，若受限则选取可完整对照的核准范围并记录范围。记录凭据引用的脱敏标识、版本、键证据引用、快照、计数、差异、关联号及耗时，原始业务行只在受控比较期间使用。
+3. **EP9.3 独立基准**　以真实 OIDC 经原生 /mcp 完成 initialize、tools/list、describe_schema 和显式 query。发现和查询分别判权。用同权限、同版本、同数据快照的 SDM API 独立完整读取作参考，不能复用待测执行器的结果。按 G 已审核字段比较类型化多重集和分组计数，保留 NULL 和重复值。确保未截断，若受限则选取可完整对照的核准范围并记录范围。记录凭据引用的脱敏标识、版本、键证据引用、快照、计数、差异、关联号及耗时，原始业务行只在受控比较期间使用。
 
-4. **EP9.4 核对执行证据**　使用 13 的默认 SDM 配置。记录部署后端、契约版本、脱敏请求号和各后端调用次数。下推每条计划仅一次 SQL，零模型分页、零 DataFusion 会话。基准流量另计。补充路径须单独核准并标记证据范围，不以其成功替代远端验收。S00017C 的控制台计数只用于烟测，S00017H 未获正式服务成功前保留阻塞。
+4. **EP9.4 核对执行证据**　记录正式契约版本、脱敏请求号和调用次数。每条获准计划仅一次 SQL、零模型分页、零自托管会话。基准流量另计。S00017C 控制台计数只用于烟测，G 须取得正式服务与一致性证据，H 独立延期。
+
+5. **EP9.5 一致性分层**　模型定义版本与业务数据读取一致性分别核实。SDM 单次 SQL 确认执行模型、授权、单语句及跨源读取语义和结果截断。只有独立取证选择分页时才需核准稳定全序、结束条件和可重复读取保障。版本字段回显只是候选方式，正式契约中的等价证明须经评审并验证。现有实现的信封校验在完成相应改造和验收前仍有效。
 
 ### UML 类图 · 扩展点与依赖方向
 
@@ -68,10 +70,10 @@ sequenceDiagram
     R->>P: OIDC 和 describe_schema
     P-->>R: 获准活动词表
     R->>P: query 明细和分类计数
-    P->>D: 默认 SDM 部署，每条下推计划一次 SQL
+    P->>D: SDM 单入口部署，每条下推计划一次 SQL
     D-->>P: 结果或失败
     P-->>R: 经复核的结果和关联号
-    R->>R: 独立核对后端调用次数与失败阶段
+    R->>R: 核对 SQL 次数、零取页及失败阶段
     R->>D: 独立获取同权限同快照完整行集
     D-->>R: 基准行或错误
     R->>R: 核对多重集、聚合与拒绝路径
@@ -86,7 +88,7 @@ sequenceDiagram
 
 ## Risks / Trade-offs
 
-历史 502 仅为故障样本。缺少真实凭据、成功页、稳定快照、独立行键或同权限基准时，保持真实验收任务未完成。材料模型的声明类型需逐列验证，特别是 page_format 及 JSON 表达式列。合成 A=500、B=1 仅适用于指定夹具。
+历史 502 仅为故障样本。缺少真实凭据、正式 SQL 成功响应、可信读取范围、独立行键或同权限基准时，保持真实验收任务未完成。材料模型的声明类型需逐列验证，特别是 page_format 及 JSON 表达式列。合成 A=500、B=1 仅适用于指定夹具。
 
 ## Migration Plan
 
