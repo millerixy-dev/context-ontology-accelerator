@@ -1,6 +1,6 @@
 # VS02A 验收记录
 
-按 [tasks.md](tasks.md) 分组记录实施与验收证据。分组提交与 tag：`vs02a-group1-…`（A1）、`vs02a-group3-…`（A3）、`vs02a-group2-…`（A2）、`vs02a-group4a-…`（4.2/4.3/4.5）、`vs02a-group4b-…`（4.1/4.4）、`vs02a-group5-…`（本记录）。
+按 [tasks.md](tasks.md) 分组记录实施与验收证据。分组提交与 tag：`vs02a-group1-…`（A1）、`vs02a-group3-…`（A3）、`vs02a-group2-…`（A2）、`vs02a-group4a-…`（4.2/4.3/4.5）、`vs02a-group4b-…`（4.1/4.4）、`vs02a-group5-…`（本记录）、`vs02a-group6-…`（1.3 双进程矩阵）。
 
 ## 受控测试范围（已验证）
 
@@ -68,7 +68,21 @@ MCP 查询关联号 `33c916b6569b4cc6954d72ee9d559812` 与 Serve 准入的 reque
 
 5.2 矩阵无未执行项。定向回归按包运行，MCP 本地授权、显式查询、Serve 入口及双域测试共 241 项通过，Serve 装配测试 36 项通过；复核轮另含启动装配契约回归 3 项与新增探测分事务改动后的执行器/图源定向回归。Ruff、改动源模块的定向 mypy 检查及 OpenSpec 严格校验通过。coa-mcp wheel 构建成功并包含本地 Cedar 策略。
 
+## 1.3 双进程真实 OIDC 矩阵（2026-12-28）
+
+验收栈为独立重建的本机环境（`coa-vs02a13-*`）：正式激活 retail / B（deployment_seq=1，激活报告摘要前缀 `13b79f57130e`），图源 s2-neo4j、代次 s2-batch-001；Neo4j 5.26.35 Enterprise 与驱动 6.4.1，只读证明分别绑定激活账号 `vs01_reader` 与查询账号 `vs02a_iup3kn_query`（角色 PUBLIC、reader）。`coa-local-query-serve`（8907）与 `coa-local-http-mcp`（8909）两个独立进程各自完整加载同一 OIDC 与信任配置及隔离的角色、授权、绑定表；两位用户经 Keycloak 26.4.7 授权码 + S256 PKCE 真实登录，realm 主体 `nni-admin`、`nni-outsider` 经 `coa-auth oidc bind` 绑定到本地主体 `vs02a13-query-user`、`vs02a13-viewer-user`。验收前仅修复验收夹具（图注册表重复目标、Fuseki reader 凭据、进程环境变量导出），产品代码零改动。
+
+- **同一主体、两端一致**　query 用户令牌调用 `query`（standard / Tier 2 / nl_to_cypher），MCP 判权 ALLOWED，Serve 独立复验后 admitted/dispatch，执行审计 executed / 1 行 `[{"order_id":"O001","order_status":"PAID"}]`。MCP 关联号 `8686a4e23dfb4648aebe5c8a70a904c5` 与 Serve 执行审计 request_id 一致，Serve 准入 correlationId `54458ccd9c744b2f8a35d42bcd3931fa`。
+- **切换用户**　viewer 用户令牌同一提问，作为 `vs02a13-viewer-user` 交付同一行；MCP `40903f621e9b4e4b96b23d096d42ab2b`，Serve 准入 `e332db0c666d425b8eb0995c332e3b16`。
+- **无令牌**　MCP 握手 401 `missing_bearer`（`4d6b4e024e2249e499d5f1d2df350e0d`），Serve 零审计、零转发。
+- **错误受众**　同 issuer 无 API audience 的令牌 401 `signature_or_claims_rejected:Token audience mismatch: expected one of ['coa-local-api'], got account`（`2f675a50048e430c814dd291a7b4d9ac`），零转发。
+- **伪造 profile**　篡改 `sub` 与 `preferred_username`、保留原签名的令牌 401 `signature_or_claims_rejected:Invalid token: Signature verification failed`（`1c32903eba7542db83fa91ee4be24697`），零转发。
+- **跨域访问**　未注册命名空间在 MCP 域准入以 `NAMESPACE_UNAVAILABLE / cedar-denied` 终止（`4d8db46fa5944072ae3433f3511f4715`），响应关联号一致，Serve 零转发、零业务读取。
+- **解析期间主体重绑定**　`coa-auth oidc bind` 尝试把 query 用户的活动主体改绑到另一本地主体，绑定存储的条件写入以 `BindingConflictError("identity already bound to …")` 拒绝，绑定行未变；原令牌重放在两端仍解析为原主体并交付同一行（MCP `e685fdaa4fa6441fb0914ffa5a9da311`，Serve 准入 `64ad50d62f7442b18d666bfcdc672ee5`）。
+- **授权依赖故障**　仅 Serve 侧授权端点指向死端口时，MCP 判权通过并转发，Serve 在身份解析阶段 fail-closed 503（审计 `denied / identity / unexpected:BindingUnavailableError`，correlationId `6f575b1ca9fe4c9d9ba66dd490404253`；MCP `170acf4a830047f995fda1a697e0acfa` 以 `forward-failed / serve_503` 应答），业务读取为零。恢复端点后重放即恢复交付（MCP `bf722140e8014301aae5a76ac53666ad`，执行审计 request_id 一致、1 行）。
+
+正向场景业务语句合计 4 次读取，每次恰好 1 行 O001/PAID，语句摘要 `64308a5b878c37c0` 与 5.1 记录一致；全部拒绝路径（无令牌、错误受众、伪造 profile、跨域、改绑拒绝、授权依赖故障）Serve 转发为零或零执行记录，模型读取为零。MCP 审计 9 条、Serve 审计 9 条，均无令牌或凭据材料。
+
 ## 未验证范围
 
-- **1.3 双进程用例**　本次重放覆盖两个真实用户分别登录及发起工具调用。两端主体一致、伪造 profile、错误受众及重绑定等整组场景仍待专项签收；受控测试已覆盖同等行为（独立验证、错误受众 401、重建 profile、重绑定拒绝路径由 `OidcIdentityProvider` 既有测试覆盖）。
 - **VS02B**　在途业务撤权另行验收。
