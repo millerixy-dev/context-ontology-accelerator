@@ -2,7 +2,7 @@
 
 ## Context
 
-[VS-ONTOLOGY-01 浏览器验收](../../../docs/architecture/authorization/related/ontology-management/vs-ontology-01-acceptance-report.md)提供 ExtendDB、SeaweedFS 和 Fuseki/TDB2 的操作证据。已有 ExtendDB 验收覆盖参考登记、导入任务、幂等和相关条件写，原生版本事务及部署锁须单独验证。政务 PoC 首选自托管标准版 ExtendDB + 客户 PostgreSQL。SeaweedFS 作为演示基线，客户现场优先接入其已准入的 S3 兼容存储。
+[VS-ONTOLOGY-01 浏览器验收](../../../docs/architecture/authorization/related/ontology-management/vs-ontology-01-acceptance-report.md)提供 ExtendDB、SeaweedFS 和 Fuseki/TDB2 的操作证据。已有 ExtendDB 验收覆盖参考登记、导入任务、幂等和相关条件写，原生版本事务及部署锁须单独验证。本 change 推荐 SeaweedFS + ExtendDB 作为自托管验收组件，客户现场标准版和 PostgreSQL 拓扑及存储替换另行适配。
 
 原生 COA 0.4 基线为 `9318d98a`。接受提案进入 [`publish_version`](../../../packages/ontology-engine/src/coa_ontology/versions/publish.py)，发布整数版本与不可变快照。[原生部署器](../../../packages/ontology-engine/src/coa_ontology/versions/deploy.py)依次执行 `stage → swap → embeddings → registry → latest → notify`，在图切换后写入 `ACTIVE`，在事件提交后记录任务完成。[原生 Smithy 契约](../../../models/src/main/smithy/ontology-graph.smithy)通过再次部署指定历史版本实现回滚。
 
@@ -35,8 +35,8 @@ flowchart LR
         HTTP["«部署配置 / 按需协议适配»<br/>现有 HTTP 入口"]
         AUTH["«原生复用»<br/>原生授权器与 API 代理"]
         OE["«原生复用»<br/>COA 0.4 Ontology Engine"]
-        DB[("«部署配置» DynamoDB 兼容端点<br/>政务 PoC 首选标准版 ExtendDB + 客户 PostgreSQL")]
-        S3[("«部署配置» S3 兼容存储<br/>演示用 SeaweedFS，现场优先客户存储")]
+        DB[("«部署配置» DynamoDB 兼容端点<br/>推荐 ExtendDB（实际拓扑见验收报告）")]
+        S3[("«部署配置» S3 兼容存储<br/>推荐 SeaweedFS，现场替换另行适配")]
 
         subgraph RDF["«部署配置 / 按需协议适配» Fuseki · 单实例"]
             TDB[("单个持久化 TDB2 数据集<br/>候选命名图与在线命名图")]
@@ -83,39 +83,19 @@ flowchart LR
 | 依赖边界 | 外围方案及必须验证的契约 |
 | --- | --- |
 | Cognito、API Gateway 与原生授权入口 | 托管入口适用时复用原生 API Gateway。纯自托管使用 Keycloak/OIDC，在现有 HTTP 入口复用原生路由、授权和代理，按需补齐事件与上下文契约。逐项核对路径、动作、域参数、响应和受信主体。每个请求重新判权，写操作要求目标域处于 ACTIVE。身份或授权读取失败时，入口在转发业务请求前拒绝或返回不可用 |
-| DynamoDB、STS 和服务凭据 | 政务 PoC 首选客户环境的标准版 ExtendDB + 客户 PostgreSQL。通过原生 AWS SDK 核对版本登记、事务结果与部署锁。显式配置端点、桶、区域和外围服务凭据，验证流程无云端 STS、IMDS 或 AWS 端点访问 |
-| S3 | 演示使用 SeaweedFS，政务 PoC 优先选择客户已准入的 S3 兼容端点。原生 Engine 与 VKG 使用同一桶及原生键布局。两种环境均实测原生版本快照、预签名下载、`latest/` 同步与 VKG 读回，证据分别记录 |
+| DynamoDB、STS 和服务凭据 | 推荐自托管 ExtendDB，实际镜像与拓扑以验收记录为准。通过原生 AWS SDK 核对版本登记、事务结果与部署锁。显式配置端点、桶、区域和外围服务凭据，验证流程无云端 STS、IMDS 或 AWS 端点访问 |
+| S3 | 推荐自托管 SeaweedFS，客户存储适配另行进行。原生 Engine 与 VKG 使用同一桶及原生键布局。两种环境均实测原生版本快照、预签名下载、`latest/` 同步与 VKG 读回，证据分别记录 |
 | Neptune DB | 采用一个 Fuseki 实例和一个持久化 TDB2 数据集。通过部署配置和必要的外围协议适配，覆盖 `NeptuneDBGraphStore` 与部署器直调的 SPARQL/GSP 操作。原生部署器按部署 ID 写候选命名图，校验后在同一数据集内执行一次 SPARQL `MOVE`，再按原顺序写 `ACTIVE`。实测在线图读者对切换前后各自读到完整图，验证切换标记、错误响应的事务回滚、超时后读回及失败时的原生重试。历史版本保存在原生快照，回滚时由原生部署器重新装载候选图 |
 | OpenSearch Serverless 与 Bedrock | 验证自托管 OpenSearch 的索引、批量写入、删除和可搜索性，以及开源嵌入模型经兼容端点返回的请求、响应与维度。盘点本切片实际经过的其他 Bedrock 调用，并逐项记录兼容结果和启用前置条件 |
 | EventBridge、重载 Lambda 和 VKG | 以外围兼容端点接收原生 `PutEvents`，保留 `ontology.deployed` 的 Namespace、版本、部署 ID、桶和前缀及失败响应。消费者按 Namespace 处理重复或迟到事件，通过当前原生部署记录与 `latest/` 复核目标，再重载或滚动更新 VKG。以 VKG 健康或翻译响应中的 `ontologyVersion` 确认加载结果 |
 
-#### DynamoDB 端点选型与现场验收
+#### 推荐组件与自托管验收边界
 
-1. 政务 PoC 首选标准版 ExtendDB 的 PostgreSQL 后端。将客户批准的 ExtendDB 制品部署在客户环境，接入客户已准入并负责运维的 PostgreSQL。验收记录 ExtendDB 和 PostgreSQL 的实际版本、拓扑与支持范围。运行依赖均在客户环境提供，现场验证无需访问 AWS 托管服务。
-2. 使用 COA 已支持的 `AWS_ENDPOINT_URL_DYNAMODB`、表名、区域和服务凭据接入原生客户端，沿用原生 PK/SK 布局。在独立验收 Namespace 和测试表运行下表用例，按客户部署配置检查 TLS、服务账号、持久化和恢复。`extenddb-dev` 的既有结果仅作开发和演示参考。标准版每个 catalog 按上游支持的单服务实例部署，分别验证 ExtendDB 重启与客户 PostgreSQL 支持的故障恢复。 [既有存储实测范围](../../../docs/architecture/authorization/related/ontology-management/vs-ontology-01-storage-validation.md#L5) · [ExtendDB 后端及部署限制](https://github.com/ExtendDB/extenddb/blob/main/docs/storage-backends.md)
+本 change 推荐 SeaweedFS 和 ExtendDB，使用原生客户端、既有端点配置及原生键布局进行自托管验收。SeaweedFS 的对象操作与原生 VKG 读取见任务 2.2、5.1–5.3；ExtendDB 的版本登记、并发、事务取消原因、锁竞争和接管见任务 2.1、2.6，重启读回见 4.2。记录实际产品、版本、镜像与存储拓扑，不将开发镜像的结果外推为标准版 + 独立 PostgreSQL 已验收。
 
-| 验收项 | 用原生调用检查的结果 |
-| --- | --- |
-| 版本登记与并发 | 同一 Namespace 并发预留版本号，条件写阻止重复占用。核对父版本、`PUBLISHING` 到终态的转换、`ConsistentRead` 的读回，以及按 PK/SK 前缀倒序分页的完整性。 [原生版本登记](../../../packages/ontology-engine/src/coa_ontology/versions/registry.py#L362) |
-| 原子事务与取消原因 | 对首版引导的版本条件和 `ACTIVE` 条件分别制造失败，再验证两者同时失败。`TransactWriteItems` 整笔回滚。通过 COA 原生 SDK 核对 `TransactionCanceledException`、按动作顺序返回的 `CancellationReasons` 及 `ConditionalCheckFailed`，确认原生代码在两个条件同时失败时优先报告版本状态冲突。 [原生事务与引导提交](../../../packages/ontology-engine/src/coa_ontology/versions/registry.py#L462) |
-| 锁竞争、续期与接管 | 同一 Namespace 只有一个有效部署持锁。部署进度与心跳更新原子提交。旧持锁者暂停至原生超时后，新任务按条件接管，旧任务恢复后不能更新 `ACTIVE`、写入 `DEPLOYED` 或释放新锁。成功完成记录与释放锁在同一事务生效。 [原生锁获取](../../../packages/ontology-engine/src/coa_ontology/versions/registry.py#L779) · [原生进度与完成事务](../../../packages/ontology-engine/src/coa_ontology/versions/registry.py#L648) |
-| 连接与故障恢复 | 在现场端点测试连接中断、提交后回执丢失及受支持的服务或数据库故障恢复。通过强一致读取确认已提交写入、锁归属和活动记录，验证恢复后无重复版本、无半笔事务，旧持锁者仍受原生条件约束。记录并发等待、超时和重试结果 |
+本轮 SeaweedFS 4.59 使用演示鉴权配置，真实 VKG 的角色是制品读取者，但这不证明其凭据已被存储端限制为只读。服务身份权限、越权拒绝、审计、TLS 和浏览器代理等没有实测证据的能力均保持未验证。
 
-只有实测证据确认必要操作有协议缺口时，才评估外围适配。适配须保留原生事务原子性、按顺序返回的取消原因和锁持有者校验。若底层无法提供等价保证，该端点判定为不可直接替换，逐条写入或批写不能通过验收。记录对应请求、预期与实际响应，复测原生客户端并核对 COA 0.4 基线零差异。
-
-#### S3 存储选型与现场验收
-
-| 环境 | 选型和验收要求 |
-| --- | --- |
-| 演示 | 使用 SeaweedFS 和独立演示桶，以合成数据建立原生 S3 操作及 A→B→A 基线。既有浏览器预签名 PUT 和条件写验收可复用为参考证据。 [存储验证报告](../../../docs/architecture/authorization/related/ontology-management/vs-ontology-01-storage-validation.md#L82) |
-| 政务客户 PoC | 优先选择客户已准入的 S3 兼容存储，使用客户分配的 PoC 桶，在目标网络内用实际部署配置验收。记录产品、版本、端点、桶和受测配置。客户端点尚未就绪时，SeaweedFS 结果仍归入演示，现场验收保留待验证状态 |
-
-- 从实际运行 Engine 和 VKG 的环境验证客户内网 DNS、网络访问、TLS 证书链、实际代理路径和服务凭据。预签名下载使用现场浏览器和客户端可达的地址，验证经实际代理访问时签名仍有效。
-- 验证 Engine 可写入版本快照并更新 `latest/`，VKG 仅有必要的读取权限，跨桶或超出授权范围的请求被拒。核对现场日志是否可追溯到服务身份、对象操作、结果和请求 ID，证据中不记录密钥或完整预签名 URL。
-- 用原生调用验证 `PutObject`、`GetObject`、VKG 对可选制品的 `HeadObject`、版本制品预签名 GET、`CopyObject` 和 `DeleteObject`。核对 manifest 摘要、`latest/` 复制后的内容及目标版本缺失文件的清理。区分对象不存在、权限不足和服务暂不可用。模拟部分同步失败后复测原生重试与收敛，确认同步失败时未先发出成功部署事件。 [原生制品同步](../../../packages/ontology-engine/src/coa_ontology/versions/storage.py#L160)
-- 仅在 PoC 包含浏览器直传时验证 CORS、预签名 PUT 和 `If-None-Match: *`。用相同对象键复测首次写入成功、重复写入被拒及原内容保留。 [浏览器条件写验收](../../../docs/architecture/authorization/related/ontology-management/vs-ontology-01-storage-validation.md#L104)
-
-先通过 COA 已支持的配置项完成接入。若实测失败，先排除 DNS、证书、代理、权限及签名配置问题。只有确认必要的 S3 操作仍存在协议缺口时，才记录可复现的请求、实际响应与原生期望，评估外围适配并复跑现场验收。原生代码及快照键布局以 COA 0.4 基线为准。
+客户现场的 DNS、TLS、代理、准入组件替换、账号权限、审计、浏览器下载/直传、标准版 ExtendDB 接入客户 PostgreSQL、回执丢失及故障恢复转入 [现场适配独立跟踪](customer-site-adaptation.md)，不作为本 change 完成前置。现场复用本轮原生客户端和验收流程，结论单独记录。必要协议缺口须以实测请求及响应证明，外围适配必须保持原生事务原子性和错误语义；不得以逐条写入替代事务。
 
 #### 扩展类型与新增类
 
@@ -214,7 +194,7 @@ classDiagram
 
 ### 4. 验收与恢复
 
-在演示基线和政务客户现场分别执行同一套 A→B→A 验收。政务 PoC 首选使用标准版 ExtendDB + 客户 PostgreSQL，并配合客户现场选定的 S3 兼容端点。每轮使用同一 Namespace、同一本体的两个可部署整数版本，A 与 B 各有可区分的 RDF 声明和 VKG 映射结果。经原生控制台执行，记录数据库和对象存储的端点及版本、表和桶、API 请求、提案与版本号、部署 ID、原生部署阶段、锁归属、制品摘要、事件及读端结果。记录整个流程使用的唯一 TDB2 数据集、在线命名图和各次部署的候选命名图。
+本 change 在 SeaweedFS + ExtendDB 自托管组合上执行 A→B→A 验收；客户现场组合另按独立跟踪清单执行。每轮使用同一 Namespace、同一本体的两个可部署整数版本，A 与 B 各有可区分的 RDF 声明和 VKG 映射结果。经原生控制台执行，记录数据库和对象存储的端点及版本、表和桶、API 请求、提案与版本号、部署 ID、原生部署阶段、锁归属、制品摘要、事件及读端结果。记录整个流程使用的唯一 TDB2 数据集、在线命名图和各次部署的候选命名图。
 
 在原生提案确认对话框取消勾选立即部署，确认发出 `deploy: false`，再从原生 Versions 页面选择要部署的版本。此交互已有[原生控制台测试](../../../packages/web-app/src/pages/ontology/induce/ProposalDetail.deploy.test.tsx)。
 
@@ -294,3 +274,7 @@ sequenceDiagram
 原生部署器先完成 `latest`、发送事件，随后提交 `DEPLOYED`。消费者的 HTTP 入口先接收事件，再由后台等待原生记录提交，之后串行核对最新部署并重载。失败不写入成功去重表，允许事件重试。此单机演示消费者使用内存队列与去重表，进程中断后需重放事件；持久事件总线和集群高可用不在本轮范围。原生源文件与默认 AWS 装配不变。
 
 本轮由用户指定 SeaweedFS 作为自托管对象存储，验证真实 VKG，不以该结果替代客户现场证书、代理、身份及审计验收。
+
+## 范围调整（2026-12-28）
+
+用户明确将 SeaweedFS 和 ExtendDB 作为推荐自托管验收组件，客户现场环境适配另行进行。此前文档中的政务现场拓扑属于部署建议与后续适配范围，不构成本 change 的当前完成条件；以本节及独立跟踪清单为准。

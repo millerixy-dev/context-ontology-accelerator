@@ -16,7 +16,7 @@
 
 ## 结论
 
-Phase 1/2/3/4 全部完成：api-cases 14/14、dynamo 25/25、storage 21/21、vector 6/6、events 终轮 12/12、无 AWS 端点审计 1/1、端到端 aba/failures/rebuild 终轮 10/10（E01–E08、F1–F3b、R01–R04）全部通过；基线回归 656 passed、`coa-local-api` 353 单测 passed、零差异门禁全绿；`openspec validate vs-ontology-engine-local-backend --strict` 通过。唯一未在本会话完成的是 3.2 的浏览器交互验证（浏览器/桌面自动化通道不可用，已按任务要求记录阻断，见 §4）；3.4/3.5 为政务现场任务，留待现场端点就绪（见 §7）。
+Phase 1/2/3/4 全部完成：api-cases 14/14、dynamo 25/25、storage 21/21、vector 6/6、events 终轮 12/12、无 AWS 端点审计 1/1、端到端 aba/failures/rebuild 终轮 10/10（E01–E08、F1–F3b、R01–R04）全部通过；基线回归 656 passed、`coa-local-api` 353 单测 passed、零差异门禁全绿；`openspec validate vs-ontology-engine-local-backend --strict` 通过。唯一未在本会话完成的是 3.2 的浏览器交互验证（浏览器/桌面自动化通道不可用，已按任务要求记录阻断，见 §4）；3.4/3.5 于 2026-12-28 按用户决定调整为推荐自托管组件的验收归纳，现场适配移出当前范围（见文末范围调整记录）。
 
 ## 1. 外围适配器清单（条件新增）
 
@@ -81,7 +81,7 @@ DynamoDB（ExtendDB `AWS_ENDPOINT_URL_DYNAMODB`）与 S3（SeaweedFS `AWS_ENDPOI
 ## 7. 未通过项与未验证范围
 
 - **3.2 浏览器交互验证**：环境级阻断（自动化通道不可用），HTTP 层链路已验证；恢复后单点补验（见 §4）
-- **3.4（客户 S3 现场复跑）与 3.5（政务 PoC ExtendDB 现场接入）**：需要客户现场端点/凭据，本轮不在范围，任务保持未勾选
+- **客户现场适配**：已从 3.4/3.5 移出本 change，单独跟踪，未开展现场验收。
 - **4.1/4.2 的政务现场部分**：演示基线已完成；现场数据库与对象存储组合待现场端点就绪后复跑
 - 4.1 经 ApiGatewayEventAdapter（真实授权器+代理）驱动而非控制台 UI 操作，控制台交互部分见 3.2 阻断记录
 
@@ -124,6 +124,17 @@ pnpm exec openspec validate vs-ontology-engine-local-backend --strict
 
 ### 边界
 
-本轮验证查询翻译，不执行业务行查询。固定实例只服务配置的 Namespace，其他域的翻译和重载返回 409。重载期间允许 503；消费者队列和去重表为内存实现，进程中断后需重放事件，未验证集群高可用或持久总线。原生默认启动与现有原生测试复用，本轮没有重跑历史 656 项 Engine 或 353 项控制面回归。客户 S3 未指定，3.4、3.5 保持未完成；不以 SeaweedFS 结果替代现场验收，change 保持活动。
+本轮验证查询翻译，不执行业务行查询。固定实例只服务配置的 Namespace，其他域的翻译和重载返回 409。重载期间允许 503；消费者队列和去重表为内存实现，进程中断后需重放事件，未验证集群高可用或持久总线。原生默认启动与现有原生测试复用，本轮没有重跑历史 656 项 Engine 或 353 项控制面回归。客户 S3 未指定；客户现场适配另行跟踪，不以 SeaweedFS 结果替代现场验收。
 
 最终结果：三次部署与翻译均通过，部署 ID 依次为 `20261228T073241Z-6cb57bd1`（v1）、`20261228T073258Z-7edf9e4e`（v4）、`20261228T073316Z-d5c8a0e2`（v1）。消费者日志对三次事件分别记录 `reloaded`，最终 `/health` 返回 200、`status=healthy`、`ontologyVersion=v1`。跨 Namespace 翻译返回 409。本轮 `git diff --exit-code HEAD -- packages/vkg packages/ontology-engine/src` 通过，原生实现无修改。
+
+## 推荐组件与范围调整（2026-12-28）
+
+根据用户决定，以 **SeaweedFS + ExtendDB** 作为推荐的自托管验收组件，客户现场适配另行进行。任务 3.4、3.5 已按此范围重写并完成证据归纳；此前现场范围不再构成本 change 的完成条件，详见 [独立跟踪清单](../../../../../openspec/changes/vs-ontology-engine-local-backend/customer-site-adaptation.md)。
+
+| 推荐组件 | 已验证依据 | 实测边界 |
+| --- | --- | --- |
+| SeaweedFS 4.59 | 2.2/2.3 存储套件 21/21；第 5 组原生 VKG 自动重载与 v1→v4→v1 翻译，真实对象和源表读回 | 演示存储鉴权关闭；未验证独立 VKG 凭据的只读权限、越权拒绝和客户审计/TLS/代理；预签名 GET 的程序下载不等同客户浏览器验收 |
+| ExtendDB | 2.1/2.6 DynamoDB 套件 25/25，版本事务、锁与强一致读；原有保留数据重启读回和无 AWS 端点证据；第 5 组真实部署登记 | 现有运行实例为 `vs-console01-extenddb`，开发镜像基线见组件盘点及存储验证报告；本轮不声称标准版 + 独立 PostgreSQL 已验收，未模拟客户数据库恢复 |
+
+本次修改仅调整交付边界和证据索引，没有新增运行时测试。历史结果保留其原始环境和覆盖范围。原生默认回归、浏览器交互阻断、历史 v2 映射冲突和事件队列持久性限制仍按报告前文记录，不因任务重写而成为已验证能力。
