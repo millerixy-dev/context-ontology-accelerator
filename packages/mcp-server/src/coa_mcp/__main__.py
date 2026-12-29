@@ -26,6 +26,8 @@ if __name__ == "__main__":
 
     local_native.install(config)
     backend_extension.install(config)
+    if backend_extension.register_deploy_verify(mcp):
+        structlog.get_logger(__name__).info("deploy_verify_route_registered", path=backend_extension.OPS_VERIFY_PATH)
 
     logger = structlog.get_logger(__name__)
     logger.info(

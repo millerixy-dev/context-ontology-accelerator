@@ -142,6 +142,14 @@ ROOT 必须为绝对路径。发布方负责核实命名空间与域对应关系
 
 MCP 继续配置 SCL_MCPX_OIDC_CONFIG、SCL_MCPX_TRUST_CONFIG、SCL_MCPX_SQL_ENDPOINT、SCL_MCPX_SQL_NAMESPACES 和本地授权端点。SQL Serve 继续使用原有配置文件和 SDM_SQL_LLM_FACTORY，federationModels 必须为空。保留主体、凭据范围、发布证据和 SQL 正式接口校验。禁止通过请求覆盖文件路径或映射。
 
+### 活动部署读取（VS-ONTOLOGY-012）
+
+Route B 由引擎控制台发布部署，两个读端按请求解析同一份活动制品，不再依赖静态清单文件。引擎侧设置 `ONTOLOGY_DEPLOY_BACKEND=ttl`、`COA_TTL_RELEASE_ROOT`（受控发布根目录）、`COA_TTL_MANIFEST_BUILDER=sdm_connector.ttl_release_builder:build_engine_release`、`SDM_BINDING_MANIFEST`（命名空间的已审核绑定清单）和 `COA_TTL_READER_VERIFY_URLS`（两个读端的回环校验端点，如 `http://127.0.0.1:18892,http://127.0.0.1:8000`）。部署提交以 ExtendDB 条件事务一次写入 ACTIVE 行、成功状态并释放锁，失败不改变活动版本。
+
+读端把静态清单变量替换为 `COA_TTL_RELEASE_ROOT`（与引擎同值）：SQL Serve 不再设置 `SDM_SQL_TTL_MANIFEST`，MCP 不再设置 `SCL_MCPX_TTL_MANIFEST`，两者同时设置拒绝启动。注册表指向引擎使用的同一张表：`DYNAMODB_TABLE`（默认 `ontology-engine`）与 `AWS_ENDPOINT_URL_DYNAMODB`（ExtendDB）。`COA_TTL_RELEASE_ROOT` 需要绝对路径。
+
+每次绑定和发现先读 ACTIVE 行，再按部署 ID 与摘要复核制品。重新部署（含同版本重发）、撤权或注册表失联时在途请求在交付前被拒，不回退缓存、清单文件或图服务；新请求绑定新 ACTIVE，切换无需全局排空。部署的 readers 步骤向读端 `POST /ops/deploy-verify`（仅回环，仅收部署标识）获取候选制品摘要，任一读端不确认则部署失败。
+
 ### Mac 验收
 
 固定使用本地测试命名空间、sdm_gz 和 S00017G v4。隔离的回环验收进程将 scripts 加入 PYTHONPATH，指定 SDM_SQL_LLM_FACTORY=vs_ontology_010_acceptance:AcceptanceWriter，仅用于阻断外发及验证提示词。设置 acceptanceSubject 和 acceptanceCandidateVersion，使用真实测试主体及 v4。生产环境必须恢复正式模型工厂及放行证据。按既有 OIDC 和本地 Cedar 配置运行以下命令，两个服务分别在独立终端启动。

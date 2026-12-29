@@ -5,10 +5,11 @@ description = "Read-only model access shared by the ontology engine and serve"
 requires-python = ">=3.12"
 
 # Deliberately narrow: this library is the read side of the local model store,
-# so it carries no modelling engine, no graph driver and no cloud SDK beyond
-# what reading a deployment already needs. Serve depends on it without
-# inheriting the full ontology-engine.
+# so it carries no modelling engine and no graph driver; reading a deployment
+# needs its registry pointer (DynamoDB) and its artifact download. Serve
+# depends on it without inheriting the full ontology-engine.
 dependencies = [
+    "boto3>=1.35.0",
     "coa-common",
     "pydantic>=2.14.2",
     "rdflib>=7.0",

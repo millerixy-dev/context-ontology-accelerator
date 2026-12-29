@@ -343,6 +343,15 @@ OSS_DIMENSIONS=1024
 NO_PROXY=127.0.0.1,localhost
 no_proxy=127.0.0.1,localhost
 EOF
+  # vs-ontology-012 route B: the reader processes resolve the engine's ACTIVE
+  # row from the same table and release root (see the TTL_DEPLOY_ENV gate).
+  if [ "${VS_ONTO_ENGINE_TTL_DEPLOY:-0}" = "1" ]; then
+    cat <<EOF
+COA_TTL_RELEASE_ROOT=$STATE_DIR/ttl-releases
+COA_TTL_READER_VERIFY_URLS=$TTL_READER_VERIFY_URLS
+SDM_BINDING_MANIFEST=$TTL_BINDING_MANIFEST
+EOF
+  fi
 }
 
 # ExtendDB fixture pair; the native clients use it for every phase-2 endpoint
@@ -461,6 +470,30 @@ else
   BULK_REVIEW_ENV=()
 fi
 
+# vs-ontology-012 route B: OFF by default — without VS_ONTO_ENGINE_TTL_DEPLOY=1
+# the engine keeps its graph deployment backend and every reader keeps its
+# pre-012 discovery source. When enabled the engine commits releases under the
+# stack's TTL release root and its readers resolve the ACTIVE row per request
+# (COA_TTL_RELEASE_ROOT, the same DYNAMODB_TABLE as the engine). The builder
+# imports the SDM connector package, so the entry PYTHONPATH gains
+# deploy/sdm-connector; SDM_BINDING_MANIFEST must point at the namespace's
+# reviewed binding manifest, produced by the SDM acceptance flow. The reader
+# verify URLs name the loopback sql_serve and MCP deploy-verify endpoints.
+TTL_READER_VERIFY_URLS="${VS_ONTO_ENGINE_TTL_READERS:-http://127.0.0.1:18892,http://127.0.0.1:8000}"
+TTL_BINDING_MANIFEST="${VS_ONTO_ENGINE_SDM_BINDING_MANIFEST:-$STATE_DIR/sdm-binding-manifest.json}"
+if [ "${VS_ONTO_ENGINE_TTL_DEPLOY:-0}" = "1" ]; then
+  TTL_DEPLOY_ENV=(
+    ONTOLOGY_DEPLOY_BACKEND=ttl
+    COA_TTL_RELEASE_ROOT="$STATE_DIR/ttl-releases"
+    COA_TTL_MANIFEST_BUILDER=sdm_connector.ttl_release_builder:build_engine_release
+    COA_TTL_READER_VERIFY_URLS="$TTL_READER_VERIFY_URLS"
+    SDM_BINDING_MANIFEST="$TTL_BINDING_MANIFEST"
+    PYTHONPATH="$DEPLOY_DIR/os_compat:$REPO_ROOT/deploy/sdm-connector"
+  )
+else
+  TTL_DEPLOY_ENV=()
+fi
+
 cmd_authz_seed() {
   # tasks 1.3/1.4 configuration step: native authorization tables on ExtendDB
   # + Keycloak fixtures, verified via PrincipalIndex read-back.
@@ -554,6 +587,7 @@ cmd_engine() {
   LOG_LEVEL=INFO \
   ${CATALOG_ENV[@]:+"${CATALOG_ENV[@]}"} \
   ${prefix_binding_env[@]:+"${prefix_binding_env[@]}"} \
+  ${TTL_DEPLOY_ENV[@]:+"${TTL_DEPLOY_ENV[@]}"} \
   uv run "${engine_target[@]}"
 }
 

@@ -81,6 +81,8 @@ from coa_mcp.local_query_serve import (
     _AdmittedIdentityProvider,
     _AdmittedValidator,
 )
+from coa_model_runtime.active import verify_deployment
+from coa_serve.clients.base import SQLWriterClient
 from coa_serve.deadline import Deadline
 from coa_serve.exceptions import AccessDeniedError, DataSourceUnavailableError, ServeError
 from coa_serve.local_query_app import (
@@ -136,7 +138,7 @@ from .scope_resolution import (
     SubjectScopeStore,
 )
 from .sql_pushdown import SDM_BACKEND_NAME, SdmPushdownEngine, SdmSqlClient
-from .ttl_context import TtlWriter
+from .ttl_context import ActiveTtlWriter, TtlWriter
 from .version_manifest import VersionManifest
 
 logger = logging.getLogger("sdm_connector.sql_serve")
@@ -426,7 +428,7 @@ class SdmSqlStrategy:
         self,
         *,
         sql_generator: SQLGenerator | None,
-        ttl_writer: TtlWriter | None = None,
+        ttl_writer: TtlWriter | ActiveTtlWriter | None = None,
         firewall: SQLFirewall,
         binding: ConnectorBinding,
         manifest_entry: dict[str, Any],
@@ -728,6 +730,10 @@ class SdmSqlStrategy:
 # -- the serve app --------------------------------------------------------------
 
 
+_OPS_VERIFY_PATH = "/ops/deploy-verify"
+_OPS_MAX_BODY_BYTES = 64 * 1024
+
+
 class SqlServeApp(LocalQueryServeApp):
     """The native loopback query app with the SDM SQL trust chain.
 
@@ -752,6 +758,7 @@ class SqlServeApp(LocalQueryServeApp):
         release_gate: ReleaseEvidenceGate | None = None,
         acceptance_subject: str = "",
         acceptance_candidate_version: str = "",
+        ops_release_root: Path | None = None,
     ) -> None:
         """Pin the trust sources the dispatch override rechecks per request."""
         super().__init__(deps, allowed_hosts=allowed_hosts)
@@ -764,6 +771,63 @@ class SqlServeApp(LocalQueryServeApp):
         self._release_gate = release_gate
         self._acceptance_subject = acceptance_subject
         self._acceptance_candidate_version = acceptance_candidate_version
+        self._ops_release_root = ops_release_root
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        """Serve the engine's reader-confirm endpoint beside the native /invoke."""
+        if (
+            self._ops_release_root is not None
+            and scope.get("type") == "http"
+            and scope.get("method") == "POST"
+            and scope.get("path") == _OPS_VERIFY_PATH
+        ):
+            await self._deploy_verify(scope, receive, send, self._ops_release_root)
+            return
+        await super().__call__(scope, receive, send)
+
+    async def _deploy_verify(self, scope: dict, receive: Callable, send: Callable, release_root: Path) -> None:
+        """The deployment's readers step: read exactly the named candidate, digest it, answer.
+
+        Only the trusted deployment identity arrives; the candidate is resolved
+        from the shared release root here and is never consulted for routing.
+        Every refusal answers ``ok: false`` so the engine's step fails by name.
+        """
+        if not self._host_allowed(scope):
+            await self._json(send, 421, {"ok": False, "error": "host_forbidden"})
+            return
+        try:
+            body = await self._ops_body(receive)
+            digest = await asyncio.to_thread(
+                verify_deployment, body["namespaceId"], body["deploymentId"], release_root=release_root
+            )
+        except KeyError:
+            await self._json(send, 400, {"ok": False, "error": "namespaceId and deploymentId are required"})
+        except ValueError as e:
+            await self._json(send, 200, {"ok": False, "error": str(e)[:200]})
+        except Exception:  # noqa: BLE001 - the step must fail, not crash the listener
+            await self._json(send, 500, {"ok": False, "error": "deploy verify failed"})
+        else:
+            await self._json(send, 200, {"ok": True, "digest": digest})
+
+    async def _ops_body(self, receive: Callable) -> dict[str, Any]:
+        """Read one bounded JSON body from the ASGI receive channel."""
+        chunks: list[bytes] = []
+        size = 0
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                break
+            chunk = message.get("body", b"")
+            size += len(chunk)
+            if size > _OPS_MAX_BODY_BYTES:
+                raise ValueError("ops body too large")
+            chunks.append(chunk)
+            if not message.get("more_body"):
+                break
+        doc = json.loads(b"".join(chunks))
+        if not isinstance(doc, dict):
+            raise ValueError("ops body must be a JSON object")
+        return doc
 
     async def _authenticate(self, loop: Any, scope: dict) -> Any:
         """Run the native admission, then stash the validated bearer for the probe."""
@@ -1237,6 +1301,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def select_ttl_writer(
+    config: SqlServeConfig, llm: SQLWriterClient
+) -> tuple[TtlWriter | ActiveTtlWriter | None, Path | None]:
+    """Choose the serving source once at assembly: the ACTIVE pointer or the static manifest.
+
+    Naming both is a configuration error, not a precedence choice; both sources
+    refuse federation, since route B serves exactly one model. The second value
+    is the release root that turns on the ``/ops/deploy-verify`` reader endpoint.
+    """
+    ttl_root = os.environ.get("COA_TTL_RELEASE_ROOT")
+    ttl_path = os.environ.get("SDM_SQL_TTL_MANIFEST")
+    if ttl_root is not None and ttl_path is not None:
+        raise SqlServeConfigError(
+            "set one TTL source: COA_TTL_RELEASE_ROOT (ACTIVE) or SDM_SQL_TTL_MANIFEST (static), not both"
+        )
+    if ttl_root is not None and (not Path(ttl_root).is_absolute() or config.federation_models):
+        raise SqlServeConfigError("COA_TTL_RELEASE_ROOT requires an absolute path and a single model")
+    if ttl_path is not None and (not Path(ttl_path).is_absolute() or config.federation_models):
+        raise SqlServeConfigError("SDM_SQL_TTL_MANIFEST requires an absolute path and a single model")
+    writer: TtlWriter | ActiveTtlWriter | None = (
+        ActiveTtlWriter(Path(ttl_root), llm) if ttl_root else TtlWriter(Path(ttl_path), llm) if ttl_path else None
+    )
+    return writer, (Path(ttl_root) if ttl_root else None)
+
+
 def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
     """Assemble the guarded SQL app from validated inputs (no port bound yet)."""
     host = args.host.strip().lower()
@@ -1365,14 +1454,15 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
     release_gate: ReleaseEvidenceGate | None = None
     if config.release_evidence_path:
         release_gate = ReleaseEvidenceGate(ReleaseEvidenceStore(Path(config.release_evidence_path)))
-    ttl_path = os.environ.get("SDM_SQL_TTL_MANIFEST")
-    if ttl_path is not None and (not Path(ttl_path).is_absolute() or config.federation_models):
-        raise SqlServeConfigError("SDM_SQL_TTL_MANIFEST requires an absolute path and a single model")
+    # One serving source: the engine's ACTIVE pointer (route B) or the static
+    # manifest (pre-012 shape). Naming both is a configuration error, not a
+    # precedence choice, so the misconfiguration surfaces at startup.
     llm = _client_from_factory_env("SDM_SQL_LLM_FACTORY")
+    ttl_writer, ops_release_root = select_ttl_writer(config, llm)
     strategy = SdmSqlStrategy(
-        ttl_writer=TtlWriter(Path(ttl_path), llm) if ttl_path else None,
+        ttl_writer=ttl_writer,
         sql_generator=None
-        if ttl_path
+        if ttl_writer is not None
         else SQLGenerator(
             llm_client=llm,
             vector_client=_client_from_factory_env("SDM_SQL_VECTOR_FACTORY"),
@@ -1426,6 +1516,7 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         release_gate=release_gate,
         acceptance_subject=config.acceptance_subject,
         acceptance_candidate_version=config.acceptance_candidate_version,
+        ops_release_root=ops_release_root,
     )
 
 

@@ -11,7 +11,11 @@ the evidence the recording client keeps is sanitized by construction.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -22,6 +26,7 @@ from coa_mcp.config import MCPConfig
 from coa_mcp.local_auth.identity import PrincipalIdentity
 from coa_mcp.local_auth.oidc_identity import RequestIdentity
 from coa_mcp.local_auth.service import Decision
+from mcp.server.fastmcp import FastMCP
 
 RETAIL = "11111111-1111-4111-8111-111111111111"
 LOGISTICS = "22222222-2222-4222-8222-222222222222"
@@ -101,6 +106,7 @@ def reset_dispatch() -> Any:
     yield
     backend_dispatch.reset_selector()
     backend_extension._STATE = None
+    backend_extension._TTL_ROOT = None
 
 
 class StubValidator:
@@ -147,6 +153,7 @@ class TestConfigExtension:
             "SCL_MCPX_STATE_DIR",
             "SCL_MCPX_SQL_ENDPOINT",
             "SCL_MCPX_SQL_NAMESPACES",
+            "COA_TTL_RELEASE_ROOT",
         ):
             monkeypatch.delenv(name, raising=False)
 
@@ -397,3 +404,87 @@ class TestExtensionQuerySelection:
         result = await server.query(FakeContext(), "q", RETAIL, strategy="nl_to_sql", mode="standard", tierOverride=2)
         assert result.structuredContent["result"]["code"] == "SERVICE_UNAVAILABLE"
         assert client.invocations == 1
+
+
+@pytest.mark.unit
+class TestTtlReleaseRoot:
+    """Route B: the engine's ACTIVE row is the discovery source and the readers confirm candidates."""
+
+    def _config(self, tmp_path: Path) -> MCPConfig:
+        # The field is alias-validated (COA_TTL_RELEASE_ROOT), so kwargs use the alias.
+        return MCPConfig(**{**EXTENSION_FIELDS, "mcpx_state_dir": None, "COA_TTL_RELEASE_ROOT": tmp_path})
+
+    def test_manifest_and_release_root_are_mutually_exclusive(self) -> None:
+        with pytest.raises(ValueError, match="set one TTL discovery source"):
+            MCPConfig(
+                **{
+                    **EXTENSION_FIELDS,
+                    "mcpx_state_dir": None,
+                    "mcpx_ttl_manifest": Path("/tmp/coa-mcpx/release.json"),
+                    "COA_TTL_RELEASE_ROOT": Path("/tmp/coa-mcpx/releases"),
+                }
+            )
+
+    def test_release_root_requires_absolute_path_and_excludes_state_dir(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="COA_TTL_RELEASE_ROOT"):
+            MCPConfig(**{**EXTENSION_FIELDS, "mcpx_state_dir": None, "COA_TTL_RELEASE_ROOT": Path("releases")})
+        with pytest.raises(ValueError, match="COA_TTL_RELEASE_ROOT"):
+            MCPConfig(**{**EXTENSION_FIELDS, "COA_TTL_RELEASE_ROOT": tmp_path})
+
+    def test_release_root_installs_discovery_without_reader_credentials(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reset_dispatch: None
+    ) -> None:
+        valid_endpoint_env(monkeypatch)
+        monkeypatch.delenv("COA_VS01_READER_USER", raising=False)
+        monkeypatch.delenv("COA_VS01_READER_PASSWORD", raising=False)
+        monkeypatch.setattr(
+            backend_extension,
+            "build_http_identity",
+            lambda **kwargs: (StubValidator(), lambda: StubProvider()),
+        )
+        monkeypatch.setattr(backend_extension, "build_explicit_service", lambda endpoint: StubService())
+
+        assert backend_extension.install(self._config(tmp_path)) is True
+        discovery_routes = backend_dispatch.selector().discovery_routes()
+        assert len(discovery_routes) == 1
+        assert len(backend_dispatch.selector().query_routes()) == 1
+
+    def test_register_deploy_verify_requires_the_root_assembly(self, reset_dispatch: None) -> None:
+        assert backend_extension.register_deploy_verify(FastMCP("test")) is False
+
+    def test_register_deploy_verify_answers_the_candidate_digest(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reset_dispatch: None
+    ) -> None:
+        valid_endpoint_env(monkeypatch)
+        stub_identity_env(monkeypatch)
+        assert backend_extension.install(self._config(tmp_path)) is True
+
+        mcp = FastMCP("test")
+        assert backend_extension.register_deploy_verify(mcp) is True
+        routes = mcp._custom_starlette_routes
+        assert [route.path for route in routes] == [backend_extension.OPS_VERIFY_PATH]
+        handler = routes[0].endpoint
+
+        deployment = "20261229T101112Z-deadbeef"
+        artifact = tmp_path / RETAIL / deployment
+        artifact.mkdir(parents=True)
+        (artifact / "release.json").write_bytes(b"release-bytes")
+        digest = hashlib.sha256(b"release-bytes").hexdigest()
+
+        async def _body(payload: dict[str, Any]) -> Any:
+            async def _json() -> Any:
+                return payload
+
+            return await handler(SimpleNamespace(json=_json))
+
+        response = asyncio.run(_body({"namespaceId": RETAIL, "deploymentId": deployment}))
+        assert response.status_code == 200
+        assert json.loads(response.body) == {"ok": True, "digest": digest}
+
+        missing = asyncio.run(_body({"namespaceId": RETAIL, "deploymentId": "20261229T101112Z-absent00"}))
+        assert missing.status_code == 200
+        assert json.loads(missing.body)["ok"] is False
+
+        bad_request = asyncio.run(_body({"namespaceId": RETAIL}))
+        assert bad_request.status_code == 400
+        assert json.loads(bad_request.body)["ok"] is False

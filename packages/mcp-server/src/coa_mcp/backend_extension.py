@@ -20,9 +20,11 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 import structlog
+from coa_model_runtime.active import verify_deployment
 from coa_model_runtime.control import validate_public_uuid
 
 from . import backend_dispatch
@@ -63,7 +65,7 @@ def install(config: MCPConfig, *, query_client_factory: Callable[[], Any] | None
     present. ``query_client_factory`` replaces the loopback SQL client —
     tests pass a recording client implementing the same protocol.
     """
-    global _STATE
+    global _STATE, _TTL_ROOT
     if _STATE is not None:
         raise RuntimeError("the dispatch extension is already installed")
     if config.mcpx_oidc_config is None or config.mcpx_sql_endpoint is None:
@@ -71,10 +73,11 @@ def install(config: MCPConfig, *, query_client_factory: Callable[[], Any] | None
 
     endpoint_config = _validated_endpoint()
     manifest = config.mcpx_ttl_manifest
-    state_dir = manifest or backend_dispatch.validate_state_dir(config.mcpx_state_dir)
+    ttl_root = config.mcpx_ttl_release_root
+    state_dir = ttl_root or manifest or backend_dispatch.validate_state_dir(config.mcpx_state_dir)
     username = os.environ.get("COA_VS01_READER_USER", "")
     password = os.environ.get("COA_VS01_READER_PASSWORD", "")
-    if manifest is None and (not username or not password):
+    if manifest is None and ttl_root is None and (not username or not password):
         raise ValueError("set COA_VS01_READER_USER and COA_VS01_READER_PASSWORD for extension ontology discovery")
     sql_endpoint = validate_loopback_endpoint(config.mcpx_sql_endpoint)
     namespaces = _parse_namespaces(config.mcpx_sql_namespaces)
@@ -102,7 +105,8 @@ def install(config: MCPConfig, *, query_client_factory: Callable[[], Any] | None
             authorize=backend_dispatch.request_authorizer(**authorize_kwargs, action=VIEW_ONTOLOGY),
             read=backend_dispatch.ontology_reader(
                 state_dir=state_dir,
-                ttl=manifest is not None,
+                ttl=manifest is not None or ttl_root is not None,
+                ttl_root=ttl_root,
                 username=username,
                 password=password,
                 run_blocking=run_blocking,
@@ -121,12 +125,53 @@ def install(config: MCPConfig, *, query_client_factory: Callable[[], Any] | None
         )
     )
     _STATE = executor
+    _TTL_ROOT = ttl_root
     logger.info(
         "backend_extension_installed",
         sql_endpoint=sql_endpoint,
         namespaces=len(namespaces),
         state_dir=str(state_dir),
     )
+    return True
+
+
+OPS_VERIFY_PATH = "/ops/deploy-verify"
+
+_TTL_ROOT: Path | None = None
+
+
+def register_deploy_verify(mcp: Any) -> bool:
+    """Expose the reader-confirm endpoint when this assembly serves ACTIVE releases.
+
+    The deployment's readers step POSTs the trusted deployment identity here;
+    the handler resolves the candidate from the shared release root itself and
+    answers its digest. Registered on the SDK's custom-route list, which rides
+    the streamable HTTP app without authentication — the process binds loopback
+    only and the endpoint reveals a digest of a file the caller just wrote.
+    """
+    global _TTL_ROOT
+    if _STATE is None or _TTL_ROOT is None:
+        return False
+    root = _TTL_ROOT
+
+    async def deploy_verify(request: Any) -> Any:
+        from starlette.concurrency import run_in_threadpool
+        from starlette.responses import JSONResponse
+
+        try:
+            body = await request.json()
+            digest = await run_in_threadpool(
+                verify_deployment, body["namespaceId"], body["deploymentId"], release_root=root
+            )
+        except KeyError:
+            return JSONResponse({"ok": False, "error": "namespaceId and deploymentId are required"}, status_code=400)
+        except ValueError as error:
+            return JSONResponse({"ok": False, "error": str(error)[:200]})
+        except Exception:  # noqa: BLE001 - the step must fail, not crash the listener
+            return JSONResponse({"ok": False, "error": "deploy verify failed"}, status_code=500)
+        return JSONResponse({"ok": True, "digest": digest})
+
+    mcp.custom_route(OPS_VERIFY_PATH, methods=["POST"])(deploy_verify)
     return True
 
 

@@ -285,6 +285,7 @@ def ontology_reader(
     *,
     state_dir: Any,
     ttl: bool = False,
+    ttl_root: Path | None = None,
     username: str,
     password: str,
     run_blocking: Callable[[Callable[[], Any]], Awaitable[Any]],
@@ -293,7 +294,8 @@ def ontology_reader(
 
     The blocking read runs on the assembly's pool; expected control and graph
     faults answer a caller-safe 503. The page bound matches the native tool's
-    documented maximum so one caller contract holds across surfaces.
+    documented maximum so one caller contract holds across surfaces. With
+    ``ttl_root`` the read resolves the engine's ACTIVE row per request.
     """
 
     async def read(
@@ -305,6 +307,7 @@ def ontology_reader(
                     state_dir,
                     namespace_id,
                     ttl=ttl,
+                    ttl_root=ttl_root,
                     limit=min(max_results, DISCOVERY_LIMIT_MAX),
                     include_properties=include_properties,
                     class_filter=class_filter,

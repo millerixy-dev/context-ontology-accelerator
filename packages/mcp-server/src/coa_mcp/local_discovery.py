@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from coa_model_runtime.active import read_active
 from coa_model_runtime.control import LocalControl, validate_public_uuid
 from coa_model_runtime.jena import CrossDomainGraphError, JenaTransportError, SlotEndpoint, build_jena_adapter
 from coa_model_runtime.ttl import read_release
@@ -70,6 +71,7 @@ def resolve_schema(
     username: str,
     password: str,
     ttl: bool = False,
+    ttl_root: Path | None = None,
     adapter_factory: JenaAdapterFactory = build_jena_adapter,
 ) -> DiscoveryResult:
     """Resolve the active deployment's schema for a bound namespace.
@@ -78,8 +80,15 @@ def resolve_schema(
     LocalControl is read in a short-lived read-only connection; the Fuseki
     endpoint is validated before any graph request. Returns a payload or a
     caller-safe error code; never raises for expected control/graph conditions.
+    With ``ttl_root`` the engine's ACTIVE row is resolved per request instead of
+    a static manifest path.
     """
-    if ttl:
+    if ttl and ttl_root is not None:
+        artifact = read_active(namespace_id, release_root=ttl_root)
+        snapshot = read_release(artifact.path, namespace_id)
+        classes = snapshot.classes
+        release = snapshot.release
+    elif ttl:
         snapshot = read_release(state, namespace_id)
         classes = snapshot.classes
         release = snapshot.release

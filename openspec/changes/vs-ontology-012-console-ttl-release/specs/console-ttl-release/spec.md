@@ -24,3 +24,11 @@
 #### Scenario: Mac 单模型验收
 - **WHEN** Fuseki 全部关闭且管理员发布单模型本体
 - **THEN** 真实身份可以通过控制台完成部署，并由 MCP 与 SQL Serve 查询同一版本的 SDM 模型
+
+#### Scenario: 接受与部署分离
+- **WHEN** v1 在线，用户接受新修订并得到 PUBLISHED v2
+- **THEN** v1 继续服务，只有两端验证后条件提交成功才切换 ACTIVE，失败不覆盖 v1
+
+#### Scenario: 停用 TTL
+- **WHEN** 移除 TTL 配置并恢复原生配置
+- **THEN** 原生图部署的授权、锁、任务状态和响应契约保持兼容

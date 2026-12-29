@@ -91,7 +91,7 @@ members = [
 ]
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
+pythonpath = [".", "scripts"]
 asyncio_mode = "auto"
 markers = [
     "unit: Unit tests",

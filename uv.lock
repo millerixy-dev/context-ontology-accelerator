@@ -998,6 +998,7 @@ name = "coa-model-runtime"
 version = "0.4.0"
 source = { editable = "libs/model-runtime" }
 dependencies = [
+    { name = "boto3" },
     { name = "coa-common" },
     { name = "httpx" },
     { name = "pydantic" },
@@ -1006,6 +1007,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "boto3", specifier = ">=1.35.0" },
     { name = "coa-common", editable = "libs/common" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pydantic", specifier = ">=2.14.2" },
