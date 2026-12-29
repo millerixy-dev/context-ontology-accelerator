@@ -131,7 +131,7 @@ H 独立基准与下推证据需要真实 H 行集，上游 502 阻塞。
 ### 回归与校验
 
 - 单测回归：本切片 9/9 + `stub_replay_admission` 使用方（07/10/11/13，共 95 项）通过。全量 `tests/unit/`（1766 通过/9 失败/20 跳过）的 9 项失败均与本变更无关且为基线既有：5 项 `test_python_packages_run_in_ci`（CI 覆盖元检查，输入 `.github/` 与 `libs/`/`packages/` project.json 在本工作树零改动）、`test_package_docs[local-control-plane]` 与根 README 树同族的本机镜像基线问题、`test_repo_checks_on_the_mirror`（本机镜像形态副本）、`test_unit_marker_coverage`（packages/ 测试缺 `unit` 标记，涉事文件均为已提交状态、元测试自 2026-08 未变）、`test_vs_onto_engine_local_scan_worker` 单跑通过（顺序依赖抖动，本体引擎扫描器与本变更无交集）；未触碰 README 与 CI 配置。mypy 门禁（pre-commit 同参）对两处改动 Python 文件通过。
-- 严格校验与交付 10：`openspec validate vs-sdm-09-real-model-acceptance --strict` 通过；向 [VS-SDM-10](../vs-sdm-10-federation-isolation/acceptance.md) 交接：单模型真实验收已完成（本节证据），联邦查询不阻塞、按其自身范围推进。
+- 严格校验与交付 10：`openspec validate vs-sdm-09-real-model-acceptance --strict` 通过；向 [VS-SDM-10](../../vs-sdm-10-federation-isolation/acceptance.md) 交接：单模型真实验收已完成（本节证据），联邦查询不阻塞、按其自身范围推进。
 
 ## 2026-12-28 认证复测
 
@@ -147,7 +147,7 @@ S00017H 的 jsonb_array_elements 故障交由 SDM 平台跟踪，H 的独立行�
 
 ## SDM-014 后的验收范围
 
-前文保留原验证环境和历史结果。取页、会话或旧路由测试不计入[单入口验收](../archive/2026-12-28-vs-sdm-014-sdm-only-execution/design.md)。09 以 S00017G 验收正式服务。S00017H 独立延期。 每个通过审核的计划仅一次 SQL、零模型分页、零自托管会话。独立基准单列，失败零部分交付。此处仅更新口径，未增加实测结论。
+前文保留原验证环境和历史结果。取页、会话或旧路由测试不计入[单入口验收](../../archive/2026-12-28-vs-sdm-014-sdm-only-execution/design.md)。09 以 S00017G 验收正式服务。S00017H 独立延期。 每个通过审核的计划仅一次 SQL、零模型分页、零自托管会话。独立基准单列，失败零部分交付。此处仅更新口径，未增加实测结论。
 
 ## 2026-12-28 凭据恢复与正式 SQL API 核验（任务 2.1 完成）
 

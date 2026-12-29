@@ -1,6 +1,6 @@
 # Tasks
 
-**实施依赖**　既有 13 基线验证保留。最终验收依赖 [SDM-014](../archive/2026-12-28-vs-sdm-014-sdm-only-execution/design.md) 归档。向 [SDM-10](../vs-sdm-10-federation-isolation/design.md) 提供真实单模型验收记录，联邦不阻塞单表。
+**实施依赖**　既有 13 基线验证保留。最终验收依赖 [SDM-014](../../archive/2026-12-28-vs-sdm-014-sdm-only-execution/design.md) 归档。向 [SDM-10](../../vs-sdm-10-federation-isolation/design.md) 提供真实单模型验收记录，联邦不阻塞单表。
 
 ## 1. 前置检查与受控验收
 
@@ -21,8 +21,8 @@
 
 - [x] 4.1 以 G 核实正式 SQL API 的认证、模型定义绑定、单次执行读取语义和结果边界，比较 COUNT、GROUP BY 与独立基准。记录 SQL 请求和独立基准调用次数，不能将控制台试算视为正式服务验收。（SQL 模式 4 次提交、模型模式 1 次、独立基准 1 次；401 分类 `sql-service-refused`；绑定回显 `model_version=4` 与 checksum 登记；`LIMIT 1` 等行数语句 `sql-result-end` 拒绝；COUNT/GROUP BY 一致。checksum 口径分歧见[2026-12-29 补充观察](acceptance.md)。）
 - [x] 4.2 核验 G 单次 SQL 的类型、重数、NULL 与截断，断言零模型取页、零自托管计算。验证 401、502、超时或撤权不重放、不补算且无部分交付。基准请求单列，H 独立延期。（单次提交语义由连接器单 POST 结构断言；59 列 NULL 计数与类型对照入证据；服务端硬 `LIMIT 500` 且等行数语句拒绝、无静默截断；401 与活体撤权（release 证据清空→`AccessDeniedError`，无后续读取）实测；502 按观察三传输层分类重试；超时路径由 014 归档套件回归覆盖。）
-- [x] 4.3 复测 501 行夹具、超时、502、快照漂移与中途撤权，确认无伪空集。验证证据撤回、原生启动、非目标工具和 Cypher，核对无云端和上游访问。分列真实结果与夹具，完成严格校验并交付 10。（夹具边界/超时/快照漂移由 04 分页、05 就绪、12 推下与 sql-api 适配套件回归覆盖；502 与中途撤权真实实测；证据撤回实测关闭放行门；真实结果以 `sdm-real-comparison` 证据源与夹具分列；无云端访问=进程内 moto + 仅 SDM 上游；严格校验见[验收记录](acceptance.md)；向 [VS-SDM-10](../vs-sdm-10-federation-isolation/acceptance.md) 交接单模型验收完成、联邦不阻塞。）
+- [x] 4.3 复测 501 行夹具、超时、502、快照漂移与中途撤权，确认无伪空集。验证证据撤回、原生启动、非目标工具和 Cypher，核对无云端和上游访问。分列真实结果与夹具，完成严格校验并交付 10。（夹具边界/超时/快照漂移由 04 分页、05 就绪、12 推下与 sql-api 适配套件回归覆盖；502 与中途撤权真实实测；证据撤回实测关闭放行门；真实结果以 `sdm-real-comparison` 证据源与夹具分列；无云端访问=进程内 moto + 仅 SDM 上游；严格校验见[验收记录](acceptance.md)；向 [VS-SDM-10](../../vs-sdm-10-federation-isolation/acceptance.md) 交接单模型验收完成、联邦不阻塞。）
 
 ## Workflow follow-up
 
-- 按[总实施依赖](../vs-semantic-model-sql-view/design.md#implementation-plan)核对交接范围。验收后归档并复核 `sdm-tier2-mcp` 主规格及引用。
+- 按[总实施依赖](../../vs-semantic-model-sql-view/design.md#implementation-plan)核对交接范围。验收后归档并复核 `sdm-tier2-mcp` 主规格及引用。

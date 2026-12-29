@@ -409,7 +409,7 @@ flowchart TD
 | [SDM-12 · SQL 下推](../../openspec/changes/archive/2026-12-27-vs-sdm-12-sql-pushdown/design.md) | 07、08、11 | 注入下推实现，验证只读方言转换、一次提交和结果校验 |
 | [SDM-13 · 部署级后端配置](../../openspec/changes/archive/2026-12-27-vs-sdm-13-execution-routing/design.md) | 12 | 历史双路径配置与失败不换路，选择机制由 014 退役 |
 | [SDM-014 · 仅由 SDM 计算](../../openspec/changes/vs-sdm-014-sdm-only-execution/design.md) | 13 | 移除取行计算和隐式回退，升级配置、依赖与测试 |
-| [SDM-09 · 真实单模型闭环](../../openspec/changes/vs-sdm-09-real-model-acceptance/design.md) | 014 | 承接 05 任务 2.1，真实双工具、明细和远端分组计数对照 |
+| [SDM-09 · 真实单模型闭环](../../openspec/changes/archive/2026-12-29-vs-sdm-09-real-model-acceptance/design.md) | 014 | 承接 05 任务 2.1，真实双工具、明细和远端分组计数对照 |
 | [SDM-10 · 联邦隔离与关联验收](../../openspec/changes/vs-sdm-10-federation-isolation/design.md) | 09 | 承接 06 延期项，验证真实获准 JOIN 与单模型隔离 |
 
 ### 首版实施依赖（已归档）

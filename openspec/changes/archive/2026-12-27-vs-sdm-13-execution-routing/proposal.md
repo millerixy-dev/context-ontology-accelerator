@@ -25,4 +25,4 @@ SQL Serve 已按部署加载一份配置。运维只需指定该实例使用哪�
 
 ## Dependencies
 
-[SDM-12](../2026-12-27-vs-sdm-12-sql-pushdown/design.md) 验收归档后实施。向 [SDM-09](../../vs-sdm-09-real-model-acceptance/design.md) 交付默认 SDM 部署，[SDM-10](../../vs-sdm-10-federation-isolation/design.md) 在 09 后独立验证真实关联。见[总体实施依赖](../../vs-semantic-model-sql-view/design.md#implementation-plan)。
+[SDM-12](../2026-12-27-vs-sdm-12-sql-pushdown/design.md) 验收归档后实施。向 [SDM-09](../../archive/2026-12-29-vs-sdm-09-real-model-acceptance/design.md) 交付默认 SDM 部署，[SDM-10](../../vs-sdm-10-federation-isolation/design.md) 在 09 后独立验证真实关联。见[总体实施依赖](../../vs-semantic-model-sql-view/design.md#implementation-plan)。

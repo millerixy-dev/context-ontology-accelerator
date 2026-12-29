@@ -6,7 +6,7 @@ VS-SDM-014 把执行入口统一到 SDM 正式 SQL API，其连接器实现按�
 
 ## 关联 VS
 
-- [VS-SDM-09 真实模型验收](../../vs-sdm-09-real-model-acceptance/proposal.md)：**阻塞修复**。本变更适配真实 `/v1/sql/query` 契约，解除其任务 2.2 闭环 Serve 交付被推定夹具契约硬阻塞的状态；真实 Serve 交付验收仍由 09 执行，本变更不替代其验收。
+- [VS-SDM-09 真实模型验收](../../archive/2026-12-29-vs-sdm-09-real-model-acceptance/proposal.md)：**阻塞修复**。本变更适配真实 `/v1/sql/query` 契约，解除其任务 2.2 闭环 Serve 交付被推定夹具契约硬阻塞的状态；真实 Serve 交付验收仍由 09 执行，本变更不替代其验收。
 - [VS-SDM-10 联邦隔离](../../vs-sdm-10-federation-isolation/proposal.md)：**前置**。10 的联邦实施依赖本变更的真实契约提交路径、数组行归一化与联邦类型合并语义。
 - [VS 台账](../../../../docs/vertical-slices/registry.md)：本变更作为非 VS 支撑 change 登记，阻塞修复与前置关系见 SDM-09/10 行及非 VS change 表。
 

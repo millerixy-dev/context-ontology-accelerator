@@ -28,4 +28,4 @@
 
 ## Dependencies
 
-[VS-SDM-014 台账](../../../../docs/vertical-slices/registry.md#vs-sdm-014)登记本实施 change。[总体规划](../../vs-semantic-model-sql-view/design.md#vs-sdm-014)负责总体覆盖。04、04A、05、06 是历史取行、契约和联邦行为的回归基线。07、08、11、12、13 的已归档契约、授权、接口、下推和装配为实施前置。本 change 是 [09 单模型](../../vs-sdm-09-real-model-acceptance/proposal.md)与 [10 联邦](../../vs-sdm-10-federation-isolation/proposal.md)最终验收的前置，独立开发可以并行。
+[VS-SDM-014 台账](../../../../docs/vertical-slices/registry.md#vs-sdm-014)登记本实施 change。[总体规划](../../vs-semantic-model-sql-view/design.md#vs-sdm-014)负责总体覆盖。04、04A、05、06 是历史取行、契约和联邦行为的回归基线。07、08、11、12、13 的已归档契约、授权、接口、下推和装配为实施前置。本 change 是 [09 单模型](../../archive/2026-12-29-vs-sdm-09-real-model-acceptance/proposal.md)与 [10 联邦](../../vs-sdm-10-federation-isolation/proposal.md)最终验收的前置，独立开发可以并行。

@@ -37,5 +37,5 @@
 
 ## 未验证范围与后续
 
-- 真实 SDM SQL 服务端到端（正式路径连通、生产认证、真实数据对账）未验证——交由 [VS-SDM-09](../../vs-sdm-09-real-model-acceptance/proposal.md) 验收 S00017G 明细、计数与分组对独立基准，[VS-SDM-10](../../vs-sdm-10-federation-isolation/proposal.md) 验收获准同源 JOIN 与隔离。
+- 真实 SDM SQL 服务端到端（正式路径连通、生产认证、真实数据对账）未验证——交由 [VS-SDM-09](../../archive/2026-12-29-vs-sdm-09-real-model-acceptance/proposal.md) 验收 S00017G 明细、计数与分组对独立基准，[VS-SDM-10](../../vs-sdm-10-federation-isolation/proposal.md) 验收获准同源 JOIN 与隔离。
 - 真实环境的旧部署现场升级演练（含排空在途请求）未执行；本机演练覆盖配置加载、装配绑定、重启语义与失败关闭的契约级验证，现场步骤按部署迁移说明执行。
