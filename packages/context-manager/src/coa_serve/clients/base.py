@@ -267,15 +267,8 @@ class ContentFilteredError(ValueError):
         self.stop_reason = stop_reason
 
 
-@runtime_checkable
-class LLMClient(Protocol):
-    """LLM inference interface for Converse API and embeddings.
-
-    Used by:
-    - NL-to-SPARQL translation: converts natural language queries into SPARQL via LLM
-    - Context synthesis: generates natural language summaries from retrieved data
-    - Query embedding: vectorizes user queries for downstream k-NN search
-    """
+class SQLWriterClient(Protocol):
+    """Text generation used by the SQL writer, including its correction pass."""
 
     async def converse(
         self,
@@ -309,6 +302,17 @@ class LLMClient(Protocol):
         None leaves the model's default.
         """
         ...
+
+
+@runtime_checkable
+class LLMClient(SQLWriterClient, Protocol):
+    """LLM inference interface for Converse API and embeddings.
+
+    Used by:
+    - NL-to-SPARQL translation: converts natural language queries into SPARQL via LLM
+    - Context synthesis: generates natural language summaries from retrieved data
+    - Query embedding: vectorizes user queries for downstream k-NN search
+    """
 
     def converse_stream(
         self,

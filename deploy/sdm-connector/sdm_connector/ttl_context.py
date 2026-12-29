@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from coa_model_runtime.ttl import read_release
-from coa_serve.clients.base import VectorHit
+from coa_serve.clients.base import SQLWriterClient, VectorHit
 from coa_serve.tier2.nl_to_sql.sql_generator import SQLGenerator
 
 
@@ -22,15 +22,9 @@ class ScopedClass:
     namespace: str
     hit: VectorHit
 
-    async def search(self, query_vector: list[float], *, namespace: str = "", **options: Any) -> list[VectorHit]:
+    def get_hits(self, namespace: str) -> list[VectorHit]:
         """Never provide an unscoped or fallback hit."""
-        if namespace != self.namespace or options.get("entity_type") != "class" or not options.get("require_mapped"):
-            return []
-        return [self.hit]
-
-    async def health_check(self) -> dict[str, Any]:
-        """This request's immutable projection is already loaded."""
-        return {"status": "ok"}
+        return [self.hit] if namespace == self.namespace else []
 
 
 @dataclass(frozen=True)
@@ -38,7 +32,7 @@ class TtlWriter:
     """Bind a deployed writer to the current readiness record and both scope proofs."""
 
     path: Path
-    llm: Any
+    llm: SQLWriterClient
 
     def bind(
         self, namespace: str, source: str, record: dict[str, Any], allowed: frozenset[str]
@@ -92,4 +86,4 @@ class TtlWriter:
             if read_release(self.path, namespace).digest != snapshot.digest:
                 raise ValueError("TTL release changed")
 
-        return SQLGenerator(self.llm, ScopedClass(namespace, hit), dialect="trino"), verify
+        return SQLGenerator(self.llm, None, direct_source=ScopedClass(namespace, hit), dialect="trino"), verify

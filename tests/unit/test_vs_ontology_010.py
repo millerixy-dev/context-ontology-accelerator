@@ -114,7 +114,17 @@ async def test_writer_scope_and_withdrawal(release: tuple[Path, dict[str, Any]])
     llm.converse.return_value = ConverseResult(text="SELECT id FROM db.items")
     writer = TtlWriter(path, llm)
     generator, probe = writer.bind(NS, SRC, record, frozenset(["id"]))
-    await generator.generate(question="ids", namespace=NS, embedding=[1.0])
+    result = await generator.generate(question="ids", namespace=NS)
+    assert result.sql
+    assert result.trace_steps[0]["detail"] == "direct_source"
+    await generator.correct("ids", result.ddl_context, result.sql, "invalid column")
+    assert llm.converse.await_count == 2
+    llm.embed.assert_not_called()
+    fallback = AsyncMock()
+    refused = await generator.generate(question="ids", namespace="other", uploaded_ontologies=fallback)
+    assert refused.error == "no_tables_retrieved"
+    fallback.assert_not_called()
+    assert llm.converse.await_count == 2
     prompt = llm.converse.await_args.args[0]
     assert "db.items" in prompt and "Item number" in prompt
     assert "RESTRICTED" not in prompt and "secret" not in prompt

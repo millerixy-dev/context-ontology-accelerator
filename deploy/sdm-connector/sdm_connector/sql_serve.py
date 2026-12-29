@@ -549,12 +549,25 @@ class SdmSqlStrategy:
             oss_ontology_index=self._oss_ontology_index,
             graph_client=None,
         )
-        result = await strategy.resolve(query, namespace, context)
+        if self._ttl_writer is not None:
+            try:
+                async with asyncio.timeout(self._budget_seconds(context)):
+                    result = await strategy.resolve(query, namespace, context)
+            except TimeoutError:
+                unavailable = DataSourceUnavailableError("The query timed out", reason="timeout")
+                _MAPPED_FAILURE.set(unavailable)
+                raise unavailable from None
+        else:
+            result = await strategy.resolve(query, namespace, context)
         failure = monitored.unverified_failure()
         if failure is not None:
             mapped = _mapped_failure(failure)
             _MAPPED_FAILURE.set(mapped)
             raise mapped
+        if result is None and self._ttl_writer is not None:
+            unavailable = DataSourceUnavailableError("SQL generation did not produce a verified answer.")
+            _MAPPED_FAILURE.set(unavailable)
+            raise unavailable
         return result
 
     def _scope_evidence(

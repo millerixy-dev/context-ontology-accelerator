@@ -27,14 +27,14 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
 import sqlglot
 import structlog
 from coa_common.constants import StructuredBackend, sql_ident
 from sqlglot.dialects.trino import Trino
 
-from ...clients.base import ConverseResult, LLMClient, VectorClient, VectorHit
+from ...clients.base import ConverseResult, LLMClient, SQLWriterClient, VectorClient, VectorHit
 from ...ontology_text import table_name_from_class_text as _table_name_from_class_text
 from ...schema_visibility import note_prompt_schema
 from ..ontop.tbox_context import _one_line
@@ -427,6 +427,14 @@ class NLtoSQLResult:
     unmapped_terms: UnmappedTerms = field(default_factory=UnmappedTerms)
 
 
+class DirectClassSource(Protocol):
+    """Request-scoped, already authorized table candidates."""
+
+    def get_hits(self, namespace: str) -> list[VectorHit]:
+        """Return only candidates admitted for this namespace."""
+        ...
+
+
 class SQLGenerator:
     """NL-to-SQL: Retrieve relevant tables via vector search, expand with FK graph, generate SQL.
 
@@ -437,21 +445,23 @@ class SQLGenerator:
 
     def __init__(
         self,
-        llm_client: LLMClient,
-        vector_client: VectorClient,
+        llm_client: SQLWriterClient,
+        vector_client: VectorClient | None,
         fk_adjacency: dict[str, set[str]] | None = None,
         retrieval_k: int = DEFAULT_RETRIEVAL_K,
         max_tables: int = DEFAULT_MAX_TABLES,
         dialect: str = "athena",
         guardrail_id: str | None = None,
         *,
+        direct_source: DirectClassSource | None = None,
         guardrail_id_provider: Callable[[], str] | None = None,
         unmapped_terms: UnmappedTermsReader | None = None,
     ):
         """Configure the LLM/vector clients, FK graph, and generation limits.
 
         Args:
-            llm_client: Bedrock Converse + Embed client.
+            llm_client: SQL writer. Vector retrieval also requires embed().
+            direct_source: Pre-authorized candidates, mutually exclusive with vector_client.
             vector_client: OpenSearch k-NN client for class retrieval.
             fk_adjacency: Bidirectional FK adjacency graph used for table expansion.
             retrieval_k: Number of classes to retrieve via vector search.
@@ -468,6 +478,11 @@ class SQLGenerator:
                 SQL that stands in for it. Without it, or with nothing to list, the
                 prompt is as before.
         """
+        if (vector_client is None) == (direct_source is None):
+            raise ValueError("configure exactly one SQL retrieval source")
+        if vector_client is not None and not callable(getattr(llm_client, "embed", None)):
+            raise ValueError("vector retrieval requires embed()")
+        self._direct_source = direct_source
         self._llm = llm_client
         self._vector = vector_client
         self._fk_adjacency = fk_adjacency or {}
@@ -497,7 +512,9 @@ class SQLGenerator:
         retrieves with — e.g. the Tier-2 table tools — shares one client rather
         than reaching into private state or being wired a second one.
         """
-        return self._llm
+        if self._direct_source is not None:
+            raise ValueError("table tools require a vector client")
+        return cast(LLMClient, self._llm)
 
     @property
     def fk_adjacency(self) -> dict[str, set[str]]:
@@ -578,13 +595,15 @@ class SQLGenerator:
             return NLtoSQLResult(sql="", trace_steps=trace, error="empty_question")
 
         # Step 1: Embed question (skip if pre-computed)
-        if embedding:
+        if self._direct_source is not None:
+            trace.append({"step": "embed", "status": "skipped", "ms": 0, "detail": "direct_source"})
+        elif embedding:
             query_embedding = embedding
             trace.append({"step": "embed", "status": "skipped", "ms": 0, "detail": "pre_computed"})
         else:
             start = time.perf_counter()
             try:
-                query_embedding = await self._llm.embed(question)
+                query_embedding = await self.llm.embed(question)
                 trace.append({"step": "embed", "status": "ok", "ms": _ms(start)})
             except Exception as e:
                 logger.warning("nl_to_sql_embed_failed", error=str(e), error_type=type(e).__name__)
@@ -606,15 +625,19 @@ class SQLGenerator:
         start = time.perf_counter()
         try:
             # SQL backend gate (here and in step 2b): graph classes belong to the SPARQL strategy.
-            hits = await self._vector.search(
-                query_embedding,
-                namespace=namespace,
-                top_k=self._retrieval_k,
-                index=index,
-                entity_type="class",
-                require_mapped=True,
-                query_backend=StructuredBackend.SQL,
-            )
+            if self._direct_source is not None:
+                hits = self._direct_source.get_hits(namespace)
+            else:
+                assert self._vector is not None
+                hits = await self._vector.search(
+                    query_embedding,
+                    namespace=namespace,
+                    top_k=self._retrieval_k,
+                    index=index,
+                    entity_type="class",
+                    require_mapped=True,
+                    query_backend=StructuredBackend.SQL,
+                )
             retrieved_tables = _extract_table_names(hits)
             status = "ok" if retrieved_tables else "empty"
 
@@ -640,7 +663,7 @@ class SQLGenerator:
         # Retry scoped to the namespace's UPLOADED ontologies (``ontology_id`` in
         # them), never ungated: document-induced and foundational classes stay out,
         # so an unaccepted proposal stays dark and pays one cheap lookup.
-        if not hits and uploaded_ontologies is not None:
+        if self._direct_source is None and not hits and uploaded_ontologies is not None:
             hits = await self._retrieve_uploaded(query_embedding, namespace, index, uploaded_ontologies, trace)
             retrieved_tables = _extract_table_names(hits)
 
@@ -1038,6 +1061,7 @@ class SQLGenerator:
         """
         start = time.perf_counter()
         try:
+            assert self._vector is not None
             ontology_ids = await uploaded_ontologies()
             hits = (
                 await self._vector.search(
