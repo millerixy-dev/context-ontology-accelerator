@@ -244,7 +244,7 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 - 编号状态　暂定（分支）
 - VS 状态　规划中
 - 负责人或分配来源　用户要求继续推进，负责人待确认
-- 交付目标与验收范围　Mac 上真实模型、本体发现、SQL 生成和 SDM 执行及上下文对照实验
+- 交付目标与验收范围　OpenAI 兼容内网客户端、国产模型适配、单模型 TTL 零嵌入、Mac 真实 SDM 与上下文对照实验
 - 前置依赖　[010](#vs-ontology-010) 已归档
 - 关联 change　实施 [vs-ontology-011-live-llm](../../openspec/changes/vs-ontology-011-live-llm/proposal.md)
 - 后续与历史关系　[规划](./rdflib-ttl-readonly.md#vs-ontology-011)，瀚高与生产 ARM 后续另验

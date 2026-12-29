@@ -6,13 +6,14 @@
 
 前置为 [010](#vs-ontology-010) 的已归档只读链路。见[台账](./registry.md#vs-ontology-011)，实施 change 为 [vs-ontology-011-live-llm](../../openspec/changes/vs-ontology-011-live-llm/proposal.md)。
 
-1. 在 Mac 保留 010 的独立基准和判权流程，真实模型接入 SQLGenerator 的 converse 边界，禁止按问题匹配固定 SQL。
-2. 支持在当前 Codex 会话通过本机桥接接收真实提示词、返回模型输出的实验方式。记录需要人工会话调度，不将其视为常驻 API。若选模型服务，则实现相应客户端及 embed 接口，凭据在仓库外配置。
-3. 对完整 TTL 与仅物理表列两种上下文运行同组自然语言及问句变体。保持模型、生成参数、授权范围一致，记录生成 SQL 合法性、语义和结果。每个条件至少三次，样本不足时不推断显著提升。
-4. 外部 Agent 发现本体后提交澄清的子问题，COA 独立构建上下文。单独记录外部 Agent 使用当前对话模型或脚本，以及 COA 内部模型实际来源。
-5. 停用 Fuseki 完成真实 SDM 的明细、计数、分组和拒绝用例。样本仅一条时，增补隔离的多行测试，但分列真实与合成结果。验证失败保留待验记录。
+[接入设计与 UML 类图、序列图](../../openspec/changes/vs-ontology-011-live-llm/design.md) · [任务清单](../../openspec/changes/vs-ontology-011-live-llm/tasks.md)
 
-本轮只规划上述验证。瀚高发布事务、生产 ARM 无容器部署和容量另设后续切片。当前无模型 API 配置，用户提出使用 Codex 会话模型的可行性，桥接仍为待实施方案。
+1. 通过现有 SDM_SQL_LLM_FACTORY 接入独立的 OpenAI 兼容客户端。用内网 API 地址、模型名、密钥文件配置 DeepSeek、智谱 GLM、MiniMax。兼容端点共用实现，特殊协议以新工厂注入。
+2. 单模型 TTL 直接提供已授权类，生成与纠错均零次调用 embed()。验证原生向量路径、身份、授权及工具契约。
+3. 在 Mac 停用 Fuseki，以真实身份调用 MCP 发现和显式 Tier 2 查询。外部 Agent 选择工具，COA 独立构建上下文并调用内网模型。按端点记录真实 SDM 明细、计数、分组、拒绝与独立基准。
+4. 固定发布、权限、模型和参数，比较完整 TTL 与仅物理表列。每类至少两个问句变体，每种条件至少三次，保留失败和样本限制。
+
+会话桥接仅作历史实验备选。瀚高发布事务、生产 ARM 无容器容量及跨模型召回另验。
 
 <a id="vs-ontology-010"></a>
 
