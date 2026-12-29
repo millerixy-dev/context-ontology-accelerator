@@ -229,11 +229,11 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 ### VS-ONTOLOGY-010　MCP 与 SDM 正式接入只读 TTL
 
 - 编号状态　暂定（分支）
-- VS 状态　进行中
+- VS 状态　已完成
 - 负责人或分配来源　用户指定的[后续规划](./rdflib-ttl-readonly.md#vs-ontology-010)，负责人待确认
 - 交付目标与验收范围　无 Fuseki 的本体发现、Tier 2 上下文与 Mac 真实 SDM 验证
 - 前置依赖　[009](#vs-ontology-009) 及已归档的 SDM-014 执行契约
-- 关联 change　[vs-ontology-010-ttl-runtime](../../openspec/changes/vs-ontology-010-ttl-runtime/proposal.md)
+- 关联 change　实施 [vs-ontology-010-ttl-runtime](../../openspec/changes/archive/2026-12-29-vs-ontology-010-ttl-runtime/proposal.md)
 - 后续与历史关系　与 VS-SDM-09 共用单模型真实验收口径
 - 多 change 的 tag 主题　无
 

@@ -1,6 +1,6 @@
 ## Why
 
-[VS-ONTOLOGY-010](../../../docs/vertical-slices/rdflib-ttl-readonly.md#vs-ontology-010) 承接 009 的对照结果，消除在线只读本体发现和单模型 SQL 上下文对图服务的依赖。
+[VS-ONTOLOGY-010](../../../../docs/vertical-slices/rdflib-ttl-readonly.md#vs-ontology-010) 承接 009 的对照结果，消除在线只读本体发现和单模型 SQL 上下文对图服务的依赖。
 
 ## What Changes
 

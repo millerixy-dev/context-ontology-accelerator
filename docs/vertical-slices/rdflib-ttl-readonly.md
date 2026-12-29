@@ -4,12 +4,14 @@
 
 ## VS-ONTOLOGY-010　MCP 与 SDM 正式接入只读 TTL
 
-由 [009](#vs-ontology-009) 承接，见[台账](./registry.md#vs-ontology-010)。以 [SDM 正式 SQL 执行](../../openspec/specs/sdm-query-execution/spec.md) 为前置契约，单模型 S00017G。实施 change [vs-ontology-010-ttl-runtime](../../openspec/changes/vs-ontology-010-ttl-runtime/proposal.md)。
+由 [009](#vs-ontology-009) 承接，见[台账](./registry.md#vs-ontology-010)。以 [SDM 正式 SQL 执行](../../openspec/specs/sdm-query-execution/spec.md) 为前置契约，单模型 S00017G。实施 change [vs-ontology-010-ttl-runtime](../../openspec/changes/archive/2026-12-29-vs-ontology-010-ttl-runtime/proposal.md)。
 
 1. 使用受控的版本化文件清单，绑定命名空间、版本、图 IRI 和 TTL 摘要。验证缺失、错域、篡改和停用时拒绝读取。
 2. 通过原生 MCP 扩展注册发现读取器，保留 viewOntology、过滤和响应契约。文件配置独立于图槽、Jena 凭据与 SPARQL 服务。
 3. 在 SDM SQL Serve 校验模型就绪后按相同发布读取已审核映射范围内的本体信息，接入 Tier 2 上下文。查询与发现各自判权。验证失效时零业务执行，关闭扩展后回归旧装配。
 4. Mac 停用 Fuseki，真实身份经 /mcp 调用发现与显式 standard、Tier 2、nl_to_sql。比较明细、计数、分组与独立基准，核对正式 SQL 调用及授权。记录每段真实与模拟边界，缺少上游证据时保留待验状态。生产 HGDB 发布、跨模型联邦和 Cypher 另验。
+
+2026-12-29 完成。[验收记录](../../openspec/changes/archive/2026-12-29-vs-ontology-010-ttl-runtime/acceptance.md) · [主规格](../../openspec/specs/readonly-ontology/spec.md) · [部署说明](../../deploy/sdm-connector/README.md)。SDM 真实执行与独立基准一致，模型生成使用固定验收工厂。
 
 <a id="vs-ontology-009"></a>
 
