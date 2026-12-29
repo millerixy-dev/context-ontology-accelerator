@@ -2,9 +2,9 @@
 
 ## Context
 
-**唯一开发目标是自托管 COA 0.4。** 以 `c2b0f3e` 为本次评审基线。01 至 06（含 04A）和 MCP 通用分派均已归档，已完成的回环验证与真实数据验收分开记录。后续工作以本变更的依赖表和[已归档主规格](../../specs/)为准。[自托管设计](../../../docs/architecture/coa-sdm-self-hosted-connector.md)和[核心 MCP 设计](../../../docs/architecture/coa-sdm-core-mcp.md)分别说明目标架构与已有入口。
+**唯一开发目标是自托管 COA 0.4。** 当前 13 仍支持双路径，以下执行架构为 014 目标。01 至 08（含 04A）、11 至 13 和 MCP 通用分派均已归档，已完成的回环验证与真实数据验收分开记录。后续工作以本变更的依赖表和[已归档主规格](../../specs/)为准。[自托管设计](../../../docs/architecture/coa-sdm-self-hosted-connector.md)和[核心 MCP 设计](../../../docs/architecture/coa-sdm-core-mcp.md)分别说明目标架构与已有入口。
 
-**SDM 是数据源，一个已发布模型是一张只读 SQL 逻辑视图。** SDM 负责模型内部 PostgreSQL 方言、上游引擎差异及源端行列约束。COA 仅通过 SDM API 获取元数据与授权结果，复用原生目录、审核、归纳与 Tier 2。默认由 SDM 执行外层 SQL。部署可显式选用自托管 DataFusion 作为补充引擎，无需部署独立的 DataFusion 服务。
+**SDM 是数据源，一个已发布模型是一张只读 SQL 逻辑视图。** SDM 负责模型内部 PostgreSQL 方言、上游引擎差异及源端行列约束。COA 仅通过 SDM API 获取元数据与授权结果，复用原生目录、审核、归纳与 Tier 2。外层 SQL 统一交由 SDM 计算。
 
 ### COA 与 SDM 接入架构总览
 
@@ -20,9 +20,8 @@ flowchart TB
 
     subgraph Adapter["SDM Connector"]
         Meta["元数据适配"]
-        Query["审核与执行 · 部署固定后端"]
-        Remote["默认 · SDM SQL"]
-        Local["补充 · 请求级 DataFusion"]
+        Query["审核与执行 · 仅下推"]
+        Remote["SDM SQL"]
     end
 
     subgraph SDM["SDM 语义模型平台"]
@@ -38,10 +37,8 @@ flowchart TB
     Scan --> Meta
     Serve --> Query
     Meta --> API
-    Query -->|sdm| Remote
-    Query -.->|datafusion| Local
+    Query --> Remote
     Remote -->|正式 SQL API| API
-    Local -->|发布行集 API| API
     Engine --> PG["PostgreSQL"]
     Engine --> MYSQL["MySQL"]
     Engine --> ORA["Oracle"]
@@ -117,7 +114,7 @@ flowchart TB
         J["SDM-11 执行后端 SPI"]
         K["SDM-12 SQL 下推"]
         L["SDM-13 部署级后端配置"]
-        J ~~~ K ~~~ L
+        J ~~~ K ~~~ L ~~~ O["SDM-014 移除取行计算"]
     end
     subgraph Acceptance["真实业务验收"]
         direction TB
@@ -147,11 +144,17 @@ flowchart TB
 
 开发和测试任务只在所属 VS 勾选。比如 SDM-12 验证 SQL 下推实现，SDM-09 通过真实 MCP 请求核对单模型结果，总体 change 引用两者的证据核对闭环，避免重复实施或重复归档同一要求。
 
+<a id="vs-sdm-014"></a>
+
+### VS-SDM-014 单入口实施边界
+
+[vs-sdm-014-sdm-only-execution](../vs-sdm-014-sdm-only-execution/proposal.md) 负责移除自托管计算、配置迁移和离线回归。见[台账](../../../docs/vertical-slices/registry.md#vs-sdm-014)。09、10 负责真实单表和联合查询验收，总体 change 汇总证据。历史 11 至 13 的双路径记录仅作升级对照。
+
 <a id="implementation-plan"></a>
 
 ### 实施依赖与归档顺序
 
-各 VS 在直接前置验收、归档并同步主规格后开工。**总体 change 最后归档，不阻塞各 VS 的实施或独立归档。** 实线表示前置关系，虚线标出 SDM-09 验收的两个工具。
+箭头表示最终验收与归档依赖。**总体 change 最后归档，不阻塞各 VS 的实施或独立归档。** 实线表示前置关系，虚线标出 SDM-09 验收的两个工具。
 
 ```mermaid
 flowchart TD
@@ -163,7 +166,8 @@ flowchart TD
     C --> E
     D --> E
     E --> F["SDM-13 部署级后端配置"]
-    F --> G["SDM-09 真实单模型闭环"]
+    F --> O["SDM-014 仅由 SDM 计算"]
+    O --> G["SDM-09 真实单模型闭环"]
     G --> H["SDM-10 联邦隔离与真实 JOIN"]
     G -.-> I["describe_schema"]
     G -.-> J["query · nl_to_sql"]
@@ -176,18 +180,19 @@ flowchart TD
     style L fill:#dbeafe
 ```
 
-07 与 11 可并行，07 归档后启动 08。07、08、11 汇合后依次实施 12、13。09 验收真实单模型后，10 独立验证真实关联。若缺少已批准的模型关系，10 保留未验证项，不影响 09 已验收的单表能力。回放结果不能替代真实服务验收。
+07、08、11、12、13 已归档。014 接续 13。09 和 10 已有工作与独立验证可并行，最终验收及归档依次为 014 → 09 → 10 → 总体 change。09 验证两项工具。未获准真实关系时 10 保持待验，不阻塞单表。回放不能代替真实服务验收。
 
 各 VS 归档后，按[总体任务清单](tasks.md)核对主规格、真实验收记录、权限回归和停用证据。总体目标达成后，将[跨阶段业务契约](specs/semantic-model-sql-view/spec.md)归档到 `openspec/specs/semantic-model-sql-view/`，并复核主规格及归档链接。
 
 | 设计与 UML | 直接前置 | 交接证据 |
 |---|---|---|
 | [SDM-07 · 运行契约与认证](../archive/2026-12-27-vs-sdm-07-runtime-contract/design.md) | 已归档基线 | 区分控制台与正式协议，核对版本、能力、快照和结果边界 |
-| [SDM-11 · 执行后端 SPI](../archive/2026-12-27-vs-sdm-11-execution-backend-spi/design.md) | 已归档基线 | 保留 QueryExecutor，封装请求级 DataFusion 和共享执行约束 |
+| [SDM-11 · 执行后端 SPI](../archive/2026-12-27-vs-sdm-11-execution-backend-spi/design.md) | 已归档基线 | 历史实现，014 保留 QueryExecutor、内部协议和共同约束 |
 | [SDM-08 · 授权范围与资格](../archive/2026-12-27-vs-sdm-08-authorization-scope/design.md) | 07 | 逐模型分别证明 SQL 运算和取行权限，核验策略及在途撤权 |
 | [SDM-12 · SQL 下推](../archive/2026-12-27-vs-sdm-12-sql-pushdown/design.md) | 07、08、11 | 注入下推实现，验证只读方言转换、一次提交和结果校验 |
-| [SDM-13 · 部署级后端配置](../archive/2026-12-27-vs-sdm-13-execution-routing/design.md) | 12 | 验证默认 SDM、显式 DataFusion、升级配置与失败不换路 |
-| [SDM-09 · 真实单模型闭环](../vs-sdm-09-real-model-acceptance/design.md) | 13 | 承接 05 任务 2.1，真实双工具、明细和远端分组计数对照 |
+| [SDM-13 · 部署级后端配置](../archive/2026-12-27-vs-sdm-13-execution-routing/design.md) | 12 | 历史双路径配置与失败不换路，选择机制由 014 退役 |
+| [SDM-014 · 仅由 SDM 计算](../vs-sdm-014-sdm-only-execution/design.md) | 13 | 移除取行计算和隐式回退，升级配置、依赖与测试 |
+| [SDM-09 · 真实单模型闭环](../archive/2026-12-29-vs-sdm-09-real-model-acceptance/design.md) | 014 | 承接 05 任务 2.1，真实双工具、明细和远端分组计数对照 |
 | [SDM-10 · 联邦隔离与关联验收](../vs-sdm-10-federation-isolation/design.md) | 09 | 承接 06 延期项，验证真实获准 JOIN 与单模型隔离 |
 
 ### 自托管查询执行架构
@@ -195,54 +200,25 @@ flowchart TD
 ```mermaid
 flowchart TB
     subgraph COA["自托管 COA 0.4"]
-        MCP["MCP"]
-        NL["NL2SQL"]
-        FW["SQL Firewall"]
-        QE["QueryExecutor · 原生接口"]
-        MCP --> NL --> FW --> QE
-
-        Config["SDM-13 部署配置"]
-        Backend["SDM-11 ExecutionBackend"]
-        Remote["SDM-12 SdmPushdownEngine"]
-        DF["DataFusionEngine"]
-
-        Config -.->|启动时注入| Backend
-        QE --> Backend
-        Backend -->|默认| Remote
-        Backend -.->|显式配置| DF
+        MCP["MCP"] --> NL["NL2SQL"] --> FW["SQL Firewall"] --> QE["QueryExecutor · 原生接口"]
+        Config["SDM-014 受信部署配置"] -.->|仅注入下推工厂| Backend["SDM-11 ExecutionBackend"]
+        QE --> Backend --> Remote["SDM-12 SdmPushdownEngine"]
     end
-
     subgraph SDM["SDM 平台"]
-        API["统一 API"]
-        Semantic["语义层"]
-        Compute["计算层"]
-        API --> Semantic --> Compute
+        API["正式 SQL API"] --> Semantic["语义层"] --> Compute["计算层"]
     end
-
-    Remote -->|提交 SQL| API
-    DF -->|读取授权行集| API
-
+    Remote -->|一次提交完整计划| API
+    API -->|最终结果与执行证据| Remote
     style Remote fill:#dcfce7
-    style DF fill:#fef3c7
     style Semantic fill:#dbeafe
     style Compute fill:#dbeafe
 ```
 
-每个 SQL Serve 实例在启动时固定一个执行后端。默认由 SDM 执行 SQL，显式配置 `executionBackend` 为 `datafusion` 时才由 DataFusion 处理授权行集。查询失败不会触发后端切换。
+### SDM 单入口与升级
 
-### 每个部署固定一个后端
+[SDM-014 影响评审](../vs-sdm-014-sdm-only-execution/design.md) 保留原生 QueryExecutor 与连接器内的 ExecutionBackend 扩展点，仅由部署层注入 SdmPushdownEngine。按审核后的逻辑计划编译 PG 方言子集，复核源、表、字段、关系和运算。一次请求只向正式 SQL API 提交一个完整计划。缺计划、工厂、正式契约或权限时拒绝，服务异常、撤权或漂移时停止交付，无重放或补算。
 
-[现有执行器](../../../deploy/sdm-connector/sdm_connector/query_executor.py#L679)固定拉页后计算。11 将执行委派给 ExecutionBackend，12 根据已审核的逻辑计划生成 SDM SQL，不能直接发送 DataFusion 方言的 ApprovedPlan.statement。图中的 SqlServeRuntime 表示现有启动函数。13 仅在[启动工厂](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L888)读取 JSON 配置并注入一个构造函数。每次请求仍独立鉴权和创建执行上下文。
-
-| 顶层字段 executionBackend | 实例行为 |
-|---|---|
-| 省略或 `"sdm"` | 默认配置。获准计划作为一条 SQL 交给正式 SDM 服务，不预读明细 |
-| `"datafusion"` | 显式启用补充计算。仅经发布行集 API 读取完整授权输入，由请求级 DataFusion 计算 |
-| 其他值或缺少所选后端必需的配置 | 启动失败，不尝试另一个实现 |
-
-现有分页部署若要保持原行为，升级前须显式配置 `"executionBackend": "datafusion"`。切换时排空请求、修改配置并重启，复核新后端的授权和验收证据。工具参数、单表或 JOIN、SQL 特性和运行时错误均不能改变后端。所选后端不支持、契约缺证或授权不足时拒绝，执行中发生 401、403、502、超时、撤权或漂移时终止并清理。
-
-两条路径都在执行前复核目标 AST 和参与者，交付前复核授权与部署。结果保留类型、列序、空值和重数，按用户 SQL 语义计算后再施加最终上限。以 N+1 或可信等价证据判定截断，不能用首屏替代完整输入。一个请求只走一条路径，独立基准仅在隔离验收中获取。
+按[部署迁移说明](../../../deploy/sdm-connector/README.md#sdm-only-migration)核准 sqlQueryPath。省略 executionBackend 或显式 sdm 均只使用 SDM。014 对旧 datafusion 配置拒绝启动，需重审后迁移。模型定义依据和业务读取范围分别核实。独立基准取数不能接入 Serve 执行链。
 
 ### 自托管扩展边界
 
@@ -251,9 +227,9 @@ flowchart TB
 | EP1 登记 | 原生 Sources、COA 绑定检查、派生目录 | [注册表](../../../deploy/sdm-connector/sdm_connector/registry.py)解析受信逻辑 ARN，隔离管理兼容端点。元数据与查询凭据独立引用 |
 | EP2 Scan | MetadataConnector、发现处理器、资产写入器 | [无参分派实现](../../../deploy/sdm-connector/sdm_connector/local_connector.py#L199)在专用 worker 启动时注册，独立任务表，普通源不受影响 |
 | EP3 Model | 键编辑、目录审核、归纳、OWL 与 R2RML | [BindingWorkflow](../../../deploy/sdm-connector/sdm_connector/binding_workflow.py#L231)组合原生服务，04A 用发现摘要约束候选与部署 |
-| EP4 Serve | [QueryExecutor](../../../packages/context-manager/src/coa_serve/clients/base.py#L365)、QueryResult | 请求级 SdmQueryExecutor 执行外层计划，07 注入协议读取器和客户端工厂，08 注入范围证据及复核探针 |
+| EP4 Serve | [QueryExecutor](../../../packages/context-manager/src/coa_serve/clients/base.py#L365)、QueryResult | 请求级 SdmQueryExecutor 复用 07 契约和 08 复核探针，014 仅注入 SDM 下推实现 |
 | EP5 入口 | [BackendSelector](../../../packages/mcp-server/src/coa_mcp/backend_dispatch.py#L111)、NLtoSQLStrategy、SQLFirewall | 在已有注册点装配独立 SQL Serve。09 在部署层核验真实放行证据，保留原有错误映射与两工具独立鉴权 |
-| EP6 联邦 | [PlanPolicy](../../../deploy/sdm-connector/sdm_connector/query_executor.py#L221)、ModelReadSpec、JoinValidator | 10 将伴随模型的就绪检查从全配置遍历改为按计划解析。单表与 JOIN 共用部署后端，逐表取行仅用于显式 DataFusion 部署，无新策略枚举 |
+| EP6 联邦 | [PlanPolicy](../../../deploy/sdm-connector/sdm_connector/query_executor.py#L221)、ModelReadSpec、JoinValidator | 10 将伴随模型的就绪检查从全配置遍历改为按计划解析。单表与 JOIN 整体下推 SDM，无新策略枚举 |
 
 ### UML 类图 · 现有实现与拟新增依赖
 
@@ -291,17 +267,14 @@ classDiagram
         +execute(target, context)
         +aclose()
     }
-    SqlServeRuntime ..> SqlServeConfig : 13 启动读取
-    SqlServeRuntime ..> SdmSqlStrategy : 注入一个后端构造函数
+    SqlServeRuntime ..> SqlServeConfig : 014 校验升级配置
+    SqlServeRuntime ..> SdmSqlStrategy : 固定注入下推工厂
     SdmQueryExecutor --> ExecutionBackend : 11 保持公共签名
-    ExecutionBackend <|.. SdmPushdownEngine : 12 新增默认实现
-    ExecutionBackend <|.. DataFusionEngine : 11 封装已有链路
+    ExecutionBackend <|.. SdmPushdownEngine : 唯一生产实现
     SdmPushdownEngine --> SdmSqlClient : 仅获准 SQL 服务
-    DataFusionEngine --> SdmQueryClient : 发布行集 API
-    DataFusionEngine *-- LocalSqlEngine : 请求级会话
 ```
 
-以下序列展示目标行为。07 至 13 标注的是待实施扩展，详见各自设计。类图中的虚线空心三角表示满足协议，实心菱形表示请求级组合。
+以下序列展示目标行为。014 仅收敛自托管装配。类图中的虚线空心三角表示满足协议，实心菱形表示请求级组合。
 
 #### UML 序列图 · 自托管登记与目录发布
 
@@ -347,32 +320,21 @@ sequenceDiagram
     participant S as 自托管 Serve
     participant Q as SdmQueryExecutor
     participant B as SdmPushdownEngine
-    participant F as DataFusionEngine
     participant D as SDM API
     U->>P: query 显式 Tier 2 SQL
     P->>S: 鉴权后按域转发
     S->>S: 复核身份与部署，生成 SQL 并经 SQLFirewall
     S->>Q: 原生 execute
     Q->>Q: 识别参与者，核对关系、契约、作用域和快照
-    Q->>Q: 按固定后端编译并复核目标
+    Q->>Q: 编译 PG 方言并复核目标
     break 资格缺失、运算不支持或目标复核失败
         Q-->>S: 受控拒绝，零业务读取
     end
-    alt 默认 SDM 部署
-        Q->>B: 按核准模型编码执行
-        B->>D: 正式 SQL API 一次提交
-        D->>D: 逐模型授权并展开，计算聚合或 JOIN
-        D-->>B: 最终结果与结束证据，或错误
-        B-->>Q: 类型化结果或失败
-    else 显式 DataFusion 部署
-        Q->>F: 交付已批准取行计划与预算
-        loop 参与模型的完整授权页
-            F->>D: 按固定快照和排序取行，页间复核
-            D-->>F: 行集或错误
-        end
-        F->>F: 完整输入才注册 Arrow 并执行
-        F-->>Q: 类型化结果或失败
-    end
+    Q->>B: 按核准模型编码执行
+    B->>D: 正式 SQL API 一次提交
+    D->>D: 逐模型授权并展开，计算聚合或 JOIN
+    D-->>B: 最终结果与结束证据，或错误
+    B-->>Q: 类型化结果或失败
     Q->>Q: 释放资源，核实结果、授权和部署
     alt 执行失败或交付前失效
         Q-->>S: 丢弃结果，不重新选路
@@ -391,7 +353,7 @@ sequenceDiagram
 
 - **发现**　对照发布协议、详情、公开输出、输入和关系。检查预期模型集合、字段序号、角色、类型、发布状态和关系摘要。失败或缺表阻止候选发布。DAG 仅作可选血缘。变更先进入候选，保留人工编辑与既有审核引用。
 - **行键**　S00017H 展开材料数组，保留历史批次。Hub id 无法单独识别材料。候选 (id, materials_id) 需源端保证或独立的稳定完整读取和治理确认，证实非空、唯一及重载稳定。不能用待证键分页自证。经原生键编辑回读有序列并核验主体模板。显式空关系不清空人工关系。出向引用须核对目标唯一键、方向与完整列对。
-- **执行**　控制台按 viewId 请求协议，发布 code 绑定逻辑表，查询路径固定在获准快照。模型发布版本与数据快照分别核验。材料份数 copy_cnt 作为度量列保留，按类型计数使用 COUNT(*)。下推时由 SDM 在完整授权范围计算。补充路径须先获得全部授权输入。拒绝混版、未核准路径、资源超限、类型漂移或不完整分页。
+- **执行**　控制台按 viewId 请求协议，发布 code 绑定逻辑表，查询路径固定在获准快照。模型发布版本与数据快照分别核验。材料份数 copy_cnt 作为度量列保留，按类型计数使用 COUNT(*)。由 SDM 在完整授权范围计算。拒绝混版、未核准路径、资源超限、类型漂移或结果边界不明。
 - **交付**　原生 MCP 先按动作鉴权，独立 Serve 复核主体、绑定和计划。显式 standard、tierOverride=2、nl_to_sql，执行选项 true 或按契约省略。保留可信错误映射，区分真实零行与执行失败。普通放行和受控验收均不得使用宽权限替代身份。
 
 ### 原生 AWS 方案对照
@@ -400,7 +362,7 @@ sequenceDiagram
 |---|---|---|
 | 连接器登记 | Lambda ARN 与 Athena 目录 | 同形逻辑 ARN、注册表及管理兼容端点 |
 | 结构发现 | Java 联邦元数据处理器和 DESCRIBE | Python MetadataConnector 直接适配 SDM API |
-| 外层 SQL | Athena 联邦读取 | 默认 SDM SQL API，可显式配置 Arrow 和请求级 DataFusion |
+| 外层 SQL | Athena 联邦读取 | 仅正式 SDM SQL API |
 
 该表仅解释职责与接口来源。没有 AWS 开发、部署、对照运行或验收依赖。
 
@@ -413,5 +375,5 @@ sequenceDiagram
 ## Migration Plan
 
 1. 复用已归档能力与测试。对缺少可信标识、范围或快照的旧记录执行隔离重扫和复审，验证撤销与不兼容版本回退。
-2. 07、11 并行，07 后实施 08。三者归档后依次验证 12、13。09 在受控域验证 S00017H 与两工具，保留去敏证据。10 另行验收有批准关系的模型对。
-3. 回退时先撤销受影响范围的放行和在途交付，再卸载相应装配。保留审核和部署记录，只有仍匹配的旧绑定可恢复。移除扩展后回归默认启动、其他源、已有图查询及授权。
+2. 完成 014 的旧配置迁移、干净安装和单入口回归。09 当前在受控域验证 S00017G 与两工具，保留去敏证据。S00017H 的专属验收独立延期。10 另行验收有批准关系的模型对。
+3. 回退时先撤销受影响范围的放行和在途交付，再卸载相应装配。保留审核和部署记录，仅可恢复仍匹配且验证通过的 SDM 单入口版本。移除扩展后回归默认启动、其他源、已有图查询及授权。
