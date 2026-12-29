@@ -679,6 +679,85 @@ def finish_deployment(
     )
 
 
+def commit_ttl_deployment(
+    namespace: str,
+    deployment_id: str,
+    *,
+    version: int,
+    artifact_ref: str,
+    digest: str,
+    deployed_by: str,
+    expected_previous_deployment_id: str | None,
+    progress: dict[str, Any],
+) -> None:
+    """Land a TTL deployment's success in one transaction: ACTIVE, the DEPLOY row and the lock.
+
+    The ACTIVE update (version, deployment id, artifact ref, digest), the DEPLOY row's
+    DEPLOYING -> DEPLOYED move and the lock release all commit or none does, so the
+    readers' ACTIVE never names a version whose deployment is still running or failed.
+    The ACTIVE condition is ``expected_previous_deployment_id`` — the deployment read it
+    under the lock and refuses to overwrite a pointer that moved since. A first-ever
+    deployment (or one after a delete reset) passes ``None`` and requires the ACTIVE row
+    to have no serving deployment.
+
+    A rejected condition raises :class:`DeployLockLostError`: the deployment lost the
+    race (lock taken over, or ACTIVE moved) and must stop and record failure, leaving
+    the previous ACTIVE untouched. An ambiguous transport error is not retried blindly:
+    the ACTIVE row is read back first, and only an uncommitted transaction is retried.
+    """
+    active_args = _update_args(
+        namespace,
+        _ACTIVE_SK,
+        {
+            "version": version,
+            "deployment_id": deployment_id,
+            "deployed_by": deployed_by,
+            "deployed_at": _now().isoformat(),
+            "artifact_ref": artifact_ref,
+            "digest": digest,
+        },
+        remove=("reset_by_ontology_id",),
+    )
+    if expected_previous_deployment_id is None:
+        # A NULL-typed deployment_id (a delete reset) is a real attribute on DynamoDB, so
+        # attribute_not_exists alone would reject it; equality against NULL covers that row.
+        active_args["ConditionExpression"] = "attribute_not_exists(PK) OR deployment_id = :none"
+        active_args["ExpressionAttributeValues"][":none"] = None
+    else:
+        active_args["ConditionExpression"] = "deployment_id = :previous"
+        active_args["ExpressionAttributeValues"][":previous"] = expected_previous_deployment_id
+    operations = [
+        ("Update", active_args),
+        (
+            "Update",
+            _update_args(
+                namespace,
+                _deploy_sk(deployment_id),
+                {"status": DEPLOYED, "partial": False, "progress": progress, "error": ""},
+                expected_status=DEPLOYING,
+            ),
+        ),
+        ("Delete", _lock_holder_args(namespace, deployment_id)),
+    ]
+    last_error: ClientError | None = None
+    for _attempt in range(3):
+        try:
+            _fenced(deployment_id, operations)
+            return
+        except DeployLockLostError:
+            # A definitive rejection: the pointer or the lock moved, nothing to retry.
+            raise
+        except ClientError as e:
+            # The response may have been lost after the server committed. Read back by
+            # deployment id before retrying: overwriting a committed pointer is forbidden.
+            active = get_active(namespace)
+            if active and active.get("deployment_id") == deployment_id and active.get("version") == version:
+                return
+            last_error = e
+    assert last_error is not None
+    raise last_error
+
+
 def checkpoint_deployment(namespace: str, deployment_id: str, **fields: Any) -> None:
     """Record progress and refresh the lock heartbeat in one transaction, fenced on lock ownership.
 

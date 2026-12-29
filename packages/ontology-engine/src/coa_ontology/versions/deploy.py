@@ -77,6 +77,7 @@ from coa_ontology.stores.neptune_db_graph import (
     _sparql_update,
 )
 from coa_ontology.versions import registry, snapshot, storage
+from coa_ontology.versions.backend import DeployContext, select_deploy_backend
 
 _log = logging.getLogger("versions.deploy")
 
@@ -442,6 +443,105 @@ def _refuse_graph_bound_classes(namespace: str, target: _Target) -> None:
         raise DeployConflictError(str(e)) from e
 
 
+class GraphBackend:
+    """The incumbent live-graph publication: stage, swap, embeddings, registry, latest, notify."""
+
+    name = "graph"
+
+    def validate(self, ctx: DeployContext) -> None:
+        """The graph-backed prechecks under the lock.
+
+        No graph-bound class may be double-answered, and governed metrics linked
+        to classes the target drops must be acknowledged. Requires the
+        opensearch_neptune store backend, which owns the graphs this strategy
+        writes.
+        """
+        if os.getenv("WORKBENCH_BACKEND", "opensearch_neptune").strip().lower() != "opensearch_neptune":
+            raise DeployConflictError("graph deployments require the opensearch_neptune backend")
+        _refuse_graph_bound_classes(ctx.namespace, ctx.target)
+        breaking = find_breaking_metrics(ctx.namespace, ctx.target.ontology_id, {str(c) for c in ctx.target.classes})
+        if any(m["metricId"] not in ctx.acknowledged_breaking_metrics for m in breaking):
+            raise BreakingMetricsError(breaking)
+
+    def execute(self, ctx: DeployContext) -> None:
+        """Run the graph deploy steps, then commit success with the fenced set_active."""
+        namespace, deployment_id, version, deployed_by = ctx.namespace, ctx.deployment_id, ctx.version, ctx.deployed_by
+        staging_uri = staging_graph_uri(namespace, deployment_id)
+        progress = ctx.progress
+        swap_state = _SwapState()
+        computed = _ComputedEmbeddings()
+        try:
+            drop_staging_graphs(namespace, keep=staging_uri, limit=_LEFTOVER_STAGING_LIMIT)
+            target = ctx.target
+            domain_uri = _ontology_graph_uri(target.ontology_id, namespace)
+
+            def swap() -> None:
+                _swap(
+                    swap_state,
+                    deployment_id,
+                    staging_uri,
+                    domain_uri,
+                    heartbeat=lambda: _checkpoint(namespace, deployment_id, progress),
+                )
+                registry.set_active(
+                    namespace,
+                    version=version,
+                    deployment_id=deployment_id,
+                    deployed_by=deployed_by,
+                    fence_deployment_id=deployment_id,
+                )
+
+            _run_step(
+                namespace,
+                deployment_id,
+                progress,
+                "stage",
+                lambda: _stage(namespace, deployment_id, staging_uri, target),
+            )
+            _run_step(namespace, deployment_id, progress, "swap", swap, fenced=True)
+            _, vector_store = build_stores(namespace=namespace)
+            embeddings = _run_step(
+                namespace,
+                deployment_id,
+                progress,
+                "embeddings",
+                lambda: _replace_embeddings(namespace, deployment_id, vector_store, target, computed),
+                fenced=True,
+            )
+            _run_step(
+                namespace,
+                deployment_id,
+                progress,
+                "registry",
+                lambda: _write_registry(namespace, target, domain_uri, embeddings),
+                fenced=True,
+            )
+            _run_step(
+                namespace,
+                deployment_id,
+                progress,
+                "latest",
+                lambda: storage.publish_to_latest(namespace, version),
+                fenced=True,
+            )
+            _run_step(
+                namespace,
+                deployment_id,
+                progress,
+                "notify",
+                lambda: emit_ontology_deployed(namespace, version, deployment_id),
+                fenced=True,
+            )
+            _finish_deployed(namespace, deployment_id, progress)
+        except Exception:
+            # Every failure must land on the DEPLOY row; the worker wrapper records it.
+            ctx.partial = swap_state.may_have_moved
+            if not ctx.partial:
+                with contextlib.suppress(Exception):
+                    _sparql_update(f"DROP SILENT GRAPH {_iri(staging_uri)}")
+            raise
+
+
 def start_deployment(
     namespace: str,
     version: int,
@@ -451,6 +551,11 @@ def start_deployment(
 ) -> str:
     """Validate, lock and launch a deployment of ``version``; return its deployment id.
 
+    The deployment backend (graph by default, TTL when assembled so) is selected once
+    and the same instance runs the storage-specific precheck and the background
+    execution. The native entry owns everything both storages share: version state,
+    the delete floor, the same-ontology rule, ontology identity and deletion checks.
+
     Raises :class:`DeployConflictError`, :class:`registry.DeployLockHeldError` or
     :class:`BreakingMetricsError` before anything is written or served differently.
     A version at or below the reset floor belongs to a deleted ontology and is a
@@ -458,15 +563,15 @@ def start_deployment(
     version of an ontology that is not the namespace's induced one (:func:`non_induced_target`),
     a version whose mapping holds an ``rr:sqlQuery`` view or a non-identifier ``rr:tableName``
     (``_Target.mapping_refusal``; a rollback to a version published before publishing refused
-    them), a version whose ``vkg/schema.sql`` holds a line the schema generator does not write
-    (:func:`_schema_refusal`; a v1 a bootstrap captured from such a ``latest/schema.sql``),
-    and a version whose mapping maps a class an uploaded ontology binds to a graph source
-    (:func:`_refuse_graph_bound_classes`). When that check cannot read the namespace's
+    them), and a version whose ``vkg/schema.sql`` holds a line the schema generator does not
+    write (:func:`_schema_refusal`; a v1 a bootstrap captured from such a ``latest/schema.sql``).
+    Storage-specific refusals — a class an uploaded ontology binds to a graph source and the
+    metric acknowledgments for the graph strategy, or unmigrated graphs for the TTL strategy —
+    come from the backend's ``validate``. When that check cannot read the namespace's
     graphs, :class:`~coa_ontology.catalog.ingest.IngestStoreError` is raised instead, also
     before anything is written.
     """
-    if os.getenv("WORKBENCH_BACKEND", "opensearch_neptune").strip().lower() != "opensearch_neptune":
-        raise DeployConflictError("ontology versions require the opensearch_neptune backend")
+    backend = select_deploy_backend()
     row = registry.get_version(namespace, version)
     if not row or row["status"] != registry.PUBLISHED:
         raise DeployConflictError(f"version {version} is not published")
@@ -493,11 +598,18 @@ def start_deployment(
         not_induced = non_induced_target(target.ontology_id, target_row)
         if not_induced:
             raise DeployConflictError(f"{not_induced}; deploying a version onto it would replace it")
-        _refuse_graph_bound_classes(namespace, target)
-        breaking = find_breaking_metrics(namespace, target.ontology_id, {str(c) for c in target.classes})
         acknowledged = set(acknowledged_breaking_metrics)
-        if any(m["metricId"] not in acknowledged for m in breaking):
-            raise BreakingMetricsError(breaking)
+        backend.validate(
+            DeployContext(
+                namespace=namespace,
+                deployment_id=deployment_id,
+                version=version,
+                deployed_by=requested_by,
+                target=target,
+                active=active,
+                acknowledged_breaking_metrics=acknowledged,
+            )
+        )
         registry.create_deployment(
             namespace,
             deployment_id,
@@ -834,83 +946,38 @@ def _finish_failed(namespace: str, deployment_id: str, *, partial: bool, progres
 
 
 def run_deployment(namespace: str, deployment_id: str, version: int, deployed_by: str) -> None:
-    """Background worker: run every deploy step for one DEPLOY row, then release the lock."""
+    """Background worker: run the selected backend's steps for one DEPLOY row, then release the lock.
+
+    The backend owns the storage steps and their success commit; this wrapper owns the
+    shared task lifecycle: the target load, the failure terminal state (honest about
+    whether serving may be half-changed, via the backend's ``partial`` flag) and the
+    lock release, which is a no-op after a successful finish or when another
+    deployment took the lock over.
+    """
     label = f"deploy[{namespace}/{deployment_id}]"
-    staging_uri = staging_graph_uri(namespace, deployment_id)
+    backend = select_deploy_backend()
     progress: dict[str, str] = {}
-    swap_state = _SwapState()
-    computed = _ComputedEmbeddings()
+    ctx: DeployContext | None = None
     try:
-        drop_staging_graphs(namespace, keep=staging_uri, limit=_LEFTOVER_STAGING_LIMIT)
         target = _retry(
             f"{label} load",
             lambda: _load_target(namespace, version),
             give_up=(registry.DeployLockLostError, DeployConflictError, snapshot.SnapshotValidationError),
         )
-        domain_uri = _ontology_graph_uri(target.ontology_id, namespace)
-
-        def swap() -> None:
-            _swap(
-                swap_state,
-                deployment_id,
-                staging_uri,
-                domain_uri,
-                heartbeat=lambda: _checkpoint(namespace, deployment_id, progress),
-            )
-            registry.set_active(
-                namespace,
-                version=version,
-                deployment_id=deployment_id,
-                deployed_by=deployed_by,
-                fence_deployment_id=deployment_id,
-            )
-
-        _run_step(
-            namespace, deployment_id, progress, "stage", lambda: _stage(namespace, deployment_id, staging_uri, target)
+        ctx = DeployContext(
+            namespace=namespace,
+            deployment_id=deployment_id,
+            version=version,
+            deployed_by=deployed_by,
+            target=target,
+            active=registry.get_active(namespace) or {},
+            progress=progress,
         )
-        _run_step(namespace, deployment_id, progress, "swap", swap, fenced=True)
-        _, vector_store = build_stores(namespace=namespace)
-        embeddings = _run_step(
-            namespace,
-            deployment_id,
-            progress,
-            "embeddings",
-            lambda: _replace_embeddings(namespace, deployment_id, vector_store, target, computed),
-            fenced=True,
-        )
-        _run_step(
-            namespace,
-            deployment_id,
-            progress,
-            "registry",
-            lambda: _write_registry(namespace, target, domain_uri, embeddings),
-            fenced=True,
-        )
-        _run_step(
-            namespace,
-            deployment_id,
-            progress,
-            "latest",
-            lambda: storage.publish_to_latest(namespace, version),
-            fenced=True,
-        )
-        _run_step(
-            namespace,
-            deployment_id,
-            progress,
-            "notify",
-            lambda: emit_ontology_deployed(namespace, version, deployment_id),
-            fenced=True,
-        )
-        _finish_deployed(namespace, deployment_id, progress)
+        backend.execute(ctx)
         _log.info("%s: v%d deployed", label, version)
     except Exception as e:  # noqa: BLE001 (every failure must land on the DEPLOY row)
-        partial = swap_state.may_have_moved
+        partial = ctx.partial if ctx is not None else False
         _log.exception("%s: v%d failed (partial=%s)", label, version, partial)
-        if not partial:
-            with contextlib.suppress(Exception):
-                _sparql_update(f"DROP SILENT GRAPH {_iri(staging_uri)}")
         _finish_failed(namespace, deployment_id, partial=partial, progress=progress, error=f"{type(e).__name__}: {e}")
     finally:
-        # A no-op after a successful finish or when another deployment took the lock over.
         release_lock(namespace, deployment_id)

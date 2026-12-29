@@ -107,6 +107,14 @@ class BindingManifest:
             data = self._read_unlocked()
             return data.get("entries", {}).get(f"{namespace_id}/{source_id}/{code}")
 
+    def candidates_for(self, namespace_id: str) -> dict[str, dict[str, Any]]:
+        """Every recorded candidate of one namespace, keyed by their manifest keys."""
+        with self._lock:
+            data = self._read_unlocked()
+            return {
+                key: entry for key, entry in data.get("entries", {}).items() if entry.get("namespaceId") == namespace_id
+            }
+
     def _read_unlocked(self) -> dict[str, Any]:
         """The current manifest contents, tolerating a not-yet-created file."""
         if not self._path.exists():

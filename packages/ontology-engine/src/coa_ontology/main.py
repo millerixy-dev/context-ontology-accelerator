@@ -59,6 +59,7 @@ from coa_ontology.studio import router as studio_router
 from coa_ontology.validation.routers import validate
 
 # ── Versions ────────────────────────────────────────────────────────────
+from coa_ontology.versions.backend import select_deploy_backend
 from coa_ontology.versions.router import router as versions_router
 
 # ── Security: XXE protection ────────────────────────────────────────────
@@ -266,6 +267,10 @@ _graph_store, _vector_store = build_stores()
 _store_adapter = StoreOntologyCatalogAdapter(_graph_store, _vector_store)
 app.state.graph_store = _graph_store
 app.state.vector_store = _vector_store
+
+# Select the deployment backend once at assembly: an unknown value or a missing TTL
+# configuration fails here, before the service accepts a deploy request.
+select_deploy_backend()
 
 
 def _patched_build_pipeline(config: dict):

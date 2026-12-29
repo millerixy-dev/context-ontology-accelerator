@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -740,3 +741,137 @@ class TestCommitBootstrapVersion:
             self._commit(version=4)
         assert registry.get_version(NS, 4) is None
         assert registry.get_active(NS) is None
+
+
+class _FlakyTransact:
+    """A table whose ``transact_write_items`` misbehaves: it either loses the response
+    after the server committed, or fails ``failures`` times before landing."""
+
+    def __init__(self, table, *, drop_after_landing: bool = False, failures: int = 0) -> None:
+        self._table = table
+        self._drop_after_landing = drop_after_landing
+        self._failures = failures
+        self._attempts = 0
+
+    def __getattr__(self, name):
+        return getattr(self._table, name)
+
+    @property
+    def meta(self):
+        from botocore.exceptions import ClientError
+
+        inner = self
+        real_client = self._table.meta.client
+
+        class Client:
+            def __getattr__(self, name):
+                real = getattr(real_client, name)
+                if name != "transact_write_items":
+                    return real
+
+                def transact(**kwargs):
+                    if inner._drop_after_landing:
+                        real(**kwargs)
+                        raise ClientError({"Error": {"Code": "InternalError"}}, "TransactWriteItems")
+                    inner._attempts += 1
+                    if inner._attempts <= inner._failures:
+                        raise ClientError({"Error": {"Code": "InternalError"}}, "TransactWriteItems")
+                    return real(**kwargs)
+
+                return transact
+
+        return SimpleNamespace(client=Client())
+
+
+class TestTtlCommit:
+    def _commit(self, deployment_id="d-1", version=1, previous="d-0"):
+        registry.commit_ttl_deployment(
+            NS,
+            deployment_id,
+            version=version,
+            artifact_ref="ttl/ns/20261229T000000Z-deadbeef/release.json",
+            digest="abc123",
+            deployed_by="bob",
+            expected_previous_deployment_id=previous,
+            progress={"stage": "done"},
+        )
+
+    def test_commit_lands_active_deploy_row_and_lock_together(self, versions_aws):
+        registry.set_active(NS, version=1, deployment_id="d-0", deployed_by="bob")
+        registry.acquire_deploy_lock(NS, "d-1")
+        _new_deployment("d-1")
+        self._commit(previous="d-0")
+        active = registry.get_active(NS)
+        assert active["version"] == 1 and active["deployment_id"] == "d-1"
+        assert active["artifact_ref"].endswith("/release.json") and active["digest"] == "abc123"
+        row = registry.get_deployment(NS, "d-1")
+        assert row["status"] == registry.DEPLOYED and row["progress"] == {"stage": "done"}
+        assert "Item" not in versions_aws.table.get_item(Key=_key("DEPLOYLOCK"), ConsistentRead=True)
+        registry.acquire_deploy_lock(NS, "d-2")  # the next deployment can start right away
+
+    def test_commit_keeps_the_reset_floor_and_clears_the_marker(self, versions_aws):
+        registry.set_active(NS, version=1, deployment_id="d-0", deployed_by="bob")
+        versions_aws.table.update_item(
+            Key=_key("ACTIVE"),
+            UpdateExpression="SET reset_after_version = :v, reset_by_ontology_id = :o",
+            ExpressionAttributeValues={":v": Decimal(1), ":o": "onto-1"},
+        )
+        registry.acquire_deploy_lock(NS, "d-1")
+        _new_deployment("d-1")
+        self._commit(previous="d-0")
+        active = registry.get_active(NS)
+        assert active["reset_after_version"] == 1 and "reset_by_ontology_id" not in active
+
+    def test_first_commit_creates_active_without_a_previous_pointer(self, versions_aws):
+        registry.acquire_deploy_lock(NS, "d-1")
+        _new_deployment("d-1")
+        self._commit(previous=None)
+        assert registry.get_active(NS)["deployment_id"] == "d-1"
+        assert registry.get_deployment(NS, "d-1")["status"] == registry.DEPLOYED
+
+    def test_commit_after_a_reset_requires_an_empty_pointer(self, versions_aws):
+        registry.reset_active(NS)
+        registry.acquire_deploy_lock(NS, "d-1")
+        _new_deployment("d-1")
+        self._commit(previous=None)
+        active = registry.get_active(NS)
+        assert active["deployment_id"] == "d-1" and active["reset_after_version"] == 0
+
+    def test_commit_over_a_moved_pointer_is_rejected_whole(self, versions_aws):
+        registry.set_active(NS, version=1, deployment_id="d-0", deployed_by="bob")
+        registry.acquire_deploy_lock(NS, "d-1")
+        _new_deployment("d-1")
+        with pytest.raises(registry.DeployLockLostError):
+            self._commit(previous="stale-generation")
+        active = registry.get_active(NS)
+        assert active["deployment_id"] == "d-0" and active["version"] == 1
+        assert registry.get_deployment(NS, "d-1")["status"] == registry.DEPLOYING
+        assert registry.deploy_lock_holder(NS) == "d-1"  # the rejected transaction kept the lock
+
+    def test_commit_without_the_lock_is_rejected(self, versions_aws):
+        registry.set_active(NS, version=1, deployment_id="d-0", deployed_by="bob")
+        registry.acquire_deploy_lock(NS, "other-worker")
+        _new_deployment("d-1")
+        with pytest.raises(registry.DeployLockLostError):
+            self._commit(previous="d-0")
+        assert registry.get_active(NS)["deployment_id"] == "d-0"
+        assert registry.get_deployment(NS, "d-1")["status"] == registry.DEPLOYING
+
+    def test_a_response_lost_after_commit_is_confirmed_by_read_back(self, versions_aws):
+        registry.acquire_deploy_lock(NS, "d-1")
+        _new_deployment("d-1")
+        flaky = _FlakyTransact(versions_aws.table, drop_after_landing=True)
+        with patch.object(registry.dynamo_store, "_get_table", return_value=flaky):
+            self._commit(previous=None)
+        assert registry.get_active(NS)["deployment_id"] == "d-1"
+        assert registry.get_deployment(NS, "d-1")["status"] == registry.DEPLOYED
+
+    def test_a_transport_error_that_did_not_land_is_retried(self, versions_aws):
+        registry.acquire_deploy_lock(NS, "d-1")
+        _new_deployment("d-1")
+        flaky = _FlakyTransact(versions_aws.table, failures=1)
+        with patch.object(registry.dynamo_store, "_get_table", return_value=flaky):
+            self._commit(previous=None)
+        assert registry.get_active(NS)["deployment_id"] == "d-1"
+        assert registry.get_deployment(NS, "d-1")["status"] == registry.DEPLOYED
+        assert registry.deploy_lock_holder(NS) is None
