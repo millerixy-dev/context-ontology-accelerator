@@ -1,0 +1,13 @@
+# SQL Serve environment (restart after changing the endpoint or rotating keys)
+# SDM_SQL_LLM_FACTORY=coa_serve.clients.openai_compatible:create_client
+# COA_LLM_CONFIG_FILE=/etc/coa/llm.toml
+# SDM_SQL_TTL_MANIFEST=/etc/coa/ontology/release-v4.json
+[chat]
+base_url = "https://llm.internal/v1"
+model = "deepseek-sql"
+api_key_file = "/etc/coa/secrets/llm-api-key"
+timeout_seconds = 30
+max_output_tokens = 2048
+token_field = "max_tokens"
+send_temperature = true
+# ca_bundle_file = "/etc/coa/certs/internal-ca.pem"

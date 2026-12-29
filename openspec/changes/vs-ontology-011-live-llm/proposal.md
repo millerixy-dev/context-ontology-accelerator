@@ -4,6 +4,8 @@
 
 实施 [VS-ONTOLOGY-011 规划](../../../docs/vertical-slices/rdflib-ttl-readonly.md#vs-ontology-011)，见[台账](../../../docs/vertical-slices/registry.md#vs-ontology-011)。前置为 [010 只读发布](../../specs/readonly-ontology/spec.md)。
 
+本轮以 Coding Agent 编写的回环 HTTP 模拟端替代国产模型推理，保留正式客户端、真实 OIDC、MCP、TTL 与 SDM。外部工具选择由验收脚本驱动，真实模型效果和 Agent 自主选工具另验。
+
 ## What Changes
 
 - 复用 SDM_SQL_LLM_FACTORY，新增独立 OpenAI 兼容 Chat Completions 客户端。首批覆盖 DeepSeek、智谱 GLM、MiniMax 内网端点。

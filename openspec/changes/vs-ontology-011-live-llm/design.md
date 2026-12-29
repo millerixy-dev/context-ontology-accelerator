@@ -8,6 +8,8 @@
 
 首期让一个 SQL Serve 实例使用一个内网文本模型完成初次 SQL 生成和纠错。支持 DeepSeek、智谱 GLM、MiniMax 的 OpenAI 兼容端点。外部 Agent 使用自身的模型配置。首期范围限于非流式 Chat Completions 和单模型 TTL，保留原生向量路径的兼容性。会话桥接、多供应商自动路由、流式生成、独立模型代理服务和跨模型召回留在本期范围外。
 
+本轮以 Coding Agent 编写的回环 HTTP 模拟端替代国产模型推理，保留正式客户端、真实 OIDC、MCP、TTL 与 SDM。外部工具选择由验收脚本驱动，真实模型效果和 Agent 自主选工具另验。
+
 ## Decisions
 
 ### UML 类图与扩展点
