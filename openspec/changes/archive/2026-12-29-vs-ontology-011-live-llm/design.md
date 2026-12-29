@@ -2,7 +2,7 @@
 
 ## Context
 
-[010](../archive/2026-12-29-vs-ontology-010-ttl-runtime/acceptance.md) 的真实 SDM 验收使用固定 SQL 和占位向量。[SQL Serve](../../../deploy/sdm-connector/sdm_connector/sql_serve.py) 已能按 `module:callable` 加载客户端。[TtlWriter.bind](../../../deploy/sdm-connector/sdm_connector/ttl_context.py) 已经选定唯一的获准类，但 [SQLGenerator.generate](../../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/sql_generator.py) 在调用检索器前会执行 embed()。只改模型工厂无法消除这一步。
+[010](../../archive/2026-12-29-vs-ontology-010-ttl-runtime/acceptance.md) 的真实 SDM 验收使用固定 SQL 和占位向量。[SQL Serve](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py) 已能按 `module:callable` 加载客户端。[TtlWriter.bind](../../../../deploy/sdm-connector/sdm_connector/ttl_context.py) 已经选定唯一的获准类，但 [SQLGenerator.generate](../../../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/sql_generator.py) 在调用检索器前会执行 embed()。只改模型工厂无法消除这一步。
 
 ## Goals / Non-Goals
 
@@ -77,7 +77,7 @@ classDiagram
 | 新协议需要不同的认证或消息结构 | 在独立模块实现 SQLWriterClient，导出无参工厂，修改 SDM_SQL_LLM_FACTORY | 新客户端通过公共契约测试，SQLGenerator 和 SQL Serve 无厂商分支 |
 | 新的直接候选来源 | 实现 DirectClassSource，在对应装配处创建并注入 | 直接路径零嵌入，候选为空即终止 |
 
-**控制改动范围。** 模型和检索分别只有一个扩展入口。工厂解析沿用现有实现。独立模块拟放在 `packages/context-manager/src/coa_serve/clients/openai_compatible.py`，仅依赖通用 HTTP、TOML 和[现有结果类型](../../../packages/context-manager/src/coa_serve/clients/base.py)。使用现有包便于复用依赖和发布流程，工厂按需导入。兼容客户端无需访问 AWS 配置、SDM 凭据或本体文件。首版只实现一个客户端，按实测差异增加参数映射。
+**控制改动范围。** 模型和检索分别只有一个扩展入口。工厂解析沿用现有实现。独立模块拟放在 `packages/context-manager/src/coa_serve/clients/openai_compatible.py`，仅依赖通用 HTTP、TOML 和[现有结果类型](../../../../packages/context-manager/src/coa_serve/clients/base.py)。使用现有包便于复用依赖和发布流程，工厂按需导入。兼容客户端无需访问 AWS 配置、SDM 凭据或本体文件。首版只实现一个客户端，按实测差异增加参数映射。
 
 **检索与嵌入。** SQLGenerator 在原构造参数之后增加可选关键字 `direct_source`。构造时要求直接候选与向量检索二选一。直接模式由 TtlWriter 传入 `vector_client=None` 和请求级 ScopedClass。get_hits 校验命名空间并返回已按发布、来源、审核列、主体与凭据范围筛选的唯一类。失败或空结果时停止，禁止切换上传本体或向量召回。记录 `embed=skipped` 和原因 `direct_source`。首次生成和纠错共用同一上下文。
 
