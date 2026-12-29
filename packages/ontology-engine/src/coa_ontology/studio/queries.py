@@ -48,13 +48,20 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError, ReadTimeoutError
 from coa_common.constants import to_graphrag_tenant_id
 from coa_control_plane_server.models.proposal_status import ProposalStatus
-from rdflib import BNode, Graph, Literal, URIRef
+from rdflib import BNode, Dataset, Graph, Literal, URIRef
 from rdflib.term import Node
 
 from coa_ontology import dynamo_store
 from coa_ontology.stores import neptune_db_graph as ndb
+from coa_ontology.stores.factory import graph_store_enabled
 from coa_ontology.studio import draft as store
-from coa_ontology.studio.query_safety import QueryRefused, prepare_cypher, prepare_sparql
+from coa_ontology.studio.query_safety import (
+    PreparedSparql,
+    QueryRefused,
+    prepare_cypher,
+    prepare_sparql,
+    strip_timeout_hint,
+)
 
 _log = logging.getLogger("studio.queries")
 QUERY_SECONDS = float(os.getenv("STUDIO_QUERY_SECONDS", "20"))
@@ -655,6 +662,39 @@ def _sparql(text: str, form: str, graph: str) -> dict[str, Any]:
     return _capped(["subject", "predicate", "object"], [[_term_cell(x, genid) for x in t] for t in triples])
 
 
+def _memory_sparql(
+    namespace: str, proposal_id: str, revision: int, prepared: PreparedSparql, graph: str
+) -> dict[str, Any]:
+    """Run a prepared draft query in memory over the revision's N-Triples: the TTL-only backend's draft preview.
+
+    No graph service is touched: the same canonical N-Triples the Fuseki path loads go into an
+    rdflib dataset under the same graph IRI, the Neptune-only timeout hint comes off, and the same
+    row shaping produces the same result structure. Blank nodes read as blank nodes natively, so
+    no ``genid`` IRIs are minted and ``isBlank``/``isIRI`` need no rewrite.
+    """
+    tbox_nt = store.revision_text(namespace, proposal_id, revision)[0]
+    source = Graph()
+    source.parse(data=tbox_nt, format="nt")
+    dataset = Dataset()
+    named = dataset.graph(URIRef(graph))
+    for triple in source:
+        named.add(triple)
+    genid = _genid(graph)
+    try:
+        answer = dataset.query(strip_timeout_hint(prepared.text))
+    except Exception as e:  # noqa: BLE001 - the text is validated; a failure here is the executor's
+        raise QueryFailed(COULD_NOT_RUN) from e
+    if prepared.form == "ASK":
+        value = {"type": "literal", "value": str(bool(answer.askAnswer)).lower()}
+        return _capped(["result"], [[value]])
+    if prepared.form == "SELECT":
+        columns = [str(v) for v in answer.vars]
+        rows = [[_term_cell(row[c], genid) if row[c] is not None else None for c in columns] for row in answer]
+        return _capped(columns, rows)
+    triples = sorted(answer.graph, key=lambda t: (str(t[0]), str(t[1]), str(t[2])))
+    return _capped(["subject", "predicate", "object"], [[_term_cell(x, genid) for x in t] for t in triples])
+
+
 # ── Lexical graph (openCypher) ──────────────────────────────────────────────
 
 
@@ -741,18 +781,23 @@ def run_query(namespace: str, proposal_id: str, language: str, target: str, quer
     started = time.monotonic()
     if language == "sparql":
         graph = draft_graph_uri(namespace, proposal_id, state.revision)
-        prepared = prepare_sparql(
-            query,
-            [graph],
-            timeout_ms=int(QUERY_SECONDS * 1000),
-            limit=MAX_ROWS,
-            genid=_genid(graph),
-        )
-        ensure_draft_graph(namespace, proposal_id, state)
-        result = _sparql(prepared.text, prepared.form, graph)
-        # The end of the review drops the graph at once: a query it overtook read part of it, or none.
-        if not _loaded(graph, state.revision):
-            raise QueryFailed(DRAFT_CHANGED)
+        if graph_store_enabled():
+            prepared = prepare_sparql(
+                query,
+                [graph],
+                timeout_ms=int(QUERY_SECONDS * 1000),
+                limit=MAX_ROWS,
+                genid=_genid(graph),
+            )
+            ensure_draft_graph(namespace, proposal_id, state)
+            result = _sparql(prepared.text, prepared.form, graph)
+            # The end of the review drops the graph at once: a query it overtook read part of it, or none.
+            if not _loaded(graph, state.revision):
+                raise QueryFailed(DRAFT_CHANGED)
+        else:
+            # No graph service: read the candidate artifact and answer in memory (TTL-only backend).
+            prepared = prepare_sparql(query, [graph], timeout_ms=int(QUERY_SECONDS * 1000), limit=MAX_ROWS)
+            result = _memory_sparql(namespace, proposal_id, state.revision, prepared, graph)
         form = prepared.form
     else:
         form = "MATCH"

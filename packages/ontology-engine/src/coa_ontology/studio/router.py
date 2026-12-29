@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from coa_ontology import governed_visibility
 from coa_ontology.catalog.ingest import schema_subjects
 from coa_ontology.pagination import InvalidNextToken, decode_next_token, page_body
+from coa_ontology.stores.factory import graph_store_enabled
 from coa_ontology.studio import agent, changes, changesets, chat_store, checks, graph_view, queries, questions, rebase
 from coa_ontology.studio import draft as store
 from coa_ontology.studio.iris import MAX_IRI_LENGTH, IriError, check_iri
@@ -389,11 +390,16 @@ def get_studio_accept_preview(proposal_id: str, namespace: str = "default") -> d
         classes = {str(c) for c in class_iris}
         breaking: list[dict[str, str]] = []
         breaking_error = None
-        try:
-            breaking = version_deploy.find_breaking_metrics(namespace, state.ontology_id, classes)
-        except Exception:  # noqa: BLE001 - the preview still shows the diff when Neptune is unreachable
-            _log.warning("studio[%s/%s]: breaking-metrics preview failed", namespace, proposal_id, exc_info=True)
-            breaking_error = BREAKING_METRICS_ERROR
+        if not graph_store_enabled():
+            # No graph backend to serve graph-bound classes: a TTL-served namespace cannot carry
+            # them (the TTL deployment refuses such lineages), so there is nothing to break.
+            breaking = []
+        else:
+            try:
+                breaking = version_deploy.find_breaking_metrics(namespace, state.ontology_id, classes)
+            except Exception:  # noqa: BLE001 - the preview still shows the diff when Neptune is unreachable
+                _log.warning("studio[%s/%s]: breaking-metrics preview failed", namespace, proposal_id, exc_info=True)
+                breaking_error = BREAKING_METRICS_ERROR
         touched = {iri for entry in diff.values() for iri in (*entry["added"], *entry["changed"])}
         preview: dict[str, Any] = {
             "revision": state.revision,

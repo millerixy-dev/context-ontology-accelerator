@@ -23,6 +23,16 @@ from typing import Any, Protocol, runtime_checkable
 
 from coa_common.label_language import LabelPreference
 
+
+class GraphStoreUnavailable(RuntimeError):
+    """The assembled backend has no graph store (``WORKBENCH_BACKEND=ttl_only``).
+
+    A TTL-only stack serves versions from release artifacts and never reads or
+    writes graphs, so the graph slot holds a stub that fails loudly on every
+    operation instead of pretending an absent service returned empty results.
+    """
+
+
 # ── Vector store ────────────────────────────────────────────────────────
 
 

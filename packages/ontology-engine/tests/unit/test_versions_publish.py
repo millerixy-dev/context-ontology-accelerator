@@ -723,6 +723,20 @@ class TestBootstrap:
         assert storage.read_manifest(NS, 1)["source"] == publish.SOURCE_PROPOSAL
         assert registry.get_active(NS) is None
 
+    def test_a_legacy_namespace_fails_closed_without_a_graph_backend(self, versions_aws, monkeypatch):
+        # A TTL-only stack cannot capture the live graph; it must not treat the legacy namespace as empty.
+        monkeypatch.setenv("WORKBENCH_BACKEND", "ttl_only")
+        _seed_legacy(versions_aws)
+        with (
+            patch("coa_ontology.stores.neptune_db_graph._gsp_get_turtle") as live,
+            pytest.raises(publish.BootstrapError, match="no graph store"),
+        ):
+            publish.publish_version(_req(TTL_B, "", "p-b"))
+        with pytest.raises(publish.BootstrapError, match="no graph store"):
+            publish.publish_base(NS, ONTO)
+        live.assert_not_called()
+        assert registry.list_versions(NS) == []
+
     def test_bootstrap_superseded_by_a_concurrent_publish_burns_no_version(self, versions_aws):
         # Another worker bootstraps v1 and publishes v2 while this one is still reading
         # the live graph. Bootstrapping again would make the stale live graph the parent

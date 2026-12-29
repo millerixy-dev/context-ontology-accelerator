@@ -26,6 +26,7 @@ from rdflib import Graph, Literal, URIRef
 
 from .studio_fakes import (
     CUSTOMER,
+    ITEM,
     NS,
     ONTO,
     ORDER,
@@ -151,7 +152,7 @@ def test_a_sweep_that_fails_does_not_fail_the_query_that_loaded_the_draft(opened
 
     def throttled(**kwargs: Any) -> Any:
         if kwargs["UpdateExpression"].startswith("DELETE graphs"):  # the sweep's row update, after its DROP
-            raise ClientError(THROTTLED, "UpdateItem")
+            raise ClientError(THROTTLED, "UpdateItem")  # type: ignore[arg-type]
         return real_update(**kwargs)
 
     with patch.object(table, "update_item", side_effect=throttled):
@@ -455,7 +456,7 @@ def test_a_dynamodb_error_while_a_load_ends_still_drops_what_it_wrote(opened):
     def throttled_after_the_first(*args: Any, **kwargs: Any) -> dict[str, Any]:
         reads.append(args)
         if len(reads) > 1:  # the query's own check passes; the read at the end of the load is throttled
-            raise ClientError(THROTTLED, "GetItem")
+            raise ClientError(THROTTLED, "GetItem")  # type: ignore[arg-type]
         return real_get(*args, **kwargs)
 
     with (
@@ -594,6 +595,51 @@ def test_a_blank_node_of_the_draft_reads_as_a_blank_node(opened):
     assert rows == [[{"type": "bnode", "value": "h0123"}, *rows[0][1:]]] and rows[0][2]["type"] == "uri"
 
 
+# ── The TTL-only backend: the preview answers in memory ─────────────────────
+
+
+@pytest.fixture
+def ttl_only(versions_aws, neptune, monkeypatch):
+    """A draft under review with no graph backend: nothing may reach the graph service."""
+    store.clear_cache()
+    monkeypatch.setenv("WORKBENCH_BACKEND", "ttl_only")
+    with patch("coa_ontology.proposals._generate_schema_sql", return_value=None):
+        opened_draft("p-1")
+        yield neptune
+    store.clear_cache()
+
+
+def test_without_a_graph_backend_the_preview_answers_from_the_artifact(ttl_only):
+    result = _run()
+    assert result["form"] == "SELECT" and result["columns"] == ["c"]
+    values = sorted(row[0]["value"] for row in result["rows"])
+    # The draft merges the proposal onto v1, so it also carries the proposal's Shipment.
+    assert values == sorted(str(u) for u in (PARTY, CUSTOMER, VIP, ORDER, ITEM, SHIPMENT))
+    assert all(row[0] == {"type": "uri", "value": row[0]["value"]} for row in result["rows"])
+    assert ttl_only.posts == []  # nothing was loaded or queried on the graph service
+    assert _row() is None  # no draft graph row: the review's end has no graphs to drop
+
+
+def test_the_in_memory_preview_shows_terms_as_the_graph_one_does(ttl_only):
+    rows = _run(f"SELECT ?l WHERE {{ <{CUSTOMER}> <http://www.w3.org/2000/01/rdf-schema#label> ?l }}")["rows"]
+    assert rows == [[{"type": "literal", "value": "Customer"}]]
+    rows = _run(
+        f"SELECT ?r WHERE {{ <{ORDER}> <http://www.w3.org/2000/01/rdf-schema#subClassOf> ?r . "
+        "?r a <http://www.w3.org/2002/07/owl#Restriction> }"
+    )["rows"]
+    assert len(rows) == 1 and rows[0][0]["type"] == "bnode"
+    assert _run(f"ASK {{ <{CUSTOMER}> <http://www.w3.org/2000/01/rdf-schema#subClassOf> <{PARTY}> }}")["rows"] == [
+        [{"type": "literal", "value": "true"}]
+    ]
+    # An unbound template variable drops its triple (SPARQL), so the template repeats ?r, ?p, ?o.
+    construct = _run(
+        f"CONSTRUCT {{ ?r ?p ?o }} WHERE {{ <{ORDER}> <http://www.w3.org/2000/01/rdf-schema#subClassOf> ?r . "
+        "?r ?p ?o }"
+    )
+    assert construct["columns"] == ["subject", "predicate", "object"]
+    assert len(construct["rows"]) == 3 and all(row[0]["type"] == "bnode" for row in construct["rows"])
+
+
 def test_cypher_rows_take_the_union_of_columns_and_are_capped(opened):
     results = [{"e": {"~id": "1", "value": "Acme"}, "n": 3}] + [{"name": f"x{i}"} for i in range(queries.MAX_ROWS)]
     client = MagicMock()
@@ -659,7 +705,10 @@ def test_a_neptune_that_does_not_answer_is_a_timeout_or_a_failure(exc, error):
 
 def _client_error(code: str, detail: str = "first line\nhidden tail") -> ClientError:
     """As botocore raises it for Neptune's error body: ``Error.Message`` empty, the text in ``detailedMessage``."""
-    return ClientError({"Error": {"Code": code, "Message": ""}, "detailedMessage": detail}, "ExecuteOpenCypherQuery")
+    return ClientError(
+        {"Error": {"Code": code, "Message": ""}, "detailedMessage": detail},  # type: ignore[typeddict-unknown-key]
+        "ExecuteOpenCypherQuery",
+    )
 
 
 @pytest.mark.parametrize(
@@ -798,7 +847,12 @@ def _neptune_answering(status: int, body: dict[str, Any]) -> Any:
         client = queries._cypher_client()
 
     def answer(request: Any, **kwargs: Any) -> AWSResponse:
-        return AWSResponse(request.url, status, {"content-type": "application/json"}, _Body(json.dumps(body).encode()))
+        return AWSResponse(
+            request.url,
+            status,
+            {"content-type": "application/json"},  # type: ignore[arg-type]
+            _Body(json.dumps(body).encode()),
+        )
 
     client.meta.events.register_first("before-send.neptunedata.ExecuteOpenCypherQuery", answer)
     return client
@@ -953,7 +1007,7 @@ def test_namespace_deletion_drops_every_graph_through_dynamodb_errors(versions_a
             expression.startswith("DELETE graphs") and kwargs["Key"] == _key("p-2")
         ):
             failed.append(expression.split(" ", 1)[0])
-            raise ClientError(THROTTLED, "UpdateItem")
+            raise ClientError(THROTTLED, "UpdateItem")  # type: ignore[arg-type]
         return real_update(**kwargs)
 
     with (
@@ -1018,7 +1072,7 @@ def test_a_load_that_started_before_namespace_deletion_is_dropped_by_its_scan(op
     and drops its graph; that load then fails, cannot track its graph again, and drops what it wrote last."""
 
     def tracked_then_fails(graph: str, *args: Any) -> None:
-        assert _marker() is None and _row()["graphs"] == {graph}  # tracked before the marker
+        assert _marker() is None and _row()["graphs"] == {graph}  # type: ignore[index]  # tracked before the marker
         opened.post(graph, "<http://e/a> <http://e/b> <http://e/c> .", retry_oom=False)
         assert queries.drop_all_draft_graphs(NS) == 1
         assert graph not in opened.graphs and _closed()
@@ -1040,14 +1094,14 @@ def test_a_load_that_records_in_a_row_namespace_deletion_could_not_close_drops_w
 
     def close_throttled(**kwargs: Any) -> Any:
         if kwargs["UpdateExpression"].startswith("SET closed"):
-            raise ClientError(THROTTLED, "UpdateItem")
+            raise ClientError(THROTTLED, "UpdateItem")  # type: ignore[arg-type]
         return real_update(**kwargs)
 
     def deletion_during_the_load(graph: str, *args: Any) -> None:
         opened.post(graph, "<http://e/a> <http://e/b> <http://e/c> .", retry_oom=False)
         with patch.object(table, "update_item", side_effect=close_throttled):
             assert queries.drop_all_draft_graphs(NS) == 1
-        assert graph not in opened.graphs and "closed" not in _row()  # dropped, but the row stays open
+        assert graph not in opened.graphs and "closed" not in _row()  # type: ignore[operator]  # dropped, row stays open
         opened.post(graph, "<http://e/a> <http://e/b> <http://e/d> .", retry_oom=False)  # it lands after the DROP
 
     with (
@@ -1101,7 +1155,10 @@ def test_the_namespace_purge_deletes_the_marker_after_the_proposal_rows(versions
 def _cancelled(*codes: str) -> ClientError:
     """A cancelled transaction as DynamoDB reports it: one reason per item, in the order of the items."""
     error = {"Code": "TransactionCanceledException", "Message": "Transaction cancelled"}
-    return ClientError({"Error": error, "CancellationReasons": [{"Code": c} for c in codes]}, "TransactWriteItems")
+    return ClientError(
+        {"Error": error, "CancellationReasons": [{"Code": c} for c in codes]},  # type: ignore[typeddict-item]
+        "TransactWriteItems",
+    )
 
 
 @pytest.mark.parametrize(
@@ -1127,7 +1184,7 @@ def test_a_track_refused_by_a_condition_ends_the_load(versions_aws, reasons, mes
     [
         (_cancelled("None", "ThrottlingError"), 1),
         (_cancelled("TransactionConflict", "None"), store.CONFLICT_ATTEMPTS),  # it never stopped conflicting
-        (ClientError(THROTTLED, "TransactWriteItems"), 1),
+        (ClientError(THROTTLED, "TransactWriteItems"), 1),  # type: ignore[arg-type]
     ],
 )
 def test_a_track_raises_the_other_dynamodb_errors(versions_aws, error, attempts):
@@ -1161,7 +1218,7 @@ def test_a_track_that_meets_another_on_the_marker_tries_again(versions_aws):
 def _conflict(operation: str) -> ClientError:
     """DynamoDB's answer to a plain write of an item that a transaction, such as a load's _track, holds."""
     error = {"Code": "TransactionConflictException", "Message": "Transaction is ongoing for the item"}
-    return ClientError({"Error": error}, operation)
+    return ClientError({"Error": error}, operation)  # type: ignore[typeddict-item]
 
 
 ROW_WRITES = ("SET graph =", "SET superseded.", "SET closed", "DELETE graphs")  # record, supersede, close, forget
@@ -1194,7 +1251,7 @@ def test_a_row_write_that_meets_another_load_s_track_tries_again(opened):
 @pytest.mark.parametrize(
     ("error", "attempts"),
     [
-        (ClientError(THROTTLED, "UpdateItem"), 1),
+        (ClientError(THROTTLED, "UpdateItem"), 1),  # type: ignore[arg-type]
         (_conflict("UpdateItem"), dynamo_store.CONFLICT_ATTEMPTS),  # it never stopped conflicting
     ],
 )

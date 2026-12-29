@@ -58,6 +58,7 @@ from rdflib import Graph, URIRef
 from coa_ontology import dynamo_store
 from coa_ontology.datasource_ids import bare_datasource_id
 from coa_ontology.stores import neptune_db_graph
+from coa_ontology.stores.factory import graph_store_enabled
 from coa_ontology.validation.shapes import config as shapes_config
 from coa_ontology.versions import registry, snapshot, storage
 
@@ -705,6 +706,16 @@ def _read_live(namespace: str, ontology_id: str) -> tuple[Graph, Graph]:
         return BootstrapError(
             f"Cannot capture the existing ontology {ontology_id!r} of namespace {namespace!r} as v1: {problem}. "
             "Its live ontology and mapping are inconsistent; delete the ontology and re-induce it."
+        )
+
+    if not graph_store_enabled():
+        # A legacy namespace must never be treated as empty; capturing it as v1 needs the live graph,
+        # which a TTL-only stack does not serve. Fail the accept loudly instead.
+        raise BootstrapError(
+            f"Cannot capture the existing ontology {ontology_id!r} of namespace {namespace!r} as v1: "
+            f"capturing a pre-versioning legacy namespace reads the live graph, but WORKBENCH_BACKEND="
+            f"{os.getenv('WORKBENCH_BACKEND', 'opensearch_neptune')!r} has no graph store. "
+            "Bootstrap this namespace with a graph backend before serving versions from TTL artifacts."
         )
 
     live = neptune_db_graph._gsp_get_turtle(neptune_db_graph._ontology_graph_uri(ontology_id, namespace))

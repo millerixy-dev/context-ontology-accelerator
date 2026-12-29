@@ -435,6 +435,17 @@ def test_accept_preview_names_no_metric_a_caller_may_not_see(http, monkeypatch):
     assert preview["breakingMetrics"] == [] and preview["breakingMetricsHidden"] is True
 
 
+def test_accept_preview_without_a_graph_backend_names_no_breaking_metrics(http, monkeypatch):
+    # No graph backend: a TTL-served namespace cannot carry graph-bound classes, so nothing can break.
+    monkeypatch.setenv("WORKBENCH_BACKEND", "ttl_only")
+    _open(http)
+    http.breaking.return_value = [{"metricId": "m1", "name": "Customers", "missingClassIri": CUSTOMER}]
+    preview = http.get(f"{BASE}/accept-preview{_q()}").json()
+    assert preview["breakingMetrics"] == [] and preview["breakingMetricsError"] is None
+    assert "breakingMetricsHidden" not in preview and "breakingMetricsErrorCode" not in preview
+    http.breaking.assert_not_called()
+
+
 def test_accept_preview_hides_why_the_breaking_metrics_check_failed_but_logs_it(http, caplog):
     _open(http)
     http.breaking.side_effect = RuntimeError("neptune down at db-1.internal:8182")

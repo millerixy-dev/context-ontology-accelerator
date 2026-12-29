@@ -593,6 +593,16 @@ def prepare_sparql(
 _TIMEOUT_HINT = re.compile(rf"(?<![\w.\-]){HINT_PREFIX}:Query\s+{HINT_PREFIX}:queryTimeout\s+\d+\s+\.")
 
 
+def strip_timeout_hint(text: str) -> str:
+    """Remove the guard's Neptune timeout hint so a non-Neptune executor sees plain SPARQL.
+
+    :func:`prepare_sparql` always injects the hint; Fuseki and rdflib match no
+    ``{HINT_PREFIX}:`` triples and would answer every query with empty results.
+    The prefix is reserved, so in prepared text only the guard's own hint matches.
+    """
+    return _TIMEOUT_HINT.sub(" ", text)
+
+
 def _verify(text: str, graphs: list[str], form: str, limit: int | None) -> None:
     """The final query must read exactly ``graphs`` (every FROM is ours), carry the timeout hint and be capped."""
     try:
