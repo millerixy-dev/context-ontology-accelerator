@@ -121,3 +121,38 @@
 3. 先在隔离实例按现有入口 `python -m sdm_connector.sql_serve --config /etc/coa/sdm/sql-serve.json` 启动，沿用现场其余参数。验证未批准请求零业务读取，获准查询恰好一次 SQL，模型取页与进程内计算均为零，失败无重放。对比明细、空值、分组与截断。独立对账与 Serve 分开记账。
 4. 撤回旧实例资格，停止新流量，排空或取消在途请求。切换到已验证镜像和配置，复核当前绑定并重新签发匹配的放行证据。09 通过后开放相应单模型，10 通过后再按批准关系启用 `federationModels`。观察拒绝率、延迟和截断异常，日志不记录 SQL、凭据和业务值。
 5. 发现漂移、错误或对账不符时立即停流并撤销资格，丢弃在途结果。仅恢复已验证的单入口镜像和仍匹配的配置，复核后重放行。没有合格版本时保持不可查。禁止恢复取行计算、直连上游或切换云端。
+
+## 单模型 TTL 读取（VS-ONTOLOGY-010）
+
+安装仓库 Python 工作区依赖，包含 coa-model-runtime 和 RDFLib。先完成 SDM 发现、审核、绑定和激活，取同一份发布的绑定清单与 COA 生成的修订目录。目录必须含 ontology.ttl 和 r2rml-mappings.ttl，且位于输出清单所在目录下。一个清单对应一个命名空间和一个查询模型。发现返回该 TTL 中的所有类，查询只使用映射到当前模型且主体、凭据和审批共同允许的列。
+
+从仓库根目录生成新文件。已有输出不会被覆盖。以下变量由部署方给定，REVISION 指向修订目录，BINDINGS 指向绑定清单，ROOT 是受控发布目录。
+
+```sh
+export PYTHONPATH="$PWD/deploy/sdm-connector"
+.venv/bin/python -m sdm_connector.ttl_manifest \
+  --namespace "$NS" --source "$SRC" --code item_impl_detail --domain sdm_acceptance \
+  --bindings "$BINDINGS" --revision "$REVISION" --output "$ROOT/release-v4.json"
+export SCL_MCPX_TTL_MANIFEST="$ROOT/release-v4.json"
+export SDM_SQL_TTL_MANIFEST="$SCL_MCPX_TTL_MANIFEST"
+unset SCL_MCPX_STATE_DIR COA_VS01_READER_USER COA_VS01_READER_PASSWORD SDM_SQL_VECTOR_FACTORY
+```
+
+ROOT 必须为绝对路径。发布方负责核实命名空间与域对应关系、保护映射和摘要、授予两个服务账号只读权。清单生成命令以当前用户私有权限创建文件。切换版本时先排空请求，两个进程使用同一份新清单和对应的就绪记录再恢复流量。失效时不会回退图服务。回滚时同时撤销两个 TTL 变量，恢复图槽、读凭据和向量工厂后重启。
+
+MCP 继续配置 SCL_MCPX_OIDC_CONFIG、SCL_MCPX_TRUST_CONFIG、SCL_MCPX_SQL_ENDPOINT、SCL_MCPX_SQL_NAMESPACES 和本地授权端点。SQL Serve 继续使用原有配置文件和 SDM_SQL_LLM_FACTORY，federationModels 必须为空。保留主体、凭据范围、发布证据和 SQL 正式接口校验。禁止通过请求覆盖文件路径或映射。
+
+### Mac 验收
+
+固定使用本地测试命名空间、sdm_gz 和 S00017G v4。隔离的回环验收进程将 scripts 加入 PYTHONPATH，指定 SDM_SQL_LLM_FACTORY=vs_ontology_010_acceptance:AcceptanceWriter，仅用于阻断外发及验证提示词。设置 acceptanceSubject 和 acceptanceCandidateVersion，使用真实测试主体及 v4。生产环境必须恢复正式模型工厂及放行证据。按既有 OIDC 和本地 Cedar 配置运行以下命令，两个服务分别在独立终端启动。
+
+```sh
+.venv/bin/python -m sdm_connector.sql_serve --config "$SERVE_CONFIG" --port 18892 \
+  --oidc-config "$SCL_MCPX_OIDC_CONFIG" --trust-config "$SCL_MCPX_TRUST_CONFIG" --allowed-client coa-local-mcp
+# MCP 的 SQL 目标为 http://127.0.0.1:18892/invoke
+.venv/bin/python -m coa_mcp
+# 由本机身份流程注入短期 COA_ACCEPTANCE_TOKEN，避免把令牌写入命令历史
+.venv/bin/python scripts/vs_ontology_010_acceptance.py
+```
+
+核对 127.0.0.1:8000/mcp 和独立视图读取。基准使用本机 ~/.config/coa/regression/sdm/credentials.env，完整结果要求 1–199 条、至多 20 组。只记录行数和通过状态。验收前停用本地 Fuseki，完成后恢复原状态。验收工厂仅支持脚本内三个固定问题。
