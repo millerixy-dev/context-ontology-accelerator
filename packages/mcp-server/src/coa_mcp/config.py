@@ -77,12 +77,13 @@ class MCPConfig(BaseSettings):
     # Generic backend dispatch extension (SCL_MCPX_*): registers additional
     # read-only routes beside the native path — shared ontology discovery plus
     # one explicit-strategy query backend served by the independently started
-    # loopback SQL entry. All five values are required together (discovery and
+    # loopback SQL entry. Choose one of state_dir and ttl_manifest (discovery and
     # the SQL backend are provided by one explicit assembly); see
     # _require_complete_extension. Never rewrites process env or the default
     # SDK session.
     mcpx_oidc_config: Path | None = None
     mcpx_trust_config: Path | None = None
+    mcpx_ttl_manifest: Path | None = None
     mcpx_state_dir: Path | None = None
     mcpx_sql_endpoint: str | None = None
     mcpx_sql_namespaces: str | None = None
@@ -92,7 +93,7 @@ class MCPConfig(BaseSettings):
         """The extension is all-or-nothing and never runs unauthenticated.
 
         Discovery and the second backend are provided together by one explicit
-        assembly, so every SCL_MCPX_* item is required as soon as one is set.
+        assembly, with a graph state directory or a TTL manifest.
         """
         settings: dict[str, object] = {
             "SCL_MCPX_OIDC_CONFIG": self.mcpx_oidc_config,
@@ -101,6 +102,11 @@ class MCPConfig(BaseSettings):
             "SCL_MCPX_SQL_ENDPOINT": self.mcpx_sql_endpoint,
             "SCL_MCPX_SQL_NAMESPACES": self.mcpx_sql_namespaces,
         }
+        if self.mcpx_ttl_manifest is not None:
+            if self.mcpx_state_dir is not None or not self.mcpx_ttl_manifest.is_absolute():
+                raise ValueError("SCL_MCPX_TTL_MANIFEST requires an absolute path and excludes SCL_MCPX_STATE_DIR")
+            settings.pop("SCL_MCPX_STATE_DIR")
+            settings["SCL_MCPX_TTL_MANIFEST"] = self.mcpx_ttl_manifest
         if not any(value is not None for value in settings.values()):
             return self
         missing = sorted(name for name, value in settings.items() if value is None)

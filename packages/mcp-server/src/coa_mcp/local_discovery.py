@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from coa_model_runtime.control import LocalControl, validate_public_uuid
 from coa_model_runtime.jena import CrossDomainGraphError, JenaTransportError, SlotEndpoint, build_jena_adapter
+from coa_model_runtime.ttl import read_release
 
 from .contracts import (
     DescribeSchemaToolResult,
@@ -68,6 +69,7 @@ def resolve_schema(
     class_filter: str | None,
     username: str,
     password: str,
+    ttl: bool = False,
     adapter_factory: JenaAdapterFactory = build_jena_adapter,
 ) -> DiscoveryResult:
     """Resolve the active deployment's schema for a bound namespace.
@@ -77,25 +79,31 @@ def resolve_schema(
     endpoint is validated before any graph request. Returns a payload or a
     caller-safe error code; never raises for expected control/graph conditions.
     """
-    with LocalControl(state / "control.sqlite3", read_only=True) as control:
-        namespace = control.resolve_namespace(namespace_id)
-        if namespace is None:
-            return DiscoveryResult(error="NAMESPACE_UNAVAILABLE")
-        deployment = control.current_deployment(namespace.domain_key)
-        if deployment is None or deployment.read_endpoint is None:
-            return DiscoveryResult(error="NAMESPACE_UNAVAILABLE")
-        graph_names = tuple(
-            entry.graph_iri for entry in control.release_graphs(namespace.domain_key, deployment.release)
-        )
+    if ttl:
+        snapshot = read_release(state, namespace_id)
+        classes = snapshot.classes
+        release = snapshot.release
+    else:
+        with LocalControl(state / "control.sqlite3", read_only=True) as control:
+            namespace = control.resolve_namespace(namespace_id)
+            if namespace is None:
+                return DiscoveryResult(error="NAMESPACE_UNAVAILABLE")
+            deployment = control.current_deployment(namespace.domain_key)
+            if deployment is None or deployment.read_endpoint is None:
+                return DiscoveryResult(error="NAMESPACE_UNAVAILABLE")
+            graph_names = tuple(
+                entry.graph_iri for entry in control.release_graphs(namespace.domain_key, deployment.release)
+            )
 
-    error = validate_reader_endpoint(deployment.read_endpoint)
-    if error is not None:
-        return DiscoveryResult(error=error)
+        error = validate_reader_endpoint(deployment.read_endpoint)
+        if error is not None:
+            return DiscoveryResult(error=error)
 
-    parsed = urlsplit(deployment.read_endpoint)
-    slot = SlotEndpoint(f"{parsed.scheme}://{parsed.netloc}", username=username, password=password)
-    classes = adapter_factory(slot, namespace.domain_key).get_namespace_schema(graph_names)
+        parsed = urlsplit(deployment.read_endpoint)
+        slot = SlotEndpoint(f"{parsed.scheme}://{parsed.netloc}", username=username, password=password)
+        classes = adapter_factory(slot, namespace.domain_key).get_namespace_schema(graph_names)
 
+        release = deployment.release
     matching: list[dict[str, Any]] = []
     for uri, item in classes.items():
         if class_filter and not (
@@ -107,7 +115,7 @@ def resolve_schema(
         matching.append(item)
         if len(matching) == limit:
             break
-    payload = normalize_describe_schema({"classes": matching, "ontologyVersion": deployment.release})
+    payload = normalize_describe_schema({"classes": matching, "ontologyVersion": release})
     return DiscoveryResult(payload=payload)
 
 

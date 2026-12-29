@@ -17,10 +17,11 @@ task 2.1 requires of an external dependency.
 
 from __future__ import annotations
 
+from typing import Any
 from urllib.parse import quote
 
 from coa_common import validate_namespace_name
-from rdflib import Graph
+from rdflib import OWL, RDF, RDFS, Graph
 
 # Controlled base for every VS01 named graph. Design's registration example
 # uses https://coa.local/retail/sales, so the base is fixed rather than read
@@ -96,7 +97,34 @@ def parse_single_graph(data: str | bytes, *, base_iri: str = DEFAULT_GRAPH_BASE)
     return graph
 
 
+def project_schema(terms: dict[str, dict[str, set[str]]]) -> dict[str, dict[str, Any]]:
+    """Project the same class/property contract from either read backend."""
+
+    def describe(uri: str, facts: dict[str, set[str]]) -> dict[str, str]:
+        item = {"uri": uri, "label": min(facts.get(str(RDFS.label), {uri.rsplit("#", 1)[-1].rsplit("/", 1)[-1]}))}
+        for predicate, key in ((RDFS.comment, "description"), (RDFS.range, "range")):
+            if values := facts.get(str(predicate)):
+                item[key] = min(values)
+        return item
+
+    classes: dict[str, dict[str, Any]] = {}
+    for uri, facts in sorted(terms.items()):
+        if str(OWL.Class) in facts.get(str(RDF.type), set()):
+            item = describe(uri, facts)
+            if parents := facts.get(str(RDFS.subClassOf)):
+                item["parentClass"] = min(parents)
+            classes[uri] = {**item, "properties": []}
+    properties = {str(OWL.ObjectProperty), str(OWL.DatatypeProperty)}
+    for uri, facts in sorted(terms.items()):
+        if properties.intersection(facts.get(str(RDF.type), set())):
+            for domain in facts.get(str(RDFS.domain), set()):
+                if domain in classes:
+                    classes[domain]["properties"].append(describe(uri, facts))
+    return classes
+
+
 __all__ = [
+    "project_schema",
     "DEFAULT_GRAPH_BASE",
     "TURTLE_FORMAT",
     "OntologyParseError",

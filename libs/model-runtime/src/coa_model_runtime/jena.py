@@ -28,9 +28,9 @@ from typing import Any, Protocol
 from urllib.parse import quote
 
 import httpx
-from rdflib import OWL, RDF, RDFS, URIRef
+from rdflib import RDF, RDFS, URIRef
 
-from .graphs import DEFAULT_GRAPH_BASE, graph_iri_for
+from .graphs import DEFAULT_GRAPH_BASE, graph_iri_for, project_schema
 
 log = logging.getLogger(__name__)
 
@@ -317,27 +317,7 @@ class JenaGraphAdapter:
             if "s" in row:
                 terms.setdefault(row["s"], {}).setdefault(row["p"], set()).add(row["o"])
 
-        def describe(uri: str, facts: dict[str, set[str]]) -> dict[str, str]:
-            item = {"uri": uri, "label": min(facts.get(str(RDFS.label), {uri.rsplit("#", 1)[-1].rsplit("/", 1)[-1]}))}
-            for predicate, key in ((RDFS.comment, "description"), (RDFS.range, "range")):
-                if values := facts.get(str(predicate)):
-                    item[key] = min(values)
-            return item
-
-        classes: dict[str, dict[str, Any]] = {}
-        for uri, facts in sorted(terms.items()):
-            if str(OWL.Class) in facts.get(str(RDF.type), set()):
-                item = describe(uri, facts)
-                if parents := facts.get(str(RDFS.subClassOf)):
-                    item["parentClass"] = min(parents)
-                classes[uri] = {**item, "properties": []}
-        properties = {str(OWL.ObjectProperty), str(OWL.DatatypeProperty)}
-        for uri, facts in sorted(terms.items()):
-            if properties.intersection(facts.get(str(RDF.type), set())):
-                for domain in facts.get(str(RDFS.domain), set()):
-                    if domain in classes:
-                        classes[domain]["properties"].append(describe(uri, facts))
-        return classes
+        return project_schema(terms)
 
     def named_graphs(self) -> list[str]:
         """List every named graph currently present on the slot, sorted."""

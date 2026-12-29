@@ -513,3 +513,17 @@ def _build_column(field: dict[str, Any]) -> Column:
             else BusinessMetadata()
         ),
     )
+
+
+def live_query_protocol(client: SdmApiClient, view_id: str) -> dict[str, Any]:
+    """Reassemble split live declarations with the same identity checks as discovery."""
+    protocol = _as_dict(client.api_protocol(view_id), "api-protocol", view_id)
+    declaration = protocol.get("apiProtocol")
+    if "checksum" in protocol or not isinstance(declaration, dict) or "sortRequired" in declaration:
+        return protocol
+    detail = _as_dict(client.detail(view_id), "detail", view_id)
+    protocol = assemble_identity(protocol, detail)
+    _verify_identity(view_id, protocol, detail)
+    inputs = _as_dict(client.inputs(view_id), "inputs", view_id)
+    _check_response_identity(view_id, protocol, inputs, "inputs")
+    return assemble_query_declaration(protocol, inputs)

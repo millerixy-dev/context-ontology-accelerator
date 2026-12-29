@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sdm_connector.api_client import SdmApiClient
+from sdm_connector.metadata_connector import live_query_protocol
 from sdm_connector.query_executor import SdmExecutionRefused
 from sdm_connector.version_manifest import VersionManifest
 
@@ -131,7 +132,7 @@ class RuntimeContractResolver:
         """
 
         def reader() -> Any:
-            return self._client.api_protocol(self.contract(code).view_id)
+            return live_query_protocol(self._client, self.contract(code).view_id)
 
         return reader
 

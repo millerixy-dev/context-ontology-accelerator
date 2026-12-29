@@ -136,6 +136,7 @@ from .scope_resolution import (
     SubjectScopeStore,
 )
 from .sql_pushdown import SDM_BACKEND_NAME, SdmPushdownEngine, SdmSqlClient
+from .ttl_context import TtlWriter
 from .version_manifest import VersionManifest
 
 logger = logging.getLogger("sdm_connector.sql_serve")
@@ -424,7 +425,8 @@ class SdmSqlStrategy:
     def __init__(
         self,
         *,
-        sql_generator: SQLGenerator,
+        sql_generator: SQLGenerator | None,
+        ttl_writer: TtlWriter | None = None,
         firewall: SQLFirewall,
         binding: ConnectorBinding,
         manifest_entry: dict[str, Any],
@@ -440,6 +442,7 @@ class SdmSqlStrategy:
         scope_resolver: ScopeResolver | None = None,
     ) -> None:
         """Bind the trusted assembly inputs; nothing here touches the network."""
+        self._ttl_writer = ttl_writer
         self._sql_generator = sql_generator
         self._firewall = firewall
         self._binding = binding
@@ -496,6 +499,33 @@ class SdmSqlStrategy:
                 records, scopes, pins, user_id, namespace, trust
             )
 
+        admission = self._request_probe(user_id, trust.bearer_header, namespace, resolver, pins)
+        generator = self._sql_generator
+        verify_release = None
+        if self._ttl_writer is not None:
+            if self._federation is not None:
+                raise AccessDeniedError("ttl-single-model-only")
+            try:
+                generator, verify_release = await asyncio.to_thread(
+                    self._ttl_writer.bind,
+                    namespace,
+                    data_source_id,
+                    trust.record,
+                    frozenset(authorized & credential_scope),
+                )
+            except (KeyError, TypeError, ValueError, AttributeError):
+                raise AccessDeniedError("ttl-release-unavailable") from None
+        if generator is None:
+            raise RuntimeError("missing SQL writer")
+
+        def probe() -> None:
+            admission()
+            if verify_release is not None:
+                try:
+                    verify_release()
+                except ValueError:
+                    raise AccessDeniedError("ttl-release-unavailable") from None
+
         executor = SdmQueryExecutor(
             context=TrustedQueryContext(
                 subject=user_id,
@@ -504,7 +534,7 @@ class SdmSqlStrategy:
                 authorized_columns=authorized,
                 credential_scope_columns=credential_scope,
                 snapshot_basis=self._snapshot_basis,
-                authorization_probe=self._request_probe(user_id, trust.bearer_header, namespace, resolver, pins),
+                authorization_probe=probe,
                 budget=RequestBudget(wall_clock_seconds=self._budget_seconds(context)),
             ),
             policy=policy,
@@ -513,7 +543,7 @@ class SdmSqlStrategy:
         )
         monitored = _MonitoredExecutor(executor)
         strategy = NLtoSQLStrategy(
-            sql_generator=self._sql_generator,
+            sql_generator=generator,
             firewall=self._firewall,
             query_executor=monitored,
             oss_ontology_index=self._oss_ontology_index,
@@ -814,6 +844,9 @@ class SqlServeApp(LocalQueryServeApp):
             "userId": self._user_id(identity),
             "namespace": namespace,
             "tableAllowlist": list(self._approved_tables),
+            # Only admission can supply Cedar roles. Ignore every profile claim from the wire.
+            "globalRoles": list(getattr(decision, "global_roles", ())),
+            "resourceRoles": list(getattr(decision, "resource_roles", ())),
         }
         payload["requestId"] = request_id
         try:
@@ -1319,9 +1352,16 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
     release_gate: ReleaseEvidenceGate | None = None
     if config.release_evidence_path:
         release_gate = ReleaseEvidenceGate(ReleaseEvidenceStore(Path(config.release_evidence_path)))
+    ttl_path = os.environ.get("SDM_SQL_TTL_MANIFEST")
+    if ttl_path is not None and (not Path(ttl_path).is_absolute() or config.federation_models):
+        raise SqlServeConfigError("SDM_SQL_TTL_MANIFEST requires an absolute path and a single model")
+    llm = _client_from_factory_env("SDM_SQL_LLM_FACTORY")
     strategy = SdmSqlStrategy(
-        sql_generator=SQLGenerator(
-            llm_client=_client_from_factory_env("SDM_SQL_LLM_FACTORY"),
+        ttl_writer=TtlWriter(Path(ttl_path), llm) if ttl_path else None,
+        sql_generator=None
+        if ttl_path
+        else SQLGenerator(
+            llm_client=llm,
             vector_client=_client_from_factory_env("SDM_SQL_VECTOR_FACTORY"),
             dialect="trino",
         ),

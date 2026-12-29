@@ -284,6 +284,7 @@ def request_authorizer(
 def ontology_reader(
     *,
     state_dir: Any,
+    ttl: bool = False,
     username: str,
     password: str,
     run_blocking: Callable[[Callable[[], Any]], Awaitable[Any]],
@@ -303,6 +304,7 @@ def ontology_reader(
                 return resolve_schema(
                     state_dir,
                     namespace_id,
+                    ttl=ttl,
                     limit=min(max_results, DISCOVERY_LIMIT_MAX),
                     include_properties=include_properties,
                     class_filter=class_filter,

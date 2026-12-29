@@ -70,10 +70,11 @@ def install(config: MCPConfig, *, query_client_factory: Callable[[], Any] | None
         return False
 
     endpoint_config = _validated_endpoint()
-    state_dir = backend_dispatch.validate_state_dir(config.mcpx_state_dir)
+    manifest = config.mcpx_ttl_manifest
+    state_dir = manifest or backend_dispatch.validate_state_dir(config.mcpx_state_dir)
     username = os.environ.get("COA_VS01_READER_USER", "")
     password = os.environ.get("COA_VS01_READER_PASSWORD", "")
-    if not username or not password:
+    if manifest is None and (not username or not password):
         raise ValueError("set COA_VS01_READER_USER and COA_VS01_READER_PASSWORD for extension ontology discovery")
     sql_endpoint = validate_loopback_endpoint(config.mcpx_sql_endpoint)
     namespaces = _parse_namespaces(config.mcpx_sql_namespaces)
@@ -100,7 +101,11 @@ def install(config: MCPConfig, *, query_client_factory: Callable[[], Any] | None
         backend_dispatch.DiscoveryRoute(
             authorize=backend_dispatch.request_authorizer(**authorize_kwargs, action=VIEW_ONTOLOGY),
             read=backend_dispatch.ontology_reader(
-                state_dir=state_dir, username=username, password=password, run_blocking=run_blocking
+                state_dir=state_dir,
+                ttl=manifest is not None,
+                username=username,
+                password=password,
+                run_blocking=run_blocking,
             ),
         )
     )
