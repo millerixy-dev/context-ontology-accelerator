@@ -1,16 +1,22 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""VS-SDM-10 — 联合计算与故障（任务 2.1–2.2）的 serve 级验收。
+"""VS-SDM-10 — 联合计算、故障与单 SQL 基准对照（任务 2.1–2.2、4.1–4.2）的 serve 级验收。
 
 按需解析的参与集合仍沿用 06/07/08 的逐模型契约与独立授权：INNER 两行、LEFT 三行、
 按右键计数 2 和 0；同名列不串权（调用方对 B 的 materials_id 无授权时，A 的同名列
 不能替它放行）；共享预算约束两侧合计行集——超出最终上限的行数即截断证据，
 不限制聚合输入。
 
+任务 4.1（受控环境）：每条计划仅一次 SQL、零模型分页，INNER、LEFT 与
+COUNT(*)/COUNT(右表非空键) 的交付对照逐模型行集在进程内独立计算的基准。
+
 VS-SDM-014 之后整个联合计划是一次整体 SQL 下推，提交体单键 `sql`：不存在页间复核
 与会话，冻结的参与集合改为在提交前、执行中及交付前复核：单侧撤权、服务 401/403/502、
 超时与读取后撤回 B 的就绪记录都整单取消并零部分交付，错误脱敏；真实契约无参与者
 回显，陈旧回显字段不是交付证据。
+
+任务 4.2（受控环境）：未支持函数等远端错误让整条联合 SQL 被服务拒绝——整体终止、
+零交付、零逐表取行，每次提交都仍是完整计划的单一 `sql` 体，不拆分、不补算。
 """
 
 from __future__ import annotations
@@ -34,10 +40,13 @@ from vs_sdm_05_harness import (
 )
 from vs_sdm_06_harness import (
     COMPANION_CODE,
+    JOIN_BOTH_COUNTS_SQL,
     JOIN_COUNT_SQL,
     JOIN_INNER_SQL,
     JOIN_LEFT_SQL,
     TABLE,
+    build_companion_rowset,
+    build_primary_rowset,
     federation_stack,
     respond_join_count,
     respond_join_inner,
@@ -50,7 +59,23 @@ pytestmark = pytest.mark.unit
 # reads it on both sides, so each side needs its own grant.
 JOIN_ON_SHARED_NAME_SQL = JOIN_INNER_SQL
 JOIN_COLUMNS = ("id", "materials_id", "materials_name")
+JOIN_COLUMNS_FOR_COUNTS = ("materials_id", "row_cnt", "matched_cnt")
 ONE_MATCHED_ROW = [{"id": 1, "materials_id": "M-0001", "materials_name": "螺栓"}]
+
+
+def computed_left_join(left_rows: list[dict[str, Any]], right_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The per-model baseline: LEFT JOIN semantics computed in process from the rowsets alone."""
+    combined: list[dict[str, Any]] = []
+    for left in left_rows:
+        matches = [right for right in right_rows if right["materials_id"] == left["materials_id"]]
+        if not matches:
+            combined.append({"id": left["id"], "materials_id": left["materials_id"], "materials_name": None})
+        else:
+            combined.extend(
+                {"id": left["id"], "materials_id": left["materials_id"], "materials_name": right["materials_name"]}
+                for right in matches
+            )
+    return combined
 
 
 def federated_stack(tmp_path: Any, sql: str, **kwargs: Any) -> tuple[Any, Any]:
@@ -134,6 +159,61 @@ class TestPerModelAuthorization:
         loopback.close()
 
 
+class TestSingleSqlBaseline:
+    """任务 4.1（受控环境）：每条计划仅一次 SQL、零模型分页，交付与逐模型行集独立基准相符。"""
+
+    async def test_the_inner_delivery_matches_the_per_model_baseline(self, tmp_path) -> None:
+        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
+        baseline = computed_left_join(build_primary_rowset(), build_companion_rowset())
+        expected_inner = [row for row in baseline if row["materials_name"] is not None]
+        respond_join_inner(stack.service)
+        rows = serve_body(await post_invoke(stack, sql_payload()))["result"]["resultRows"]
+        assert rows == expected_inner
+        assert len(submissions(stack)) == 1 and all_submissions_name_both_participants(stack)
+        assert loopback.business_requests() == []
+        loopback.close()
+
+    async def test_the_left_delivery_matches_the_per_model_baseline(self, tmp_path) -> None:
+        loopback, stack = federated_stack(tmp_path, JOIN_LEFT_SQL)
+        baseline = computed_left_join(build_primary_rowset(), build_companion_rowset())
+        respond_join_left(stack.service)
+        rows = serve_body(await post_invoke(stack, sql_payload()))["result"]["resultRows"]
+        assert rows == baseline  # the unmatched matter keeps its row with a null companion side
+        assert len(submissions(stack)) == 1 and all_submissions_name_both_participants(stack)
+        assert loopback.business_requests() == []
+        loopback.close()
+
+    async def test_both_counts_match_the_per_model_baseline(self, tmp_path) -> None:
+        """COUNT(*) 记未匹配行而 COUNT(右表非空键) 不记：M-0002 为 row_cnt=1、matched_cnt=0。"""
+        loopback, stack = federated_stack(tmp_path, JOIN_BOTH_COUNTS_SQL)
+        baseline = computed_left_join(build_primary_rowset(), build_companion_rowset())
+        expected: dict[str, dict[str, int]] = {}
+        for row in baseline:
+            bucket = expected.setdefault(row["materials_id"], {"row_cnt": 0, "matched_cnt": 0})
+            bucket["row_cnt"] += 1
+            if row["materials_name"] is not None:
+                bucket["matched_cnt"] += 1
+        stack.service.respond_default(
+            200,
+            sql_envelope(
+                JOIN_COLUMNS_FOR_COUNTS,
+                [
+                    {"materials_id": key, "row_cnt": counts["row_cnt"], "matched_cnt": counts["matched_cnt"]}
+                    for key, counts in sorted(expected.items())
+                ],
+            ),
+        )
+        rows = serve_body(await post_invoke(stack, sql_payload()))["result"]["resultRows"]
+        delivered = {
+            row["materials_id"]: {"row_cnt": row["row_cnt"], "matched_cnt": row["matched_cnt"]} for row in rows
+        }
+        assert delivered == expected
+        assert expected["M-0002"] == {"row_cnt": 1, "matched_cnt": 0}  # the two aggregates diverge on the null side
+        assert len(submissions(stack)) == 1 and all_submissions_name_both_participants(stack)
+        assert loopback.business_requests() == []
+        loopback.close()
+
+
 class TestFrozenParticipantRecheck:
     """任务 2.2：冻结的参与集合在提交前、执行中及交付前复核，整体取消并零部分交付。"""
 
@@ -207,6 +287,19 @@ class TestFrozenParticipantRecheck:
         assert body["error"] == "DataSourceUnavailableError"
         assert "result" not in body
         assert all_submissions_name_both_participants(stack)
+        assert loopback.business_requests() == []
+        loopback.close()
+
+    async def test_an_unsupported_function_terminates_the_whole_plan(self, tmp_path) -> None:
+        """任务 4.2（受控环境）：未支持函数被服务整体拒绝——零交付、零逐表取行，不拆分也不补算。"""
+        loopback, stack = federated_stack(tmp_path, JOIN_INNER_SQL)
+        stack.service.respond_default(400, {"error": "unsupported function jsonb_array_elements"})
+        body = refusal_body(await post_invoke(stack, sql_payload()))
+        assert body["statusCode"] == 502
+        assert body["error"] == "DataSourceUnavailableError"
+        assert "result" not in body
+        assert "jsonb_array_elements" not in str(body)  # the service's own message never reaches the client
+        assert all_submissions_name_both_participants(stack)  # every attempt is the whole plan in one sql body
         assert loopback.business_requests() == []
         loopback.close()
 

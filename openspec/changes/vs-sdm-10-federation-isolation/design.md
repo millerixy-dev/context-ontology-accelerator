@@ -2,11 +2,11 @@
 
 ## Context
 
-[SqlServeApp](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L639) 在生成计划前与交付前遍历全部配置模型。[FederatedPlanPolicy](../../../deploy/sdm-connector/sdm_connector/federation.py#L218) 目前将单表委派给主模型策略。未参与的 B 模型失效可能阻断 A。06 已验证合成 JOIN，真实关系证据仍待补充。
+06 阶段的 [SqlServeApp](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L639) 在生成计划前与交付前遍历全部配置模型。[FederatedPlanPolicy](../../../deploy/sdm-connector/sdm_connector/federation.py#L218) 当时将单表委派给主模型策略。未参与的 B 模型失效曾可能阻断 A。10 已有隔离回归，需在 014 后重验。06 已验证合成 JOIN，真实关系证据仍待补充。
 
 ### 实施依赖
 
-[SDM-09](../vs-sdm-09-real-model-acceptance/design.md) 通过真实验收并归档后实施。复用 13 的部署配置，承接 [06 真实关联延期项](../archive/2026-12-27-vs-sdm-06-model-federation/acceptance.md#L34)。联邦独立启停。 [总体依赖图](../vs-semantic-model-sql-view/design.md#implementation-plan) · [本切片验收规格](specs/sdm-model-federation/spec.md)
+[SDM-09](../archive/2026-12-29-vs-sdm-09-real-model-acceptance/design.md) 通过真实验收并归档后进行最终联邦验收。沿用 [SDM-014](../vs-sdm-014-sdm-only-execution/design.md) 的唯一 SQL 入口，承接 [06 真实关联延期项](../archive/2026-12-27-vs-sdm-06-model-federation/acceptance.md#L34)。联邦独立启停。 [总体依赖图](../vs-semantic-model-sql-view/design.md#implementation-plan) · [本切片验收规格](specs/sdm-model-federation/spec.md)
 
 ## Goals / Non-Goals
 
@@ -16,7 +16,7 @@
 
 1. **EP10.1 延迟解析参与集合**　入口仅进行请求鉴权、受信域和源检查，提供已获准的目录候选范围。把伴随模型的可用性核验从启动和全量请求循环移到按需解析器。启动仍拒绝非法部署配置与冲突路由，合法配置中的暂时不可用模型不能阻断其他计划。经 SQLFirewall 后以规范化语法树识别表和别名，对目标转换结果再比对。未知表、范围不清或引用被扩大时拒绝。
 2. **EP10.2 组合 PlanPolicy**　通过 ParticipantResolver 选取实际需要的策略与记录。沿用单表审批、[JoinValidator](../../../deploy/sdm-connector/sdm_connector/federation.py#L73) 和 ApprovedPlan.read_specs。对每个模型执行 07 和 08 的独立校验，凭据和行列范围按模型绑定，禁止用列名并集证明权限。核对已审批关系方向、基数、键列、各自版本、共同批次及 09 类型的放行依据。所有参与者都通过后才允许首次业务调用。
-3. **EP10.3 执行与交付**　冻结本次参与集合供页间和交付复核，纠错或探测产生新计划须重新核准，共享请求预算。同一实例的单表与联邦共用启动时配置的后端。默认由 12 以一条 SQL 完成关联与聚合。显式配置 datafusion 且具备取行权限时使用 11 的 DataFusionEngine，每个逻辑关系注册一次。禁止分拆计划或执行失败后改道。单表路径无需联邦证据。联合查询通过独立关系验收后才对普通调用者开放，任一参与方失效取消整次计划。
+3. **EP10.3 执行与交付**　冻结参与集合，在提交和交付前复核。新计划须重新核准。关联与聚合由一条 SDM SQL 在共享预算内执行。失败不拆分、不重放。单表无需联邦证据，联合查询须另经关系验收。任一参与方失效即取消整次交付。
 
 ### UML 类图 · 扩展点与依赖方向
 
@@ -73,17 +73,12 @@ sequenceDiagram
     end
     R-->>P: 固定的参与记录
     P-->>Q: ApprovedPlan 与逐模型读规范
-    Q->>Q: 按已配置后端复核目标与逐表权限
-    alt 默认 SDM 部署且已批准关联
-        Q->>D: 提交一条双模型 SQL
-        D-->>Q: 关联计算结果或错误
-    else 显式 DataFusion 部署且有取行权限
-        loop 仅参与模型的全部授权页
-            Q->>D: 按共同快照逐页复核读取
-            D-->>Q: 授权页或错误
-        end
-        Q->>Q: 输入完整才执行 DataFusion
+    Q->>Q: 复核目标、已批准关系与逐表权限
+    break 任一参与方不合格
+        Q-->>S: 拒绝，零 SQL 提交
     end
+    Q->>D: 一条联合 SQL 与双方读取约束
+    D-->>Q: 关联结果和证据或错误
     break 失败、撤权、漂移或共享预算耗尽
         Q-->>S: 整体取消并清理，不重选
     end

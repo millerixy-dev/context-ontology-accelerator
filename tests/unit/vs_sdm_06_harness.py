@@ -138,6 +138,11 @@ JOIN_COUNT_SQL = (
     f"LEFT JOIN {DATABASE}.{COMPANION_TABLE} m ON r.materials_id = m.materials_id "
     f"GROUP BY r.materials_id ORDER BY r.materials_id"
 )
+JOIN_BOTH_COUNTS_SQL = (
+    f"SELECT r.materials_id, count(*) AS row_cnt, count(m.id) AS matched_cnt FROM {DATABASE}.{TABLE} r "
+    f"LEFT JOIN {DATABASE}.{COMPANION_TABLE} m ON r.materials_id = m.materials_id "
+    f"GROUP BY r.materials_id ORDER BY r.materials_id"
+)
 JOIN_NO_FK_SQL = (
     f"SELECT r.id, m.materials_name FROM {DATABASE}.{TABLE} r "
     f"JOIN {DATABASE}.{COMPANION_TABLE} m ON r.materials_id = m.materials_name ORDER BY r.id"
@@ -178,6 +183,19 @@ def build_companion_rowset() -> list[dict[str, Any]]:
     return [
         {"id": "P-0001", "materials_id": "M-0001", "materials_name": "螺栓", "warehouse_code": "WH01"},
         {"id": "P-0002", "materials_id": "M-0001", "materials_name": "螺栓", "warehouse_code": "WH02"},
+    ]
+
+
+def build_primary_rowset() -> list[dict[str, Any]]:
+    """The synthetic requirement snapshot behind the canned join answers.
+
+    Two matters only: ``M-0001`` (the matched side) and ``M-0002`` (the
+    null side). This rowset plus ``build_companion_rowset`` is the whole
+    per-model baseline the federated deliveries are compared against.
+    """
+    return [
+        {"id": 1, "materials_id": "M-0001"},
+        {"id": 2, "materials_id": "M-0002"},
     ]
 
 
