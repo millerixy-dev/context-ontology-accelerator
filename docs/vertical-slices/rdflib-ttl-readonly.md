@@ -1,0 +1,51 @@
+# Mac 上的只读本体验证
+
+<a id="vs-ontology-009"></a>
+
+## VS-ONTOLOGY-009　RDFLib 与 TTL 的读取对照
+
+本切片验证政务 ARM 设计中两条读取路径，见[台账](./registry.md#vs-ontology-009)。以现有自托管读契约为基线。关联 change 无，交付范围限于隔离实验。
+
+### 范围和步骤
+
+1. 固定合成命名空间、发布版本、图 IRI、TTL 字节、检索候选和同一问句。用自托管 Fuseki/TDB2 和现有 Jena 读取逻辑取得对照，保留图清单、默认图状态和结果。
+2. 关闭实验用 Fuseki，确认端点不可达。每个 TTL 按清单装入独立命名图，使用空默认图的 RDFLib Dataset。禁止从对照结果回填候选输出。
+3. 经 MCP 工具调用 `describe_schema`，按域授权，核对版本、类、属性、类型、关联、过滤和越权拒绝。禁用 VS00 合成 Schema 补丁。
+4. 在 `nl_to_sql` 检索与生成之间比较传入 SQL 生成器的上下文。自托管 SDM 默认关闭图扩展，记录默认结果和启用扩展的对照。固定召回与模型边界，比较候选表、关联、列与上下文原文。查询权与发现权独立。
+5. 记录输入摘要、复现命令、进程状态、差异及失败项。数据仅来自隔离夹具。真实 OIDC、SDM 业务行、HGDB 激活、ARM 容量及 Model 写端另行验收。
+
+### 验收与依赖
+
+与已有 [003](./registry.md#vs-ontology-003) 的发现、[008](./registry.md#vs-ontology-008) 的 SDM 绑定并列对照。复用已有工具与策略扩展点，无新增前置 change。候选须在 Fuseki 关闭后独立成功。相同配置下若发现结果或上下文不一致，记录字段级差异并保留未通过状态。只读验证通过后再评估生产装配与版本控制。
+
+### 2026-12-29 Mac 验收记录
+
+**最小验证通过。** 基线为 `bc881bc` 工作树，Mac ARM64、Python 3.12、RDFLib 7.6.0。手动运行[对照用例](../../packages/mcp-server/tests/unit/probe_rdflib_ttl.py)。Docker Desktop 需预先缓存下列自托管镜像。仓库根目录执行以下命令。
+
+```sh
+docker image inspect openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2 --format '{{.Architecture}}'
+.venv/bin/python -m pytest packages/mcp-server/tests/unit/probe_rdflib_ttl.py -q -s
+```
+
+本次整机复测手动停用已有五个 COA Fuseki 容器，执行前后检查 3031–3035 均不可连接，结束后恢复五个实例并确认健康。用例自身仅创建临时对照容器，使用[自托管 TDB2 配置](../../deploy/vs01/fuseki/coa-deploy.ttl)装载两个命名图，采集结果后停止并自动移除容器，检查随机端口已关闭。候选阶段限制测试进程的 socket 连接仅可访问测试 MCP 回环端口，其他连接尝试为零。最后一次运行 1 passed，24 条依赖弃用警告。
+
+输入为 retail 域、版本 `r-2`、[设计器 v2 样例](../../packages/context-manager/tests/unit/deployed_graph.py)导出的 sales.ttl 及 [ontology_sample.ttl](../../packages/context-manager/tests/unit/fixtures/ontology_sample.ttl)。同一组文件分别经 GSP 写入对照库和由 RDFLib 从字节解析。问句为 “List customer names and their order status.”，向量检索固定返回 customers 一条命中。
+
+| 验证项 | 对照 | RDFLib | 结果 |
+| --- | --- | --- | --- |
+| 图清单 | sales、companies，默认图为空 | 相同 | 通过 |
+| HTTP MCP `describe_schema` | 8 个类及其属性、版本 r-2 | 完整结构一致 | 通过 |
+| 分类过滤与跨域 | 精确 URI 仅返回一类，隐藏属性。跨域返回 NAMESPACE_UNAVAILABLE | 相同 | 通过 |
+| SDM 默认构造方式 | `graph_client=None`，仅 customers，52 字符 | 去除 TTL 中外键后仅 customers，52 字符 | 反向验证通过 |
+| 同时启用图扩展 | Fuseki 增加 orders 和外键，共 566 字符 | 上下文原文逐字相同 | 通过 |
+
+图扩展加入 orders 的 id、status、total_amount 和 `orders.customer_id → customers.id`，跳过未映射关系。只有 sales 图含 `owl:Ontology` 锚点，Tier 2 这次遍历一个图。MCP 枚举覆盖两个图。默认 SDM 装配见 [sql_serve.py](../../deploy/sdm-connector/sdm_connector/sql_serve.py)，图扩展对照通过显式注入两种读取客户端运行。
+
+| SHA-256 对象 | 值 |
+| --- | --- |
+| sales.ttl | `34e6ef3833dfabdeea1c754c311e72c5fc381e221304aefe9d24019399109d6e` |
+| companies TTL | `8b18b25483b074a8b307fcc31cc7fdf2df473f523a7b073848daff90b2dfc90f` |
+| MCP 完整 Schema，JSON 键排序 | `80c52640bf96eba1a2665f9bef01ed6e91fa9ee660b659a0bc51b6cd1c5b03f9` |
+| 扩展上下文 UTF-8 | `7c939aed81c1a7d32441a91a2409c2f752af57d332b45da1c7a9e75fe238fa43` |
+
+**验证边界。** 通过真实 Uvicorn、MCP SDK 和工具处理器，使用测试签名令牌、模拟 JWKS、身份绑定与 Cedar 决策。临时 SQLite 保存控制记录。沿用发现实现对回环 URL 的格式校验，候选仍保留已关闭的端点元数据，查询传输替换为进程内读取。Tier 2 直接执行 `NLtoSQLStrategy.resolve` 至 `SQLGenerator._generate_sql` 入参，固定嵌入和检索，在模型调用前停止。完整 MCP query、真实召回、SDM 执行和生产授权未验证。后续产品化需处理无端点的版本读取、快照校验与绑定、授权裁剪、失效拒绝和并发换版。
