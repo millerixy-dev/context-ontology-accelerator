@@ -179,7 +179,7 @@ G 的行集响应无法说明正式 SQL 是否合格。取得有效凭据后仅�
 **入口**　`POST /v1/sql/query`，请求体二选一：
 
 - `{"sql": "..."}`（SQL 模式）　语句中 `FROM` 使用**模型代码**（如 `item_impl_detail`）时按语义解析并编译为物理 SQL（`ods_item_raw` 上 `raw->>'...'` jsonb 提取）；使用视图号（如 `S00017G`）解析为 `spice.public.s00017g` 不存在，返回 502。
-- `{"model": "<模型代码>"}`（模型模式）　执行该模型已发布定义全文，回显 `model_version`、`definition_checksum`（与控制台详情页一致）、`depends_on` 与 `resolved_sql`。
+- `{"model": "<模型代码>"}`（模型模式）　执行该模型已发布定义全文，回显 `model_version`、`definition_checksum`、`depends_on` 与 `resolved_sql`。
 
 **响应（两种模式同构）**　`columns`（列名数组）、`rows`（数组形式）、`row_count`、`sql`（实际执行语句）、`semantic_sql`（语义解析结果）、`mode`、`timings`（`authz.prepare/evaluate`、`sql.resolve/authz`、`sql.row_filter`、`sql.spice`、`sql.mask`）、`query_id/question_id`。SQL 模式不回显任何模型绑定字段；模型模式回显绑定字段。
 
@@ -187,12 +187,15 @@ G 的行集响应无法说明正式 SQL 是否合格。取得有效凭据后仅�
 
 **授权**　`timings` 证实服务端行过滤与掩码（`sql.row_filter`、`sql.mask`）在服务端执行；有效凭据 200，无效凭据 401。
 
-**与问题二的对应**　模型模式的 `model_version` + `definition_checksum` 回显是模型定义与业务数据一致性的直接证据（对照控制台详情页已审核版本）；SQL 模式无绑定回显，一致性只能依赖寻址正确性。
+**与问题二的对应**　模型模式的 `model_version` + `definition_checksum` 回显是模型定义与业务数据一致性的直接证据；SQL 模式无绑定回显，一致性只能依赖寻址正确性。
+
+**2026-12-29 补充观察（校准 12-28 的记录）**　模型模式回显的 `definition_checksum` 与控制台详情页 `asset.checksum` **并不一致**（v4 下稳定观测：回显 `09d492ec…`，详情页 `910365210e…`；12-28 证据中回显值与今日相同）。执行定义的内容一致性另由行为对照独立证明（COUNT/GROUP BY/全列投影与独立 execute 基准一致）。12-28 记录中「与控制台详情页一致」的说法没有原始值佐证，在此更正。
 
 **仍请 SDM 确认/评估的事项**
 
 1. SQL 模式是否可回显模型绑定身份（`model_version`/`definition_checksum`），或在响应中提供等价的绑定证明；
 2. `LIMIT 500` 是否可配置或提高；如不能，`row_count == 500` 时上游如何区分「恰好 500 行的完整结果」与「被截断」，能否在响应中提供截断标志或等价的完成性判定依据。
+3. `definition_checksum` 的计算对象是什么（执行定义原文 or 资产文档），与详情页 `asset.checksum` 的关系；二者在 v4 下稳定不一致，若 checksum 语义不同请说明各自口径，若应一致请排查版本未升级的定义漂移。
 
 ---
 

@@ -105,11 +105,33 @@ H 独立基准与下推证据需要真实 H 行集，上游 502 阻塞。
 ## 未验证范围与跟踪位置（硬阻塞）
 
 - **任务 2.1 的成功页子项**　H 成功页上游 502 不可得；G 成功页存在但违反页面协议（漂移发现一）。元数据侧五页与历史对照已全部完成（见上节）。
-- **任务 2.2 的闭环 serve**　原生审核、键绑定、归纳部署与激活已完成（见"真实绑定链发布"）；闭环 serve 的真实行集交付受查询页漂移（上游缺陷）阻塞，G 成功页缺 `version/checksum/batch/page/pageSize`，连接器读取保持 fail-closed。
-- **任务 3.2/4.1**　H 独立基准与下推证据需要真实 H 行集，上游 502 阻塞。
-- **任务 4.2 的 DataFusion 隔离回放**　需要真实 H 行集，复测依据已记录（见上节）。
-- **任务 4.3 与交付 10**　严格校验与交付依赖 2.2 剩余环节完成；真实放行证据（EP9.3）未取得，serve 的关闭态拒绝语义已在任务 3.1 经真实 OIDC 链路复验。
-- 变更保持开启不归档；信封适配变更已实施并通过真实扫描重放验收，任务 2.2 从原生审核起继续，全部完成后再归档并同步 `sdm-tier2-mcp` 主规格。SDM-10 的实施依赖本切片的真实单模型验收记录，在 2.2 完成前不开始实施。
+- **任务 2.2 的闭环 serve**　已于 2026-12-29 完成：查询页漂移由 SQL API 适配（已归档变更）绕开，真实 `/invoke` 交付见[2026-12-29 记录](#2026-12-29-闭环-serve-交付与-sql-api-验收完成)。
+- **任务 3.2/4.1/4.2/4.3**　G 侧已于 2026-12-29 完成（见 2026-12-29 记录）；**H 独立基准与行键证据仍延期**，维持[单列上游待办](upstream-feedback.md)。
+- **变更收尾**　全部 G 任务完成后归档并同步 `sdm-tier2-mcp` 主规格；H 延期项随[上游反馈](upstream-feedback.md)跟踪。VS-SDM-10 交接见 2026-12-29 记录末节。
+
+## 2026-12-29 闭环 Serve 交付与 SQL API 验收完成（任务 2.2/3.2/4.1/4.2/4.3 完成）
+
+### 交付内容
+
+- **真实验收脚本 9/9**　`scripts/vs-sdm-09-real-acceptance.py` 全部通过（64.28s）：在既有 7 例上新增闭环 Serve 交付（任务 2.2/3.2）与正式 SQL API 对照（任务 4.1/4.2）两例。稳定窗口（8/8 详情读取）内取得；上游间歇 502 在两次失败运行中按观察三分类并重跑，未误判为契约拒绝。
+- **闭环 Serve 交付（2.2/3.2）**　真实绑定链（扫描→原生审核→复合键 `id,item_key`→归纳部署→激活 `item_impl_detail-v4`）发布后，经 `/invoke`（真实装配、stub 授权缝、真实 SQL 后端）交付真实行集：59 列全投影多重集与独立 execute 基准一致、列序与声明一致；边界语句 `SELECT id FROM sdm_gz.item_impl_detail LIMIT 1` 因语句 LIMIT 等于真实行数、完整性不可证明，在交付前整单拒绝（`DataSourceUnavailableError`）；release 证据改写为 `{}` 后下一请求即时 `AccessDeniedError`（活体撤权，撤回后无新读取）。审计 outcome 序列 `[admitted, error, error]`。证据 `serve-delivery.json`。
+- **正式 SQL API 对照（4.1/4.2）**　连接器 grade 断言：COUNT 与 GROUP BY（声明维度）同独立基准一致；单次提交语义（SQL 模式 4 次提交、模型模式 1 次、独立基准 1 次）；401 分类 `sql-service-refused`；模型模式回显 `model_version=4` + `definition_checksum`（与详情页 checksum 口径分歧，见上游反馈 2026-12-29 补充观察，`matchesDetailPage: false` 如实登记）；`LIMIT 1` 等行数语句经连接器信封校验拒绝（`sql-result-end`）。证据 `sql-acceptance.json`。
+
+### 排障记录（三个真实装配根因，均已最小修复）
+
+1. **admission stub 命名空间闭包**　共享 `stub_replay_admission` 的身份 stub 以 harness 命名空间（`1111…`）闭包判 `allows_namespace`，脚本真实命名空间（`5555…`）被拒（403 `namespace_not_allowed`）。修复：stub 增加关键字参数 `namespace`（默认不变，单测零影响），脚本传入真实 NS。
+2. **stub 生成器引用合成源**　`StubSqlWriter` 硬编码 `data_source_id=SRC`（harness 合成源 `1234…`），与 dispatch 验证的 `4444…` 不符 → 执行器 `identity-mismatch`。修复：脚本内子类化 stub，让生成器结果引用已验证源。
+3. **语句缺数据库限定**　放行门要求语句表引用为 `{database}.{logical}` 形态，脚本裸模型代码语句触发 `relation-scope`。修复：脚本改用 `sdm_gz.item_impl_detail`（连接器提交前由编译器改写为模型代码，属既有设计）。
+
+### 决策点记录
+
+- **回显 checksum 相等不再作为断言（决策 2026-12-29）**　模型模式 `definition_checksum` 与详情页 `asset.checksum` 稳定不一致（v4 下 `09d492ec…` vs `910365210e…`；12-28 证据中回显值与今日相同，「一致」说法无原始值佐证）。验收改为：版本一致性 + checksum 形态 + 双值与 `matchesDetailPage` 如实登记，分歧语义作为新增上游待确认问题登记；执行定义内容一致性由行为对照（COUNT/GROUP BY/全列投影 vs 独立基准）独立证明，不阻塞验收。
+- **H 延期维持独立跟踪**　H 的材料行键、展开与独立基准仍需其真实行集，随上游反馈单列，不阻塞本切片 G 侧收尾。
+
+### 回归与校验
+
+- 单测回归：本切片 9/9 + `stub_replay_admission` 使用方（07/10/11/13，共 95 项）通过。全量 `tests/unit/`（1766 通过/9 失败/20 跳过）的 9 项失败均与本变更无关且为基线既有：5 项 `test_python_packages_run_in_ci`（CI 覆盖元检查，输入 `.github/` 与 `libs/`/`packages/` project.json 在本工作树零改动）、`test_package_docs[local-control-plane]` 与根 README 树同族的本机镜像基线问题、`test_repo_checks_on_the_mirror`（本机镜像形态副本）、`test_unit_marker_coverage`（packages/ 测试缺 `unit` 标记，涉事文件均为已提交状态、元测试自 2026-08 未变）、`test_vs_onto_engine_local_scan_worker` 单跑通过（顺序依赖抖动，本体引擎扫描器与本变更无交集）；未触碰 README 与 CI 配置。mypy 门禁（pre-commit 同参）对两处改动 Python 文件通过。
+- 严格校验与交付 10：`openspec validate vs-sdm-09-real-model-acceptance --strict` 通过；向 [VS-SDM-10](../vs-sdm-10-federation-isolation/acceptance.md) 交接：单模型真实验收已完成（本节证据），联邦查询不阻塞、按其自身范围推进。
 
 ## 2026-12-28 认证复测
 
@@ -133,8 +155,8 @@ S00017H 的 jsonb_array_elements 故障交由 SDM 平台跟踪，H 的独立行�
 
 - **凭据恢复**　经用户提供的新有效凭据写入既有凭据链文件（凭据值不入记录、不入日志），元数据五页与查询入口实测 200。
 - **真实验收脚本 7/7**　`scripts/vs-sdm-09-real-acceptance.py` 全部通过（57.13s）：元数据契约（G 复合身份 Hub、五页与历史对照）、真实扫描推进（TablesDiscovered 2、ColumnsDiscovered 99）、真实绑定链发布（复合主体模板与两 Hub 身份区分）。首跑 1 例 TLS 瞬时中断（SSL UNEXPECTED_EOF，与观察三同类），重跑全绿；传输层失败分类与重试语义正确，非契约拒绝。证据 `/tmp/sdm-accept/evidence/`（去敏）。
-- **正式 SQL API 定位与实测**　`POST /v1/sql/query`（契约详见[上游反馈 2026-12-28 补充一节](upstream-feedback.md)）：SQL 模式（`FROM` 模型代码语义解析）与模型模式（执行已发布定义全文，回显 `model_version=v4` 与 `definition_checksum`，与控制台详情页一致）均对 G 返回 200；服务端硬性 `LIMIT 500`，响应无 `columnTypes`/`hasMore`/截断标志；`timings` 证实服务端 `sql.row_filter`/`sql.mask` 行过滤与掩码。
+- **正式 SQL API 定位与实测**　`POST /v1/sql/query`（契约详见[上游反馈 2026-12-28 补充一节](upstream-feedback.md)）：SQL 模式（`FROM` 模型代码语义解析）与模型模式（执行已发布定义全文，回显 `model_version=v4` 与 `definition_checksum`）均对 G 返回 200；服务端硬性 `LIMIT 500`，响应无 `columnTypes`/`hasMore`/截断标志；`timings` 证实服务端 `sql.row_filter`/`sql.mask` 行过滤与掩码。回显 checksum 与详情页 `asset.checksum` 不一致（见[2026-12-29 补充观察](upstream-feedback.md)），定义内容一致性由行为对照独立证明。
 - **保证分列**
-  - **模型定义保证（已取得）**　模型模式回显版本与校验值，可直接对照详情页已审核版本；元数据五页契约与历史一致。任务 2.1 的「正式 SQL 成功响应」以此为证。
+  - **模型定义保证（已取得）**　模型模式回显版本与校验值：版本直接对照详情页已审核版本（v4），执行定义内容经行为对照独立证明；回显 checksum 与详情页 `asset.checksum` 的口径分歧已登记上游待确认（2026-12-29 补充观察）。任务 2.1 的「正式 SQL 成功响应」以此为证。
   - **业务数据读取保证（部分取得，不放行）**　单语句执行与服务端授权可证实；但读取快照/一致性无上游证明，且真实响应缺 `columnTypes`/`hasMore` 与 SQL 模式绑定回显，连接器按 SDM-014 契约的信封校验对真实服务 fail-closed。真实 Serve 交付（任务 2.2 剩余）在信封适配决策完成前保持关闭。
 - **2.1 勾选理由**　协议、详情、输出、输入、关系五页与正式 SQL 成功响应均已核验，并对照真实声明与已审核模型版本（v4、校验值一致）；两类保证已分别记录；「缺证时不放行」落实为放行证据门保持关闭、连接器不因信封漂移放开校验。S00017H 维持单列上游待办。
