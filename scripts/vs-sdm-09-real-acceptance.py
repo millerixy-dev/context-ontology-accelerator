@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""EP9.1 real-environment acceptance runner (VS-SDM-09 tasks 2.1/2.2 + the envelope adaptation's 3.2).
+"""EP9.1 real-environment acceptance runner (VS-SDM-09 tasks 2.1/2.2/3.2/4.1/4.2 + the envelope adaptation's 3.2).
 
 Drives the REAL SDM service (bjdev2) through the real metadata adapter, the
 dedicated scan worker and the connector's own contract gates — with moto
@@ -14,6 +14,12 @@ shape, so the real discovery passes the identity gate, the scan completes and
 the assets reach the catalog for steward review. The raw wire shape stays
 reproducible here via ``fetch_raw`` for the drift-comparison evidence.
 
+State after the SQL API adaptation (vs-sdm-sql-api-adaptation): the connector's
+pushdown path speaks the real ``POST /v1/sql/query`` contract, so the
+closed-loop Serve delivery (task 2.2), the aggregation comparisons (3.2/4.1)
+and the boundary/auth refusals (4.2) run against the real service in
+``TestRealServeDelivery`` / ``TestRealSqlApiContract``.
+
 Run:  uv run pytest scripts/vs-sdm-09-real-acceptance.py -v -p no:cacheprovider
 (with valid credentials in ~/.config/coa/regression/sdm/credentials.env; every
 evidence file it writes stays desensitized)
@@ -24,8 +30,10 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 # The discovery pipeline bakes table names from the environment at import
@@ -641,6 +649,92 @@ def _approve_table(stack: Any, source_id: str, table_id: str) -> dict[str, Any]:
     return json.loads(response["body"])
 
 
+def _publish_real_binding_chain(stack: Any, tmp_path: Path) -> SimpleNamespace:
+    """Scan → independent key evidence → native review → publish, over the real catalog.
+
+    The shared front half of the real binding chain (VS-SDM-09 task 2.2): both
+    the subject-template test and the closed-loop Serve delivery replay these
+    steps against the same real scanned catalog. The only real-service reads
+    are the scan, the key-evidence read and the review/publish writes; real
+    business rows stay in-process.
+    """
+    from sdm_connector.binding_evidence import AUTHORIZED_RESULT_SCAN, verify_keys
+    from sdm_connector.binding_manifest import BindingManifest
+    from sdm_connector.binding_workflow import BindingWorkflow, NativeSources
+    from sdm_connector.version_manifest import VersionManifest
+
+    assert stack.worker.poll_and_dispatch() is True
+    job = stack.resource.Table("vs-sdm09-scan-jobs").get_item(
+        Key={"PK": f"SRC#{BINDING_SRC}", "SK": "SCANJOB#real-01"}
+    )["Item"]
+    assert job["status"] == "COMPLETED", job
+
+    manifest_path = os.environ["SDM_VERSION_MANIFEST"]
+    manifest = VersionManifest(manifest_path)
+    entry = manifest.entry(NS, BINDING_SRC, G_CODE)
+    assert entry is not None
+    assert entry["hubField"] == "id,item_key"
+    assert entry["foreignKeys"] == []
+    visible_columns = [column["name"] for column in entry["columns"]]
+
+    rows, read_meta = fetch_real_rows(G_VIEW)
+    evidence = verify_keys(
+        ("id", "item_key"),
+        rows,
+        visible_columns=visible_columns,
+        hub_field=entry["hubField"],
+        model_version=entry["publishedVersion"],
+        granularity=str(entry.get("granularity") or ""),
+        evidence_source=AUTHORIZED_RESULT_SCAN,
+    )
+    assert evidence.accepted, evidence.reasons
+
+    workflow = BindingWorkflow(NativeSources(stack.sources_handler.handler))
+    workflow.stage_composite_key(namespace_id=NS, source_id=BINDING_SRC, table_id=G_TABLE_ID, evidence=evidence)
+    _approve_table(stack, BINDING_SRC, G_TABLE_ID)
+    _approve_table(stack, BINDING_SRC, H_TABLE_ID)
+    source = stack.resource.Table(SOURCES_TABLE_NAME).get_item(Key={"PK": f"NS#{NS}", "SK": f"SRC#{BINDING_SRC}"})[
+        "Item"
+    ]
+    assert source["tablesApproved"] == 2
+
+    domain = harness.AcceptanceDomain(tmp_path / "acceptance")
+    domain.seed_active_release("baseline", SEED_TURTLE)
+    binding_manifest_path = tmp_path / "binding-manifest.json"
+    binding_manifest = BindingManifest(binding_manifest_path)
+    candidate = workflow.publish_candidate(
+        namespace_id=NS,
+        source_id=BINDING_SRC,
+        code=G_CODE,
+        table_name=G_CODE,
+        evidence=evidence,
+        rows=rows,
+        ontology_prefix=harness.ONTOLOGY_PREFIX,
+        catalog_reader=harness.ApprovedCatalogReader(stack),
+        inducer=harness.InProcessInducer(),
+        deployer=domain,
+        manifest=binding_manifest,
+        snapshot=_discovery_snapshot(manifest_path, G_CODE),
+    )
+    recorded = binding_manifest.candidate(NS, BINDING_SRC, G_CODE)
+    assert recorded is not None
+    assert recorded["foreignKeys"] == []
+    assert recorded["primaryKey"] == ["id", "item_key"]
+    return SimpleNamespace(
+        entry=entry,
+        visible_columns=visible_columns,
+        evidence=evidence,
+        rows=rows,
+        read_meta=read_meta,
+        candidate=candidate,
+        binding_manifest_path=binding_manifest_path,
+        domain=domain,
+        manifest_path=manifest_path,
+        job=job,
+        tables_approved=source["tablesApproved"],
+    )
+
+
 class TestRealScanAndBinding:
     """任务 2.2 — the dedicated scan against the real service through the adapter."""
 
@@ -721,79 +815,26 @@ class TestRealScanAndBinding:
         chain over the real scanned catalog.
 
         The real scan leaves both hub models pending review. The steward flow
-        then runs for real: the composite hub candidate (id, item_key) is
-        verified against an independent authorized read of the model's complete
-        result, staged through the native key editor, both tables approved
-        through the native review route, and the publish chain induces, deploys
-        and ACTIVATES the candidate. The two hub materials mint subjects by
-        different identity declarations — the staged composite key drives the
-        published template, the second hub (no key evidence of its own) keeps
-        the declared single-field template — and zero foreign keys are
-        fabricated anywhere. Values of real business rows stay in-process; the
-        evidence records counts, column names and template shapes only.
+        then runs for real (the shared chain in
+        :func:`_publish_real_binding_chain`): the composite hub candidate
+        (id, item_key) is verified against an independent authorized read of
+        the model's complete result, staged through the native key editor, both
+        tables approved through the native review route, and the publish chain
+        induces, deploys and ACTIVATES the candidate. The two hub materials
+        mint subjects by different identity declarations — the staged composite
+        key drives the published template, the second hub (no key evidence of
+        its own) keeps the declared single-field template — and zero foreign
+        keys are fabricated anywhere. Values of real business rows stay
+        in-process; the evidence records counts, column names and template
+        shapes only.
         """
         from rdflib import Graph
 
         from coa_common import sql_ident
         from sdm_connector.binding_candidate import extract_subject_template, mint_subjects
-        from sdm_connector.binding_evidence import AUTHORIZED_RESULT_SCAN, verify_keys
-        from sdm_connector.binding_manifest import BindingManifest
-        from sdm_connector.binding_workflow import BindingWorkflow, NativeSources
-        from sdm_connector.version_manifest import VersionManifest
 
-        stack = real_binding_stack
-        assert stack.worker.poll_and_dispatch() is True
-        job = stack.resource.Table("vs-sdm09-scan-jobs").get_item(
-            Key={"PK": f"SRC#{BINDING_SRC}", "SK": "SCANJOB#real-01"}
-        )["Item"]
-        assert job["status"] == "COMPLETED", job
-
-        manifest_path = os.environ["SDM_VERSION_MANIFEST"]
-        manifest = VersionManifest(manifest_path)
-        entry = manifest.entry(NS, BINDING_SRC, G_CODE)
-        assert entry is not None
-        assert entry["hubField"] == "id,item_key"
-        assert entry["foreignKeys"] == []
-        visible_columns = [column["name"] for column in entry["columns"]]
-
-        rows, read_meta = fetch_real_rows(G_VIEW)
-        evidence = verify_keys(
-            ("id", "item_key"),
-            rows,
-            visible_columns=visible_columns,
-            hub_field=entry["hubField"],
-            model_version=entry["publishedVersion"],
-            granularity=str(entry.get("granularity") or ""),
-            evidence_source=AUTHORIZED_RESULT_SCAN,
-        )
-        assert evidence.accepted, evidence.reasons
-
-        workflow = BindingWorkflow(NativeSources(stack.sources_handler.handler))
-        workflow.stage_composite_key(namespace_id=NS, source_id=BINDING_SRC, table_id=G_TABLE_ID, evidence=evidence)
-        _approve_table(stack, BINDING_SRC, G_TABLE_ID)
-        _approve_table(stack, BINDING_SRC, H_TABLE_ID)
-        source = stack.resource.Table(SOURCES_TABLE_NAME).get_item(Key={"PK": f"NS#{NS}", "SK": f"SRC#{BINDING_SRC}"})[
-            "Item"
-        ]
-        assert source["tablesApproved"] == 2
-
-        domain = harness.AcceptanceDomain(tmp_path / "acceptance")
-        domain.seed_active_release("baseline", SEED_TURTLE)
-        binding_manifest = BindingManifest(tmp_path / "binding-manifest.json")
-        candidate = workflow.publish_candidate(
-            namespace_id=NS,
-            source_id=BINDING_SRC,
-            code=G_CODE,
-            table_name=G_CODE,
-            evidence=evidence,
-            rows=rows,
-            ontology_prefix=harness.ONTOLOGY_PREFIX,
-            catalog_reader=harness.ApprovedCatalogReader(stack),
-            inducer=harness.InProcessInducer(),
-            deployer=domain,
-            manifest=binding_manifest,
-            snapshot=_discovery_snapshot(manifest_path, G_CODE),
-        )
+        chain = _publish_real_binding_chain(real_binding_stack, tmp_path)
+        evidence, rows, candidate, domain = chain.evidence, chain.rows, chain.candidate, chain.domain
 
         r2rml_turtle = domain.artifacts.read_revision_file(
             harness.ACCEPTANCE_DOMAIN, G_CODE, "v1", "r2rml-mappings.ttl"
@@ -811,11 +852,6 @@ class TestRealScanAndBinding:
         assert composite_template != hub_only_template
         subjects = mint_subjects(composite_template, rows)
         assert len(set(subjects)) == evidence.distinct_keys
-
-        recorded = binding_manifest.candidate(NS, BINDING_SRC, G_CODE)
-        assert recorded is not None
-        assert recorded["foreignKeys"] == []
-        assert recorded["primaryKey"] == ["id", "item_key"]
         assert candidate.foreign_keys == ()
 
         domain.activate(candidate.release, expected_seq=1)
@@ -828,19 +864,19 @@ class TestRealScanAndBinding:
             {
                 "sourceId": BINDING_SRC,
                 "models": list(MODELS),
-                "scanJobStatus": job["status"],
+                "scanJobStatus": chain.job["status"],
                 "approvedTables": [
                     {"tableId": table_id, "decision": "APPROVED"} for table_id in (G_TABLE_ID, H_TABLE_ID)
                 ],
-                "tablesApproved": source["tablesApproved"],
+                "tablesApproved": chain.tables_approved,
                 "keyEvidence": {
                     "candidateColumns": list(evidence.candidate_columns),
-                    "evidenceSource": AUTHORIZED_RESULT_SCAN,
+                    "evidenceSource": "authorized-result-scan",
                     "rowCount": evidence.row_count,
                     "distinctKeys": evidence.distinct_keys,
                     "hubField": evidence.hub_field,
                     "modelVersion": evidence.model_version,
-                    "completeResultRead": read_meta["complete"],
+                    "completeResultRead": chain.read_meta["complete"],
                 },
                 "subjectTemplates": {
                     "item_impl_detail": composite_template,
@@ -856,5 +892,371 @@ class TestRealScanAndBinding:
                 "artifactRevision": "v1",
                 "secondHubNote": "item_material_requirement stays on its declared single-field subject; "
                 "its own key evidence still requires a real result read (success-page 502)",
+            },
+        )
+
+
+def _normalized_multiset(rows: list[dict[str, Any]]) -> list[str]:
+    """One stable key per row so delivered and baseline multisets compare."""
+    return sorted(json.dumps(row, sort_keys=True, default=str) for row in rows)
+
+
+class TestRealServeDelivery:
+    """任务 2.2 剩余 + 3.2/4.2 — the closed-loop real Serve delivery."""
+
+    async def test_the_closed_loop_serve_delivers_the_real_model_and_refuses_the_unprovable_boundary(
+        self, real_binding_stack: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The real delivery over the adapted pushdown, then the boundary refusal.
+
+        The serve runtime assembles over the REAL trust chain (real endpoint,
+        real version manifest, real binding candidate); the readiness record is
+        published by the real ActivationCoordinator over that chain — the native
+        federation branch is stubbed onto the local backing store exactly as
+        task 3.1 established — and the release evidence derives from the
+        readiness fingerprint with the real evidence source (EP9.3). A pinned
+        full-projection statement is delivered through the adapted pushdown and
+        must multiset-match the independent authorized baseline read (task 3.2);
+        re-pinning the statement to a LIMIT exactly equal to the row count
+        refuses before delivery (the fail-closed boundary on the real response).
+        """
+        import asyncio
+        import httpx
+
+        from sdm_connector.readiness import (
+            READY_FLAG_FIELD,
+            ActivationCoordinator,
+            BindingManifest,
+            ConnectorRegistry,
+            ReadinessRecordStore,
+            VersionManifest,
+        )
+        from sdm_connector.release_evidence import REAL_EVIDENCE_SOURCE
+        from sdm_connector.sql_serve import build_parser, build_sql_serve_runtime
+        from vs_sdm_05_harness import (
+            SCOPE_POLICY_REF,
+            SCOPE_VALID_UNTIL,
+            SERVE_ORIGIN,
+            SERVE_PORT,
+            TEST_TOKEN_VALUE,
+            StubSqlWriter,
+        )
+        from vs_sdm_07_harness import REPLAY_SUBJECT, stub_replay_admission
+
+        stack = real_binding_stack
+        chain = _publish_real_binding_chain(stack, tmp_path)
+        baseline_rows, baseline_meta = fetch_real_rows(G_VIEW)
+
+        class _RealSourceStubSqlWriter(StubSqlWriter):
+            """The shared stub with the generator result citing the verified source."""
+
+            def _result(self) -> Any:
+                result = super()._result()
+                result.data_source_id = BINDING_SRC
+                return result
+
+        def read_source_row(namespace_id: str, source_id: str) -> dict[str, Any] | None:
+            return (
+                stack.resource.Table(SOURCES_TABLE_NAME)
+                .get_item(Key={"PK": f"NS#{namespace_id}", "SK": f"SRC#{source_id}"})
+                .get("Item")
+            )
+
+        def run_federation_branch(namespace_id: str, source_id: str, datasource_id: str) -> dict[str, Any]:
+            stack.resource.Table(SOURCES_TABLE_NAME).update_item(
+                Key={"PK": f"NS#{namespace_id}", "SK": f"SRC#{source_id}"},
+                UpdateExpression="SET #flag = :ready",
+                ExpressionAttributeNames={"#flag": READY_FLAG_FIELD},
+                ExpressionAttributeValues={":ready": True},
+            )
+            return {READY_FLAG_FIELD: True}
+
+        coordinator = ActivationCoordinator(
+            registry=ConnectorRegistry.from_path(stack.registry_path),
+            version_manifest=VersionManifest(chain.manifest_path),
+            binding_manifest=BindingManifest(chain.binding_manifest_path),
+            readiness_store=ReadinessRecordStore(tmp_path / "readiness.json"),
+            sources_reader=read_source_row,
+            federation_runner=run_federation_branch,
+        )
+        record = coordinator.activate(NS, BINDING_SRC, G_CODE)
+        assert record["publishedVersion"] == chain.entry["publishedVersion"]
+        fingerprint = record["fingerprint"]
+
+        subject_store: dict[str, Any] = {
+            NS: {
+                G_CODE: {
+                    REPLAY_SUBJECT: {
+                        "readableColumns": list(chain.visible_columns),
+                        "rowPolicyRef": SCOPE_POLICY_REF,
+                        "source": "replay-subject-store",
+                        "authorizationVersion": "v1",
+                        "validUntil": SCOPE_VALID_UNTIL,
+                    }
+                }
+            }
+        }
+        credential_store: dict[str, Any] = {
+            NS: {
+                G_CODE: {
+                    "reachableColumns": list(chain.visible_columns),
+                    "rowPolicyRef": SCOPE_POLICY_REF,
+                    "source": "replay-credential-store",
+                    "credentialVersion": "v1",
+                    "validUntil": SCOPE_VALID_UNTIL,
+                }
+            }
+        }
+        subject_path = tmp_path / "subject-scope-store.json"
+        credential_path = tmp_path / "credential-scope-store.json"
+        subject_path.write_text(json.dumps(subject_store), encoding="utf-8")
+        credential_path.write_text(json.dumps(credential_store), encoding="utf-8")
+
+        release_entry = {
+            "publishedVersion": record["publishedVersion"],
+            "contractDigest": fingerprint["contractDigest"],
+            "release": fingerprint["release"],
+            "approvedColumns": list(fingerprint["approvedColumns"]),
+            "evidenceSource": REAL_EVIDENCE_SOURCE,
+            "recordedAt": record["recordedAt"],
+            "expiresAt": "2099-12-31",
+        }
+        release_evidence_path = tmp_path / "release-evidence.json"
+        release_evidence_path.write_text(json.dumps({f"{NS}/{BINDING_SRC}/{G_CODE}": release_entry}), encoding="utf-8")
+
+        config = {
+            "namespaceId": NS,
+            "sourceId": BINDING_SRC,
+            "modelCode": G_CODE,
+            "registryPath": str(stack.registry_path),
+            "versionManifestPath": str(chain.manifest_path),
+            "bindingManifestPath": str(chain.binding_manifest_path),
+            "readinessStorePath": str(tmp_path / "readiness.json"),
+            "subjectScopePath": str(subject_path),
+            "credentialScopePath": str(credential_path),
+            "releaseEvidencePath": str(release_evidence_path),
+            "snapshotBasis": str(chain.entry["publishedVersion"]),
+            "sqlQueryPath": "/v1/sql/query",
+            "federationModels": [],
+        }
+        config_path = tmp_path / "serve-config.json"
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        audit_jsonl = tmp_path / "audit.jsonl"
+
+        monkeypatch.setenv("SDM_SQL_LLM_FACTORY", "vs_sdm_07_stubs:sql_llm_client")
+        monkeypatch.setenv("SDM_SQL_VECTOR_FACTORY", "vs_sdm_07_stubs:sql_vector_client")
+        monkeypatch.setenv("SCL_DISABLE_CEDAR", "true")
+        monkeypatch.delenv("AWS_ENDPOINT_URL_DYNAMODB", raising=False)
+        monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
+
+        args = build_parser().parse_args(
+            ["--config", str(config_path), "--port", str(SERVE_PORT), "--audit-jsonl", str(audit_jsonl)]
+        )
+        stub_replay_admission(monkeypatch, namespace=NS)
+        app = build_sql_serve_runtime(args)
+
+        async def invoke(sql: str) -> dict[str, Any]:
+            app._deps.orchestrator._structured_query_tier._strategies[0]._sql_generator = _RealSourceStubSqlWriter(sql)
+            payload = {
+                "query": "按事项实施明细列出全部已核准字段",
+                "namespace": NS,
+                "options": {"strategy": "nl_to_sql", "tierOverride": 2, "mode": "standard"},
+            }
+            headers = {"host": f"127.0.0.1:{SERVE_PORT}", "authorization": f"Bearer {TEST_TOKEN_VALUE}"}
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url=SERVE_ORIGIN) as client:
+                response = await client.post("/invoke", json=payload, headers=headers)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        projection_sql = "SELECT " + ", ".join(chain.visible_columns) + " FROM " + G_TABLE_ID
+        delivery_started = time.monotonic()
+        body = await asyncio.wait_for(invoke(projection_sql), timeout=180)
+        delivery_elapsed = round(time.monotonic() - delivery_started, 3)
+        assert body.get("error") is None, body.get("error")
+        delivered = body["result"]["resultRows"]
+        assert len(delivered) == len(baseline_rows)
+        assert list(delivered[0]) == list(chain.visible_columns)
+        multiset_match = _normalized_multiset(delivered) == _normalized_multiset(baseline_rows)
+        assert multiset_match, "the delivered rows are not the independent baseline rows"
+
+        boundary_started = time.monotonic()
+        boundary_body = await asyncio.wait_for(invoke(f"SELECT id FROM {G_TABLE_ID} LIMIT 1"), timeout=180)
+        boundary_elapsed = round(time.monotonic() - boundary_started, 3)
+        assert boundary_body["error"] == "DataSourceUnavailableError"
+        assert "result" not in boundary_body
+
+        # Live withdrawal: rewriting the evidence file closes the gate on the
+        # next request — the EP9.2 semantics replayed on the REAL trust chain.
+        release_evidence_path.write_text("{}", encoding="utf-8")
+        withdrawal_body = await asyncio.wait_for(invoke(projection_sql), timeout=180)
+        assert withdrawal_body["error"] == "AccessDeniedError"
+        assert "result" not in withdrawal_body
+
+        audit_rows = [json.loads(line) for line in audit_jsonl.read_text(encoding="utf-8").splitlines()]
+        outcomes = [record["outcome"] for record in audit_rows]
+        assert "admitted" in outcomes
+        error_records = [record for record in audit_rows if record.get("outcome") == "error"]
+        withdrawal_stage = error_records[-1]["stage"] if error_records else ""
+        assert all(record.get("requestId") for record in audit_rows)
+
+        declared_types = {
+            column["name"]: column["dataType"]
+            for column in chain.entry["columns"]
+            if column["name"] in chain.visible_columns
+        }
+
+        def null_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
+            return {column: sum(1 for row in rows if row.get(column) is None) for column in chain.visible_columns}
+
+        write_evidence(
+            "serve-delivery.json",
+            {
+                "viewId": G_VIEW,
+                "model": G_CODE,
+                "sourceId": BINDING_SRC,
+                "sqlPath": config["sqlQueryPath"],
+                "deliveredRowCount": len(delivered),
+                "baselineRowCount": len(baseline_rows),
+                "baselineComplete": baseline_meta["complete"],
+                "columnCount": len(chain.visible_columns),
+                "multisetMatch": multiset_match,
+                "deliveredNullCounts": null_counts(delivered),
+                "baselineNullCounts": null_counts(baseline_rows),
+                "declaredTypes": declared_types,
+                "deliveryElapsedSeconds": delivery_elapsed,
+                "boundaryElapsedSeconds": boundary_elapsed,
+                "release": release_entry["release"],
+                "publishedVersion": release_entry["publishedVersion"],
+                "contractDigest": release_entry["contractDigest"],
+                "evidenceSource": REAL_EVIDENCE_SOURCE,
+                "boundaryRefusal": {
+                    "statementShape": "SELECT id FROM <model> LIMIT 1",
+                    "error": boundary_body["error"],
+                    "note": "statement LIMIT equals the real row count; completeness cannot be proven, "
+                    "the whole query refuses before delivery",
+                },
+                "withdrawalRefusal": {
+                    "error": withdrawal_body["error"],
+                    "auditStage": withdrawal_stage,
+                    "note": "release evidence rewritten to {} closes the gate on the next request; "
+                    "no new read after withdrawal",
+                },
+                "auditOutcomes": outcomes,
+            },
+        )
+
+
+class TestRealSqlApiContract:
+    """任务 4.1/4.2 — the formal SQL API against the independent baseline."""
+
+    def test_aggregations_match_the_baseline_and_refusals_classify(self) -> None:
+        """COUNT/GROUP BY 对照独立基准；认证拒绝、绑定回显与 LIMIT 边界逐项核验。
+
+        The direct probes use the connector's own SQL client and envelope
+        verifier so the observed semantics are connector-grade. Group counts
+        and row totals stay the only numbers recorded; business values stay
+        in-process.
+        """
+        import urllib.request
+        from collections import Counter
+
+        from sdm_connector.query_executor import SdmExecutionFailed
+        from sdm_connector.sql_pushdown import SdmSqlClient, _verified_envelope
+
+        class _FixedCredential:
+            kind = "bearer"
+
+            def __init__(self, value: str) -> None:
+                self._value = value
+
+            def resolve(self) -> str:
+                return self._value
+
+        endpoint, bearer = load_query_credentials()
+        client = SdmSqlClient(endpoint, "/v1/sql/query", credential_provider=_FixedCredential(bearer))
+        baseline_rows, baseline_meta = fetch_real_rows(G_VIEW)
+        assert baseline_meta["complete"]
+
+        count_payload = client.submit("SELECT COUNT(*) AS row_total FROM item_impl_detail", timeout=60)
+        columns, _types, rows = _verified_envelope(
+            count_payload, plan_max_rows=5000, approved_types={}, statement_limit=None
+        )
+        assert columns == ["row_total"]
+        assert rows[0]["row_total"] == len(baseline_rows)
+
+        protocol = fetch_raw(G_VIEW, "api-protocol")["item"]
+        dimension = next(field["name"] for field in protocol["outputs"] if field.get("role") == "dimension")
+        group_payload = client.submit(
+            f"SELECT {dimension}, COUNT(*) AS row_total FROM item_impl_detail GROUP BY {dimension}", timeout=60
+        )
+        group_columns, _types, group_rows = _verified_envelope(
+            group_payload, plan_max_rows=5000, approved_types={}, statement_limit=None
+        )
+        assert group_columns == [dimension, "row_total"]
+        baseline_groups = Counter(str(row[dimension]) for row in baseline_rows)
+        delivered_groups = Counter({str(row[dimension]): row["row_total"] for row in group_rows})
+        assert delivered_groups == baseline_groups
+
+        limit_payload = client.submit("SELECT id FROM item_impl_detail LIMIT 1", timeout=60)
+        assert limit_payload["row_count"] == 1
+        boundary: dict[str, Any] = {}
+        try:
+            _verified_envelope(limit_payload, plan_max_rows=5000, approved_types={}, statement_limit=1)
+        except SdmExecutionFailed as exc:
+            boundary = {"reason": exc.reason}
+        assert boundary == {"reason": "sql-result-end"}
+
+        bad_client = SdmSqlClient(
+            endpoint, "/v1/sql/query", credential_provider=_FixedCredential("Bearer invalid-token-acceptance-probe")
+        )
+        auth: dict[str, Any] = {}
+        try:
+            bad_client.submit("SELECT id FROM item_impl_detail", timeout=60)
+        except SdmExecutionFailed as exc:
+            auth = {"reason": exc.reason}
+        assert auth == {"reason": "sql-service-refused"}
+
+        detail = fetch_raw(G_VIEW, "detail")["item"]
+        request = urllib.request.Request(
+            f"{endpoint.rstrip('/')}/v1/sql/query",
+            data=json.dumps({"model": G_CODE}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": bearer},
+            method="POST",
+        )
+        with urllib.request.build_opener().open(request, timeout=60) as response:
+            model_payload = json.loads(response.read().decode("utf-8"))
+        assert model_payload["model_version"] == detail["asset"]["version"]
+        definition_checksum = model_payload["definition_checksum"]
+        assert isinstance(definition_checksum, str) and len(definition_checksum) == 64
+        detail_checksum = detail["asset"]["checksum"]
+        if baseline_rows:
+            assert list(model_payload["columns"]) == list(baseline_rows[0])
+
+        write_evidence(
+            "sql-acceptance.json",
+            {
+                "model": G_CODE,
+                "sqlPath": "/v1/sql/query",
+                "baselineRowCount": len(baseline_rows),
+                "sqlModeSubmissionCount": 4,
+                "modelModeReadCount": 1,
+                "baselineCallCount": 1,
+                "countProjection": {"columns": columns, "matchesBaseline": rows[0]["row_total"] == len(baseline_rows)},
+                "groupBy": {
+                    "dimension": dimension,
+                    "columns": group_columns,
+                    "groupRowCount": len(group_rows),
+                    "matchesBaseline": delivered_groups == baseline_groups,
+                },
+                "boundaryRefusal": {"statementShape": "SELECT id FROM <model> LIMIT 1", "reason": boundary["reason"]},
+                "authRefusal": {"reason": auth["reason"]},
+                "modelModeEcho": {
+                    "modelVersion": model_payload["model_version"],
+                    "definitionChecksum": definition_checksum,
+                    "detailPageChecksum": detail_checksum,
+                    "matchesDetailPage": definition_checksum == detail_checksum,
+                    "columnCount": len(model_payload["columns"]),
+                },
             },
         )

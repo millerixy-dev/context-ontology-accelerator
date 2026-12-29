@@ -610,17 +610,21 @@ def stub_serve_admission(monkeypatch: Any) -> None:
     monkeypatch.setattr(sql_serve_module, "build_http_identity", build_identity)
 
 
-def stub_replay_admission(monkeypatch: Any) -> None:
+def stub_replay_admission(monkeypatch: Any, *, namespace: str | None = None) -> None:
     """Working admission stubs for /invoke replays through the real factory.
 
     The trusted identity seam returns a fixed allowed client and a namespace-
     bound subject; the Cedar seam allows the query action. Every other stage —
     dispatch readiness, live protocol checks, credential selection, paged
     reads, the engine — runs the real code paths over the recording origin.
+    An acceptance script replaying a namespace outside this harness pins it
+    with the ``namespace`` keyword.
     """
     from types import SimpleNamespace
 
     import sdm_connector.sql_serve as sql_serve_module
+
+    allowed_namespace = namespace if namespace is not None else NS
 
     class ReplayValidator:
         def __init__(self) -> None:
@@ -636,7 +640,7 @@ def stub_replay_admission(monkeypatch: Any) -> None:
         def resolve(self, token: Any) -> Any:
             return SimpleNamespace(
                 principal=SimpleNamespace(user_id=REPLAY_SUBJECT),
-                allows_namespace=lambda namespace: namespace == NS,
+                allows_namespace=lambda namespace: namespace == allowed_namespace,
             )
 
     class AllowCedar:
