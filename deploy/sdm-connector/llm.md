@@ -18,3 +18,7 @@ export SDM_SQL_TTL_MANIFEST=/etc/coa/ontology/release-v4.json
 | MiniMax | minimax-sql | max_completion_tokens | false |
 
 这些别名和参数组合用于协议测试。上线时按客户网关填写模型 ID 和允许字段。兼容模型只需改配置，其他协议实现 SQLWriterClient.converse 并导出无参工厂。切换或轮换前保存旧配置与密钥引用，排空请求，更新配置并重启 SQL Serve，核对授权主体的发现和明细查询。失败时恢复原工厂、密钥引用及配套检索配置并重启。禁止向生产服务装配验收模拟端。
+
+验收模拟端由 scripts/vs_ontology_011_mock.py 提供，参数为 --key-file、--evidence、--port。仅绑定 127.0.0.1，默认 18893。证据仅保存输入摘要、SQL 和条件标记。相同证据文件名将扩展名替换为 .mode 可注入 http401 或 illegal，删除该文件恢复正常。模拟器不具有推理能力。
+
+scripts/vs_ontology_011_compare.py 使用 --manifest 和 --evidence 运行 36 次上下文对照。SDM_API_KEYS_FILE 指向业务 AK/SK JSON 文件，模型客户端仍读取自己的 COA_LLM_CONFIG_FILE。此入口限于 010 的隔离单模型验收身份，独立视图凭据来自 ~/.config/coa/regression/sdm/credentials.env。

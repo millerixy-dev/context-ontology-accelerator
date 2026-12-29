@@ -52,9 +52,16 @@ def main() -> None:
             if self.path != "/v1/chat/completions" or self.headers.get("Authorization") != "Bearer " + key:
                 self.send_error(401)
                 return
+            mode_path = args.evidence.with_suffix(".mode")
+            mode = mode_path.read_text().strip() if mode_path.exists() else "normal"
+            if mode == "http401":
+                self.send_error(401)
+                return
             try:
                 data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 sql, semantic = answer(data["messages"])
+                if mode == "illegal":
+                    sql = "DELETE FROM sdm_gz.item_impl_detail"
                 with args.evidence.open("a") as f:
                     print(
                         json.dumps(
