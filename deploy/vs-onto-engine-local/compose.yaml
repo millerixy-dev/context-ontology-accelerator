@@ -3,6 +3,8 @@
 #
 # vs-ontology-engine-local-backend: self-hosted demonstration infrastructure.
 #
+# Default route B starts auxiliary services. Profile route-a enables one Fuseki
+# and its Neptune adapter for historical native graph-release regression.
 # One SeaweedFS (S3-compatible) and ONE Fuseki instance holding ONE persistent
 # TDB2 dataset ("coa") — no second slot, no slot pointer (design.md Decision 3).
 # Ports 3031-3034 and 18080 belong to earlier change rounds and are never
@@ -39,6 +41,7 @@ services:
     restart: unless-stopped
 
   fuseki:
+    profiles: ["route-a"]
     image: openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
     command: ["/jena-fuseki/fuseki-server", "--config=/etc/coa-fuseki/coa.ttl"]
     ports:
@@ -62,6 +65,7 @@ services:
     restart: unless-stopped
 
   neptune-adapter:
+    profiles: ["route-a"]
     image: python:3.12-slim
     command: ["python3", "-u", "/opt/coa/neptune_adapter.py"]
     ports:

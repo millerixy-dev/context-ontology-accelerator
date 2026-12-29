@@ -20,8 +20,11 @@
 
 name: coa-vs01
 
+# Route A regression only. These Fuseki slots are excluded from default Compose up.
+# Use the existing slot script or --profile route-a to activate them.
 services:
   fuseki-a:
+    profiles: ["route-a"]
     image: openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
     # Slot A is the online slot by default: read-only config, no write surface.
     # The image entrypoint ends with `exec "$@"`, so the launcher name must stay
@@ -63,6 +66,7 @@ services:
     restart: unless-stopped
 
   fuseki-b:
+    profiles: ["route-a"]
     image: openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
     # Slot B is the candidate slot. vs01-slots.sh flips this to coa-deploy.ttl while
     # a release is being loaded, then back to coa-online.ttl to seal it.

@@ -209,23 +209,30 @@ wait_postgres() {
 }
 
 cmd_up() {
-  local vector=""
-  if [ "${1:-}" = "--vector" ]; then
-    vector="--profile vector"
-  elif [ -n "${1:-}" ]; then
-    fail "usage: vs-onto-engine-local.sh up [--vector]"
+  local vector="" rdf=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --vector) vector="--profile vector" ;;
+      --rdf) rdf="--profile route-a" ;;
+      *) fail "usage: vs-onto-engine-local.sh up [--vector] [--rdf]" ;;
+    esac
+    shift
+  done
+  # Docker Compose requires profiles before the subcommand.
+  compose $vector $rdf up -d || fail "compose up failed"
+  if [ -n "$rdf" ]; then
+    render_shiro
+    seed_shiro
+    compose restart fuseki || fail "fuseki restart failed"
+    note "up: route A fuseki=127.0.0.1:$FUSEKI_PORT neptune-adapter=127.0.0.1:$ADAPTER_PORT"
+  else
+    # Reconcile a previously running route A stack without deleting either volume.
+    compose stop neptune-adapter fuseki || fail "cannot stop previous route A services"
+    note "up: route B (no Fuseki or Neptune adapter)"
   fi
-  render_shiro
-  # Docker Compose v5 requires --profile before the subcommand.
-  compose $vector up -d || fail "compose up failed"
-  sleep 2
-  seed_shiro
-  # Restart fuseki once so the seeded shiro.ini is read on boot.
-  compose restart fuseki || fail "fuseki restart failed"
   create_bucket
   wait_postgres
-  note "up: fuseki=127.0.0.1:$FUSEKI_PORT (dataset coa) seaweedfs-s3=127.0.0.1:$S3_PORT bucket=$S3_BUCKET"
-  note "up: neptune-adapter=127.0.0.1:$ADAPTER_PORT embed-server=127.0.0.1:$EMBED_PORT"
+  note "up: seaweedfs-s3=127.0.0.1:$S3_PORT bucket=$S3_BUCKET"
   note "up: jdbc-postgres=127.0.0.1:$PG_PORT db=pc_insurance"
 }
 
@@ -852,7 +859,7 @@ cmd_sources_ddb_cases() {
 }
 
 case "${1:-}" in
-  up) cmd_up "${2:-}" ;;
+  up) shift; cmd_up "$@" ;;
   down) cmd_down ;;
   native-vkg-cases) uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_native_vkg.py" "${@:2}" ;;
   status) cmd_status ;;

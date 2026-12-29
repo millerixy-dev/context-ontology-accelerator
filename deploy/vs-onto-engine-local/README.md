@@ -3,6 +3,12 @@
 本目录是已归档 `vs-ontology-engine-local-backend` 变更的独立自托管装配（OpenSpec tasks 3.1）：以 COA 0.4 原生发布与部署链为主干（基线 `9318d98a`，原生代码零改动），只在外围替换专属云服务。全部外围组件、实测缺口与证据清单见
 [外围操作盘点](../../docs/architecture/authorization/related/local-engine-backend/vs-ontology-engine-local-backend-inventory.md)。
 
+## 默认 Compose 启动（路线 B）
+
+从仓库根目录运行 `./scripts/vs-onto-engine-local.sh up`，默认启动对象存储、JDBC 测试库和既有辅助服务。Fuseki 与 Neptune 适配器属于 `route-a` profile，默认不启动。脚本会停止本项目此前运行的这两个服务，保留卷。需要历史原生图发布回归时使用 `./scripts/vs-onto-engine-local.sh up --rdf`。可同时使用 `--vector` 启动检索组件。
+
+路线 B 的 MCP 与 SQL Serve 是本机 Python 进程，依照 [TTL 读取说明](../sdm-connector/README.md#单模型-ttl-读取vs-ontology-010)和[LLM 装配说明](../sdm-connector/llm.md)启动，并指向同一 TTL 清单。Compose 只提供辅助基础设施，SQL Serve 通过 `SDM_SQL_LLM_FACTORY` 接入兼容模型，真实 SDM 查询仍使用外部 SDM API。
+
 ## 组件与端口
 
 | 组件 | 端口 | 形态 | 职责与原生契约 |
@@ -26,7 +32,7 @@
 
 ```bash
 # 0) 前置：Keycloak 与 ExtendDB 已由前序变更装配运行（8081 / 18080）
-./scripts/vs-onto-engine-local.sh up --vector   # SeaweedFS + Fuseki + 外围容器 + OpenSearch
+./scripts/vs-onto-engine-local.sh up --rdf --vector   # 历史图发布回归，含 Fuseki 与 OpenSearch
 ./scripts/vs-onto-engine-local.sh authz-seed    # 原生形授权表（ExtendDB）+ Keycloak fixture + GSI 读回校验
 ./scripts/vs-onto-engine-local.sh engine        # 终端 1：原生 Engine（:8001，前台）
 ./scripts/vs-onto-engine-local.sh entry         # 终端 2：ApiGatewayEventAdapter（:8337，前台）

@@ -2,6 +2,8 @@
 
 `openspec/changes/archive/2026-12-18-vs01-neo4j-model-discovery` 任务 1.3 的交付物：两个可轮替的部署槽位，加上可选的 Neo4j LPG 服务。
 
+默认路线 B 不启动本目录的 RDF 槽。它们属于 `route-a` profile，仅供 VS01 历史回归。运行旧槽脚本会显式启动指定服务并沿用原数据卷。当前的 TTL 查询链路见 [SDM 连接器说明](../sdm-connector/README.md#单模型-ttl-读取vs-ontology-010)。
+
 ## 快速开始
 
 ```bash

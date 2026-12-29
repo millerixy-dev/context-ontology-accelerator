@@ -18,8 +18,11 @@
 
 name: coa-vs-onto01
 
+# Route A regression only. These Fuseki slots are excluded from default Compose up.
+# Use the existing slot script or --profile route-a to activate them.
 services:
   fuseki-a:
+    profiles: ["route-a"]
     image: openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
     command: ["/jena-fuseki/fuseki-server", "--config=/etc/coa-fuseki/coa-online.ttl"]
     ports:
@@ -45,6 +48,7 @@ services:
     restart: unless-stopped
 
   fuseki-b:
+    profiles: ["route-a"]
     image: openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
     command: ["/jena-fuseki/fuseki-server", "--config=/etc/coa-fuseki/coa-online.ttl"]
     ports:
