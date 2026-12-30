@@ -57,7 +57,7 @@ from coa_common.domain_models import (
 from coa_sources.database.connectors.custom_connector import _compute_hash
 from coa_sources.database.connectors.filters import compile_filter, unmatched_regex_warning
 
-from sdm_connector.api_client import SdmApiClient, SdmContractError
+from sdm_connector.api_client import SdmApiClient, SdmContractError, SdmDomainMissing
 from sdm_connector.envelope import assemble_identity, assemble_query_declaration, assemble_relations_version
 from sdm_connector.version_manifest import VersionManifest
 
@@ -199,10 +199,14 @@ class SdmMetadataConnector:
         include_re = compile_filter(table_filter, "tableFilter")
         exclude_re = compile_filter(table_exclude_filter, "tableExcludeFilter")
 
-        # Scan-time recheck of the domain binding: a domain that vanished or
-        # became unreachable under the metadata credential must fail the scan
-        # before any enumeration, never read as an empty domain.
-        self._client.domain_detail(domain_code)
+        # Scan-time recheck of the domain binding: a domain that vanished from
+        # the ordinary registry face must fail the scan before any enumeration,
+        # never read as an empty domain.
+        if domain_code not in self._client.domain_codes():
+            raise SdmDomainMissing(
+                "domain-validate",
+                f"business domain '{domain_code}' is no longer registered under the domain options face",
+            )
 
         candidates = self._enumerate_domain(domain_code)
         selected = [

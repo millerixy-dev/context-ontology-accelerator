@@ -9,13 +9,13 @@ What is pinned, layer by layer:
   carry no pre-registered database/models/tables/published mapping, and the
   request's databaseName is shape-checked as the documented business-domain id
   instead of being compared to a registered database;
-* the binding guard validates the domain through the documented module-04 read
+* the binding guard validates the domain against the ordinary registry face
   under the metadata credential before a create or a domain-changing update
-  reaches the native handler — not accessible (404), unreachable, and
-  unresolved credentials each refuse with a stable reason;
+  reaches the native handler — not registered, unreachable, and unresolved
+  credentials each refuse with a stable reason;
 * the API client sends exactly the documented reads (``GET
-  /v1/console/domains/{id}``, ``GET /v1/console/views?domain_code=...``) and
-  confirms the domain record's identity;
+  /v1/console/domains/meta/options``, ``GET /v1/console/views?domain_code=...``)
+  and resolves the registered domain codes from the options items;
 * ``discover_domain_models`` re-checks the domain, pages through the domain's
   published models with the documented envelope semantics (Spring
   ``total_pages``, echo checks, exact page sizes), refuses incomplete pages,
@@ -73,7 +73,7 @@ from vs_sdm_02_harness import (  # noqa: E402
     FixtureServer,
 )
 
-from sdm_connector.api_client import SdmApiClient, SdmApiError, SdmContractError  # noqa: E402
+from sdm_connector.api_client import SdmApiClient, SdmApiError, SdmContractError, SdmDomainMissing  # noqa: E402
 from sdm_connector.credentials import CredentialResolutionError  # noqa: E402
 from sdm_connector.guard import BindingGuard  # noqa: E402
 from sdm_connector.local_connector import LocalCustomConnector  # noqa: E402
@@ -196,10 +196,12 @@ def _serve_views(server: QueryServer, pages: list[dict[str, Any]]) -> None:
     server.routes["/v1/console/views"] = route
 
 
-def _serve_domain(server: QueryServer, *, status: int = 200, body: dict[str, Any] | None = None) -> None:
-    server.routes[f"/v1/console/domains/{DOMAIN}"] = (
+def _serve_options(server: QueryServer, *, status: int = 200, body: dict[str, Any] | None = None) -> None:
+    server.routes["/v1/console/domains/meta/options"] = (
         status,
-        body if body is not None else {"item": {"id": DOMAIN, "title": "事项域", "certification": "active"}},
+        body
+        if body is not None
+        else {"items": [{"domain_code": DOMAIN, "title": "事项域", "certification": "active"}], "total": 1},
     )
 
 
@@ -238,7 +240,7 @@ def _offline_adapter(
 ) -> SdmMetadataConnector:
     """An adapter whose client serves the page list without any HTTP."""
     client = SdmApiClient("https://sdm.invalid", bearer="Bearer test-only")
-    client.domain_detail = lambda code: {"id": code}  # type: ignore[method-assign,assignment]
+    client.domain_codes = lambda: {DOMAIN}  # type: ignore[method-assign,assignment]
     client.published_views_page = lambda code, page, size: pages[page - 1]  # type: ignore[method-assign,assignment]
     return SdmMetadataConnector(
         client, VersionManifest(tmp_path / "manifest.json"), database=DOMAIN, discover_metrics=discover_metrics
@@ -410,12 +412,14 @@ def test_guard_create_requires_domain_id(tmp_path: Path) -> None:
     assert native.events == []
 
 
-def test_guard_create_refuses_inaccessible_domain(tmp_path: Path) -> None:
-    validator = RecordingValidator(SdmApiError("domain-validate", 404, "SDM rejected the request"))
+def test_guard_create_refuses_unregistered_domain(tmp_path: Path) -> None:
+    validator = RecordingValidator(
+        SdmDomainMissing("domain-validate", "business domain 'dom_x' is not registered under the domain options face")
+    )
     guard, native = _domain_guard(tmp_path, validator)
     response = guard.handle(_create_event(NS, _domain_create_body()), None)
     assert response["statusCode"] == 403
-    assert "does not exist or is not visible" in _error_body(response)
+    assert "does not exist or is not registered" in _error_body(response)
     assert validator.calls == [("sdm-domain", DOMAIN)]
     assert native.events == []
 
@@ -456,7 +460,7 @@ def test_guard_update_validates_only_a_changed_domain(tmp_path: Path) -> None:
 
 
 def test_guard_update_refuses_failing_domain_validation(tmp_path: Path) -> None:
-    validator = RecordingValidator(SdmApiError("domain-validate", 404, "SDM rejected the request"))
+    validator = RecordingValidator(SdmDomainMissing("domain-validate", "business domain 'dom_x' is not registered"))
     guard, native = _domain_guard(tmp_path, validator)
     config = {"customConnectorConfiguration": {"connectorFunctionArn": ARN, "databaseName": DOMAIN}}
     assert guard.handle(_update_event(NS, config), None)["statusCode"] == 403
@@ -477,29 +481,46 @@ def test_guard_update_refuses_invalid_domain_shape(tmp_path: Path) -> None:
 # -- api client: the documented domain reads -----------------------------------
 
 
-def test_domain_detail_reads_the_documented_endpoint(server: QueryServer) -> None:
-    _serve_domain(server)
+def test_domain_codes_read_the_documented_registry_face(server: QueryServer) -> None:
+    _serve_options(server)
     client = SdmApiClient(server.endpoint, bearer="Bearer meta-value")
-    item = client.domain_detail(DOMAIN)
-    assert item["id"] == DOMAIN
+    codes = client.domain_codes()
+    assert codes == {DOMAIN}
     (request,) = server.served_paths()
-    assert request["path"] == f"/v1/console/domains/{DOMAIN}"
+    assert request["path"] == "/v1/console/domains/meta/options"
     assert request["authorization"] == "Bearer meta-value"
 
 
-def test_domain_detail_refuses_identity_mismatch(server: QueryServer) -> None:
-    _serve_domain(server, body={"item": {"id": OTHER_DOMAIN, "title": "other"}})
+def test_domain_codes_skips_items_without_a_code(server: QueryServer) -> None:
+    _serve_options(
+        server,
+        body={
+            "items": [
+                {"domain_code": DOMAIN, "title": "事项域"},
+                {"domain_code": OTHER_DOMAIN, "title": "other"},
+                {"title": "no code"},
+                "not-an-object",
+            ],
+            "total": 4,
+        },
+    )
     client = SdmApiClient(server.endpoint, bearer="Bearer meta-value")
-    with pytest.raises(SdmContractError, match="does not match the requested domain"):
-        client.domain_detail(DOMAIN)
+    assert client.domain_codes() == {DOMAIN, OTHER_DOMAIN}
 
 
-def test_domain_detail_refuses_missing_domain(server: QueryServer) -> None:
-    _serve_domain(server, status=404, body={"message": "not found"})
+def test_domain_codes_refuses_a_broken_envelope(server: QueryServer) -> None:
+    _serve_options(server, body={"item": {}})
+    client = SdmApiClient(server.endpoint, bearer="Bearer meta-value")
+    with pytest.raises(SdmContractError, match="no items envelope"):
+        client.domain_codes()
+
+
+def test_domain_codes_refuses_http_failure(server: QueryServer) -> None:
+    _serve_options(server, status=401, body={"message": "unauthenticated"})
     client = SdmApiClient(server.endpoint, bearer="Bearer meta-value")
     with pytest.raises(SdmApiError) as excinfo:
-        client.domain_detail(DOMAIN)
-    assert excinfo.value.status == 404
+        client.domain_codes()
+    assert excinfo.value.status == 401
 
 
 def test_published_views_page_sends_the_documented_query(server: QueryServer) -> None:
@@ -517,7 +538,7 @@ def test_published_views_page_sends_the_documented_query(server: QueryServer) ->
 
 
 def test_domain_discovery_discovers_all_published_models(server: QueryServer, tmp_path: Path) -> None:
-    _serve_domain(server)
+    _serve_options(server)
     _serve_views(
         server,
         [_views_page([_views_item("vw-1", "item_impl_detail"), _views_item("vw-2", "item_material_requirement")], 2)],
@@ -529,7 +550,7 @@ def test_domain_discovery_discovers_all_published_models(server: QueryServer, tm
     assert all(t.database == DOMAIN for t in metadata.tables)
     assert all(t.data_source_id == f"DS#{SRC}" for t in metadata.tables)
     paths = server.served_paths()
-    assert paths[0]["path"] == f"/v1/console/domains/{DOMAIN}"  # domain recheck precedes enumeration
+    assert paths[0]["path"] == "/v1/console/domains/meta/options"  # domain recheck precedes enumeration
     assert all(t.name != OTHER_DOMAIN for t in metadata.tables)
     manifest = VersionManifest(tmp_path / "manifest.json")
     entry = manifest.entry(NS, SRC, "item_impl_detail")
@@ -540,7 +561,7 @@ def test_domain_discovery_discovers_all_published_models(server: QueryServer, tm
 
 
 def test_domain_discovery_applies_filters_before_model_reads(server: QueryServer, tmp_path: Path) -> None:
-    _serve_domain(server)
+    _serve_options(server)
     _serve_views(
         server,
         [
@@ -564,21 +585,29 @@ def test_domain_discovery_applies_filters_before_model_reads(server: QueryServer
 
 
 def test_domain_discovery_zero_matches_is_a_legal_empty_result(server: QueryServer, tmp_path: Path) -> None:
-    _serve_domain(server)
+    _serve_options(server)
     _serve_views(server, [_views_page([_views_item("vw-1", "item_impl_detail")], 1)])
     metadata = _discover_domain(_domain_adapter(server, tmp_path), table_exclude_filter="item_impl_detail")
     assert metadata.tables == []
 
 
 def test_domain_discovery_empty_domain_is_a_legal_empty_result(server: QueryServer, tmp_path: Path) -> None:
-    _serve_domain(server)
+    _serve_options(server)
     _serve_views(server, [_views_page([], 0)])
     metadata = _discover_domain(_domain_adapter(server, tmp_path))
     assert metadata.tables == []
 
 
+def test_domain_discovery_refuses_domain_absent_from_registry_face(tmp_path: Path) -> None:
+    """A domain that vanished from the options face fails the scan, never reads as empty."""
+    adapter = _offline_adapter(tmp_path, [_views_page([], 0)])
+    adapter._client.domain_codes = lambda: set()  # type: ignore[method-assign,assignment]
+    with pytest.raises(SdmDomainMissing, match="no longer registered"):
+        _discover_domain(adapter)
+
+
 def test_domain_discovery_refuses_table_drift_after_enumeration(server: QueryServer, tmp_path: Path) -> None:
-    _serve_domain(server)
+    _serve_options(server)
     _serve_views(server, [_views_page([_views_item("vw-1", "item_impl_detail")], 1)])
     _serve_model(server, "vw-1", "item_impl_detail", logical_table="renamed_table")
     with pytest.raises(SdmContractError, match="does not match the published code"):
@@ -587,7 +616,7 @@ def test_domain_discovery_refuses_table_drift_after_enumeration(server: QuerySer
 
 def test_domain_discovery_refuses_drift_when_view_id_equals_code(server: QueryServer, tmp_path: Path) -> None:
     """The 012 identity gate cannot see this drift (published code == view id), the 013 pin can."""
-    _serve_domain(server)
+    _serve_options(server)
     _serve_views(server, [_views_page([_views_item("vw-1", "vw-1")], 1)])
     _serve_model(server, "vw-1", "vw-1", logical_table="renamed_table")
     with pytest.raises(SdmContractError, match="does not match the enumerated model"):
@@ -595,7 +624,7 @@ def test_domain_discovery_refuses_drift_when_view_id_equals_code(server: QuerySe
 
 
 def test_domain_discovery_refuses_contract_code_drift(server: QueryServer, tmp_path: Path) -> None:
-    _serve_domain(server)
+    _serve_options(server)
     _serve_views(server, [_views_page([_views_item("vw-1", "item_impl_detail")], 1)])
     _serve_model(server, "vw-1", "vw-1")  # contract answers a different published code than the enumeration
     with pytest.raises(SdmContractError, match="does not match the enumerated model"):
@@ -681,7 +710,7 @@ def test_domain_views_rejects_duplicate_model_codes(tmp_path: Path) -> None:
 
 def test_domain_views_survives_a_multi_page_enumeration(server: QueryServer, tmp_path: Path) -> None:
     """101 models over two full pages: every page is read and identity is checked on each."""
-    _serve_domain(server)
+    _serve_options(server)
     _serve_views(
         server,
         [
@@ -791,7 +820,7 @@ def test_local_connector_discovers_the_domain_over_http(
     from coa_sources.database.connectors.athena_catalog import derive_catalog_name
 
     _put_domain_source(sources)
-    _serve_domain(server)
+    _serve_options(server)
     _serve_views(server, [_views_page([_views_item("vw-1", "item_impl_detail")], 1)])
     _serve_model(server, "vw-1", "item_impl_detail")
     connector = _domain_local_connector(monkeypatch, tmp_path, server.endpoint)
@@ -799,7 +828,7 @@ def test_local_connector_discovers_the_domain_over_http(
     assert [t.name for t in metadata.tables] == ["item_impl_detail"]
     assert all(t.database == DOMAIN for t in metadata.tables)
     paths = server.served_paths()
-    assert paths[0]["path"] == f"/v1/console/domains/{DOMAIN}"
+    assert paths[0]["path"] == "/v1/console/domains/meta/options"
 
 
 def test_local_connector_test_connection_reports_domain_mode(

@@ -42,7 +42,7 @@ from typing import Any
 from coa_common.response import api_response
 from coa_sources.database.connector_binding import unqualified_function_arn
 
-from sdm_connector.api_client import SdmApiClient, SdmApiError, SdmContractError
+from sdm_connector.api_client import SdmApiClient, SdmApiError, SdmContractError, SdmDomainMissing
 from sdm_connector.credentials import CredentialResolutionError, SdmCredentialResolver
 from sdm_connector.registry import ConnectorBinding, ConnectorRegistry, RegistryRefusal
 
@@ -57,9 +57,19 @@ _NON_SDM_CONFIG_MEMBERS = ("glueConfiguration", "jdbcConfiguration", "databricks
 
 
 def _default_domain_validator(binding: ConnectorBinding, domain_code: str) -> None:
-    """Validate the domain through the documented module-04 read, live."""
+    """Validate the domain through the ordinary registry face, live.
+
+    A binding may only target a business domain listed by
+    ``GET /v1/console/domains/meta/options`` — the plain registry face the
+    platform's own asset forms use. The scope-filtered management lists and
+    the per-domain detail read are deliberately not consulted.
+    """
     client = SdmApiClient(binding.endpoint, bearer=SdmCredentialResolver().bearer_for(binding.metadata_credential_ref))
-    client.domain_detail(domain_code)
+    if domain_code not in client.domain_codes():
+        raise SdmDomainMissing(
+            "domain-validate",
+            f"business domain '{domain_code}' is not registered under the domain options face",
+        )
 
 
 class BindingGuard:
@@ -73,8 +83,9 @@ class BindingGuard:
     ) -> None:
         """Bind the trusted registry, the wrapped native handler and the domain validator.
 
-        ``domain_validator`` defaults to a live ``GET /v1/console/domains/{id}``
-        read under the binding's metadata credential; tests inject a stub.
+        ``domain_validator`` defaults to a live ``GET
+        /v1/console/domains/meta/options`` registry read under the binding's
+        metadata credential; tests inject a stub.
         """
         self._registry = registry
         self._native = native_handler
@@ -191,23 +202,23 @@ class BindingGuard:
         return None
 
     def _validate_domain(self, binding: ConnectorBinding, domain_code: str) -> dict[str, Any] | None:
-        """Verify the business domain exists and is reachable, refusing otherwise.
+        """Verify the business domain is registered and reachable, refusing otherwise.
 
-        A documented ``404`` means the domain does not exist *or* is not
-        visible to the metadata credential — both refuse as not accessible,
-        because the credential cannot distinguish them and neither binding
-        may be persisted. Any other transport, HTTP or contract failure is a
-        reachability refusal: creation is blocked, not silently accepted.
+        The validator consults the ordinary registry face only: a domain
+        absent from it refuses as not accessible, since neither an unknown
+        nor an unregistered domain may back a binding. Any transport, HTTP
+        or contract failure is a reachability refusal: creation is blocked,
+        not silently accepted.
         """
         validator = self._domain_validator or _default_domain_validator
         try:
             validator(binding, domain_code)
+        except SdmDomainMissing:
+            return self._refuse(
+                "domain-not-accessible",
+                f"Business domain '{domain_code}' does not exist or is not registered under the domain options face.",
+            )
         except SdmApiError as exc:
-            if exc.status == 404:
-                return self._refuse(
-                    "domain-not-accessible",
-                    f"Business domain '{domain_code}' does not exist or is not visible to the metadata credential.",
-                )
             return self._refuse(
                 "domain-unreachable",
                 f"Business domain '{domain_code}' could not be validated: {exc.detail}",

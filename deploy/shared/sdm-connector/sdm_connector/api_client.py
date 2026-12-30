@@ -6,8 +6,8 @@
 Discovery reads five model endpoints — ``api-protocol``, ``detail``,
 ``outputs`` (exposed-only), ``inputs`` and ``relations`` — plus optional
 ``dag``, published metric catalog metadata, and — for the domain discovery
-mode (VS-ONTOLOGY-013) — the documented business-domain and view-list reads
-(``GET /v1/console/domains/{id}``, ``GET /v1/console/views?...``, the
+mode (VS-ONTOLOGY-013) — the documented domain-options and view-list reads
+(``GET /v1/console/domains/meta/options``, ``GET /v1/console/views?...``, the
 platform's module 04/08 contracts). No query endpoint exists here by construction: the client cannot
 address anything but the metadata paths below, so "zero business-row requests"
 holds structurally, not by caller discipline.
@@ -58,6 +58,10 @@ class SdmApiError(SdmContractError):
         """Carry the failing stage, the HTTP status and a client-safe detail."""
         super().__init__(stage, f"HTTP {status}: {detail}")
         self.status = status
+
+
+class SdmDomainMissing(SdmContractError):
+    """The requested business domain is absent from the ordinary registry face."""
 
 
 class _RejectRedirect(urllib.request.HTTPRedirectHandler):
@@ -300,26 +304,22 @@ class SdmApiClient:
             if key in item
         }
 
-    def domain_detail(self, domain_code: str) -> dict[str, Any]:
-        """The documented business-domain record for ``domain_code``, identity-confirmed.
+    def domain_codes(self) -> set[str]:
+        """The registered business-domain codes from the ordinary options face.
 
-        ``GET /v1/console/domains/{id}`` (platform module 04) answers ``200``
-        with the ``item`` envelope for an existing domain the credential may
-        see and ``404`` when it does not — the same status an unauthorized
-        domain carries, so both refuse as "not accessible". The record's
-        identity must echo the requested code; any other status or shape is a
-        contract/transport failure under the ``domain-validate`` stage.
+        ``GET /v1/console/domains/meta/options`` (platform module 04) is the
+        plain registry face the platform's own asset forms use for business
+        selection — not the scope-filtered management list, which a viewer
+        credential cannot enumerate. It answers ``{items, total}`` where each
+        item carries ``domain_code``; items without a code are skipped. Any
+        other status or shape is a contract/transport failure under the
+        ``domain-validate`` stage.
         """
-        payload = self.request(f"/v1/console/domains/{domain_code}", "domain-validate")
-        item = payload.get("item") if isinstance(payload, dict) else None
-        if not isinstance(item, dict):
-            raise SdmContractError("domain-validate", "domain response carries no item envelope")
-        if str(item.get("id", "")) != domain_code and str(item.get("domain_code", "")) != domain_code:
-            raise SdmContractError(
-                "domain-validate",
-                f"domain record identity {item.get('id')!r} does not match the requested domain {domain_code!r}",
-            )
-        return item
+        payload = self.request("/v1/console/domains/meta/options", "domain-validate")
+        items = payload.get("items") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            raise SdmContractError("domain-validate", "domain options response carries no items envelope")
+        return {str(item["domain_code"]) for item in items if isinstance(item, dict) and item.get("domain_code")}
 
     def published_views_page(self, domain_code: str, page: int, page_size: int) -> dict[str, Any]:
         """One page of the domain's published model summaries (platform module 08).

@@ -92,7 +92,7 @@ classDiagram
 
 契约来源为 `semantic-studio/docs`（`07-交付物/02-对外接口契约.md` 索引及模块 04 业务管理、模块 08 视图管理），不使用未公开接口或已弃用端点（`*/meta/domains`、`*/meta/domain-counts` 不再调用）：
 
-- **域验证**　`GET /v1/console/domains/{domain_code}`：200 返回 `{item: {id, domain_code, title, certification}}`；404 表示不存在或凭据不可见，两种情形均按"不可访问"拒绝。域身份即 `domain_code`，slug 形态 `^[a-z][a-z0-9_]{1,62}$`，可直接用作 SQL 标识符，无需另造逻辑库名映射。
+- **域验证**　`GET /v1/console/domains/meta/options`（模块 04 业务下拉选项，平台资产表单共用的普通注册面）：信封 `{items, total}`，逐项携带 `domain_code`；验证即目标域出现在该清单中，缺失按"不可访问"拒绝。作用域过滤的管理列表（`GET /v1/console/domains`）与逐域详情（`GET /v1/console/domains/{id}`）不参与验证——查看者凭据对前者得到空集、对后者得到 403，都无法表达存在性。域身份即 `domain_code`，slug 形态 `^[a-z][a-z0-9_]{1,62}$`，可直接用作 SQL 标识符，无需另造逻辑库名映射。
 - **域内枚举**　`GET /v1/console/views?domain_code=<域ID>&lifecycle_status=published&page=N&page_size=100`：信封 `{items, total, page, page_size, total_pages}`，`page_size` 钳制 1..100，`total_pages` 为 Spring 语义（空集为 0），默认排序跨页稳定。`ViewListItem` 提供 `id`（viewId）、`code`（功能键，为空回落 `name`）、`domain`、`lifecycle_status`。逐模型结构读取复用 012 控制台面六端点（viewId 寻址）。
 - **认证**　沿用控制台面元数据凭据 bearer（`SdmCredentialResolver.bearer_for(metadata_credential_ref)`）。域模式禁用 `publishedModelCodes` 外部面与预注册映射，注册表在该模式下拒绝这些字段。
 - **域 certification（draft/active/deprecated）不拦截**　创建与扫描只核验存在与可访问；授权由 Cedar 过滤与扫描期复核承担。

@@ -80,7 +80,7 @@
 ```
 
 - 动态模式不预注册 `database`、`models`、`tables` 或 `publishedModelCodes`，任一出现即启动拒绝；模型集合由域内枚举得到，无白名单兜底。
-- 用户在控制台 Database name 字段手填 SDM 业务域稳定 ID（小写 slug，如 `item_domain`）。创建时服务端用元数据凭据调用 `GET /v1/console/domains/{id}` 验证域存在且可访问后受理，扫描时再次复核；域不可见或不存在的 `404` 与接口失败均拒绝创建，不落库。API 契约见 `semantic-studio/docs` 模块 04（业务管理）与 08（视图管理）。
+- 用户在控制台 Database name 字段手填 SDM 业务域稳定 ID（小写 slug，如 `item_domain`）。创建时服务端用元数据凭据调用 `GET /v1/console/domains/meta/options`（业务下拉选项，普通注册面）验证域已登记后受理，扫描时再次复核；域未登记按"不可访问"拒绝，接口失败按不可达拒绝，均不落库。作用域过滤的管理列表与逐域详情不参与验证。API 契约见 `semantic-studio/docs` 模块 04（业务管理）与 08（视图管理）。
 - 扫描分页枚举 `GET /v1/console/views?domain_code=<域ID>&lifecycle_status=published`，核对分页完整性、域归属与重复身份；缺页、混域或接口失败保留上次目录并报扫描失败，不写成功空列表。发布 code 映射逻辑表名。
 - Advanced configuration 的 Table filter / Table exclude filter 按逻辑表名先包含后排除，作用于枚举结果；过滤不授予读取资格，零匹配为合法空目录。
 - 关闭动态模式：从注册表移除 `discoveryMode` 并恢复静态白名单后重启；既有动态来源按绑定校验失败处理，不会自动转为静态放行。
