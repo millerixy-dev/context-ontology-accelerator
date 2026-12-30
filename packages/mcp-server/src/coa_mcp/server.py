@@ -99,6 +99,7 @@ config = MCPConfig()
 mcp = FastMCP(
     name="coa",
     host=config.mcp_host,
+    port=config.mcp_port,
     stateless_http=True,
 )
 
