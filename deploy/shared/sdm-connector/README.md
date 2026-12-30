@@ -1,15 +1,17 @@
 # VS-SDM-01 自托管 SDM 连接器登记（connector registry & namespace binding）
 
-`vs-sdm-01-connector-registry`（已归档）的部署物：独立源登记入口（`sdm_connector.entry`）+ Lambda/Athena 管理兼容端点。现行行为见主规格 [self-hosted-connector-registry](../../openspec/specs/self-hosted-connector-registry/spec.md)，设计与验收记录见归档目录 [design.md](../../openspec/changes/archive/2026-12-26-vs-sdm-01-connector-registry/design.md) / [acceptance.md](../../openspec/changes/archive/2026-12-26-vs-sdm-01-connector-registry/acceptance.md)，总体实施规划见 [COA 自托管 SDM 连接器](../../docs/architecture/coa-sdm-self-hosted-connector.md)。
+本目录是跨环境共用的 SDM 运行代码和配置契约。安装与运维入口见 [Mac 本机](../../macos/README.md)、[企业内部 K8s](../../enterprise-k8s/README.md)、[政务云](../../government-cloud/README.md)，按各环境的身份、存储和生命周期装配。
+
+`vs-sdm-01-connector-registry`（已归档）的部署物：独立源登记入口（`sdm_connector.entry`）+ Lambda/Athena 管理兼容端点。现行行为见主规格 [self-hosted-connector-registry](../../../openspec/specs/self-hosted-connector-registry/spec.md)，设计与验收记录见归档目录 [design.md](../../../openspec/changes/archive/2026-12-26-vs-sdm-01-connector-registry/design.md) / [acceptance.md](../../../openspec/changes/archive/2026-12-26-vs-sdm-01-connector-registry/acceptance.md)，总体实施规划见 [COA 自托管 SDM 连接器](../../../docs/architecture/coa-sdm-self-hosted-connector.md)。
 
 ## 组成
 
 | 进程 | 入口 | 端口 | 职责 |
 |---|---|---|---|
-| SDM 源登记入口 | `python -m sdm_connector.entry`（在 `deploy/sdm-connector/` 下） | `API_ENTRY_PORT`（默认 `8337`，与原装配入口错开时用 `API_ENTRY_HOST`/`API_ENTRY_PORT` 指定） | 只装配 `SdmSourceRoutes` 路由组：原生鉴权 → `BindingGuard` 受信绑定检查 → 原生 sources handler |
+| SDM 源登记入口 | `python -m sdm_connector.entry`（在 `deploy/shared/sdm-connector/` 下） | `API_ENTRY_PORT`（默认 `8337`，与原装配入口错开时用 `API_ENTRY_HOST`/`API_ENTRY_PORT` 指定） | 只装配 `SdmSourceRoutes` 路由组：原生鉴权 → `BindingGuard` 受信绑定检查 → 原生 sources handler |
 | 管理兼容端点 | 同一进程内 `SdmManagementEndpoint` | `SDM_MANAGEMENT_HOST:SDM_MANAGEMENT_PORT`（默认 `127.0.0.1:8343`） | 只服务 `ListTags` 与 `Get/Create/DeleteDataCatalog`，供原生 create/delete 流程的 SDK 客户端解析 |
 
-普通源（JDBC、Glue、文档等）不经此进程，继续走未修改的原装配入口 `deploy/vs-onto-engine-local/api_entry.py`。
+普通源（JDBC、Glue、文档等）不经此进程，继续走未修改的原装配入口 `deploy/macos/vs-onto-engine-local/api_entry.py`。
 
 ## 信任边界
 
@@ -63,6 +65,26 @@
 - `arn` 必须是完整 Lambda 函数 ARN 且区域等于 `AWS_REGION`；`namespaces` 非空且为规范 UUID；`models`/`tables` 可省略（省略 `tables` 表示不检查表范围）。任一项缺陷在启动时整体拒绝，不做部分降级。
 - 修改注册表需重启进程（启动时读取一次）。收紧范围（移除 namespace、收窄 tables）即对后续请求生效的撤销。
 
+### 域发现模式（VS-ONTOLOGY-013）
+
+默认 `discoveryMode` 为 `static`，即上文白名单语义。设置 `"discoveryMode": "domain"` 切换为 SDM 业务域动态发现，两种模式互斥、显式选择，不得自动切换：
+
+```json
+{"connectors": {"sdm-domain": {
+  "type": "sdm",
+  "arn": "arn:aws:lambda:us-east-1:000000000000:function:sdm-domain",
+  "endpoint": "https://sdm.example.cn",
+  "namespaces": ["<namespace-uuid>"],
+  "metadataCredentialRef": "sdm-metadata",
+  "discoveryMode": "domain"}}}
+```
+
+- 动态模式不预注册 `database`、`models`、`tables` 或 `publishedModelCodes`，任一出现即启动拒绝；模型集合由域内枚举得到，无白名单兜底。
+- 用户在控制台 Database name 字段手填 SDM 业务域稳定 ID（小写 slug，如 `item_domain`）。创建时服务端用元数据凭据调用 `GET /v1/console/domains/{id}` 验证域存在且可访问后受理，扫描时再次复核；域不可见或不存在的 `404` 与接口失败均拒绝创建，不落库。API 契约见 `semantic-studio/docs` 模块 04（业务管理）与 08（视图管理）。
+- 扫描分页枚举 `GET /v1/console/views?domain_code=<域ID>&lifecycle_status=published`，核对分页完整性、域归属与重复身份；缺页、混域或接口失败保留上次目录并报扫描失败，不写成功空列表。发布 code 映射逻辑表名。
+- Advanced configuration 的 Table filter / Table exclude filter 按逻辑表名先包含后排除，作用于枚举结果；过滤不授予读取资格，零匹配为合法空目录。
+- 关闭动态模式：从注册表移除 `discoveryMode` 并恢复静态白名单后重启；既有动态来源按绑定校验失败处理，不会自动转为静态放行。
+
 ## SDM 查询密钥配置
 
 SQL Serve 可通过 `SDM_API_KEYS_FILE` 指向部署侧的 JSON 密钥文件。该配置仅作用于 `queryAuthMode=api_key`。现有 Bearer 配置继续从环境变量读取。元数据和查询凭据独立，Scan 与 Serve 的控制台元数据复核均需用户令牌。
@@ -90,7 +112,7 @@ SQL Serve 可通过 `SDM_API_KEYS_FILE` 指向部署侧的 JSON 密钥文件。�
 
 | 情形 | 现象 | 处置 |
 |---|---|---|
-| 创建成功但回包丢失 | 调用方未知 `sourceId` | 用同一 `clientToken` 重放；幂等层返回同一结果。或按派生目录名反查（`<净化前缀>ds_<sourceId 哈希前 16 位>`，见 [glue_connection_provisioner.py#L200](../../packages/sources/src/coa_sources/database/connectors/glue_connection_provisioner.py#L200)） |
+| 创建成功但回包丢失 | 调用方未知 `sourceId` | 用同一 `clientToken` 重放；幂等层返回同一结果。或按派生目录名反查（`<净化前缀>ds_<sourceId 哈希前 16 位>`，见 [glue_connection_provisioner.py#L200](../../../packages/sources/src/coa_sources/database/connectors/glue_connection_provisioner.py#L200)） |
 | 目录登记冲突（500 `Failed to register the Athena data catalog`） | 派生名已被他人占用 | 原生只补偿本次资源：源行已回滚、外部目录原样保留。排查归属后重试（同 `clientToken` 允许重试） |
 | 扫描任务误入隔离表之外的表 | 通用 worker 可能误领 | 01 验收期间以 `SOURCE_SCAN_JOBS_TABLE` 隔离为准；误写行手工删除 |
 | 注册表撤销后需下线源 | DELETE 仍可用（清理不查注册表） | 正常 `DELETE /namespaces/{ns}/sources/{id}`：先删目录，再删行；目录删除失败时整次删除 500、可重试 |
@@ -115,7 +137,7 @@ SQL Serve 可通过 `SDM_API_KEYS_FILE` 指向部署侧的 JSON 密钥文件。�
 <a id="sdm-only-migration"></a>
 ## SQL Serve 单入口部署与迁移
 
-[SDM-014](../../openspec/changes/vs-sdm-014-sdm-only-execution/design.md) 的目标是仅由 SDM 计算。当前 13 版本仍接受双路径。下列模板可用于预先切换到 SQL，彻底移除旧实现与依赖需完成 014。以上登记用的兼容端点和环境变量不能作为 SQL 服务地址。
+[SDM-014](../../../openspec/changes/archive/2026-12-28-vs-sdm-014-sdm-only-execution/design.md) 的目标是仅由 SDM 计算。当前 13 版本仍接受双路径。下列模板可用于预先切换到 SQL，彻底移除旧实现与依赖需完成 014。以上登记用的兼容端点和环境变量不能作为 SQL 服务地址。
 
 使用 [sql-serve.example.json](sql-serve.example.json) 另存部署配置，替换所有 `REPLACE_` 值和示例文件位置。`sqlQueryPath` 示例值为自托管 SDM SQL 服务实测的正式提交路径 `/v1/sql/query`（2026-12-28 契约实测），仍须按批准记录核对同源与路径后再投产。填写已批准注册源同源的正式 SQL 服务路径（以单个 `/` 开头），禁止使用完整 URL、控制台试算或模型行集端点。现有加载器只校验路径格式。示例中的 `item_impl_detail` 与 `bearer` 仅作格式演示，须按批准清单设置。凭据由注册表引用和独立提供方解析，不写入 JSON。初始关闭联邦，不设置受控验收身份。
 
@@ -138,7 +160,7 @@ SQL Serve 可通过 `SDM_API_KEYS_FILE` 指向部署侧的 JSON 密钥文件。�
 从仓库根目录生成新文件。已有输出不会被覆盖。以下变量由部署方给定，REVISION 指向修订目录，BINDINGS 指向绑定清单，ROOT 是受控发布目录。
 
 ```sh
-export PYTHONPATH="$PWD/deploy/sdm-connector"
+export PYTHONPATH="$PWD/deploy/shared/sdm-connector"
 .venv/bin/python -m sdm_connector.ttl_manifest \
   --namespace "$NS" --source "$SRC" --code item_impl_detail --domain sdm_acceptance \
   --bindings "$BINDINGS" --revision "$REVISION" --output "$ROOT/release-v4.json"

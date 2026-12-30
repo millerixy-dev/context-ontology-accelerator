@@ -5,7 +5,10 @@
 
 Discovery reads five model endpoints — ``api-protocol``, ``detail``,
 ``outputs`` (exposed-only), ``inputs`` and ``relations`` — plus optional
-``dag`` and published metric catalog metadata. No query endpoint exists here by construction: the client cannot
+``dag``, published metric catalog metadata, and — for the domain discovery
+mode (VS-ONTOLOGY-013) — the documented business-domain and view-list reads
+(``GET /v1/console/domains/{id}``, ``GET /v1/console/views?...``, the
+platform's module 04/08 contracts). No query endpoint exists here by construction: the client cannot
 address anything but the metadata paths below, so "zero business-row requests"
 holds structurally, not by caller discipline.
 
@@ -22,6 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
+from typing import Any
 
 from sdm_connector.envelope import EnvelopeRefusal, normalize_document
 
@@ -295,6 +299,43 @@ class SdmApiClient:
             )
             if key in item
         }
+
+    def domain_detail(self, domain_code: str) -> dict[str, Any]:
+        """The documented business-domain record for ``domain_code``, identity-confirmed.
+
+        ``GET /v1/console/domains/{id}`` (platform module 04) answers ``200``
+        with the ``item`` envelope for an existing domain the credential may
+        see and ``404`` when it does not — the same status an unauthorized
+        domain carries, so both refuse as "not accessible". The record's
+        identity must echo the requested code; any other status or shape is a
+        contract/transport failure under the ``domain-validate`` stage.
+        """
+        payload = self.request(f"/v1/console/domains/{domain_code}", "domain-validate")
+        item = payload.get("item") if isinstance(payload, dict) else None
+        if not isinstance(item, dict):
+            raise SdmContractError("domain-validate", "domain response carries no item envelope")
+        if str(item.get("id", "")) != domain_code and str(item.get("domain_code", "")) != domain_code:
+            raise SdmContractError(
+                "domain-validate",
+                f"domain record identity {item.get('id')!r} does not match the requested domain {domain_code!r}",
+            )
+        return item
+
+    def published_views_page(self, domain_code: str, page: int, page_size: int) -> dict[str, Any]:
+        """One page of the domain's published model summaries (platform module 08).
+
+        ``GET /v1/console/views?domain_code=...&lifecycle_status=published``
+        answers the ``{items, total, page, page_size, total_pages}`` envelope;
+        the caller owns completeness checks. The response passes through the
+        envelope adapter untouched under the ``domain-views`` stage.
+        """
+        payload = self.request(
+            f"/v1/console/views?domain_code={domain_code}&lifecycle_status=published&page={page}&page_size={page_size}",
+            "domain-views",
+        )
+        if not isinstance(payload, dict):
+            raise SdmContractError("domain-views", f"domain {domain_code}: view list response is not a JSON object")
+        return payload
 
     def dag(self, view_id: str) -> object | None:
         """The optional lineage DAG, or ``None`` when it is unavailable.

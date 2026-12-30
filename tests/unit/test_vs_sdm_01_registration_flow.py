@@ -38,12 +38,13 @@ from moto import mock_aws
 pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SDM_DIR = _REPO_ROOT / "deploy" / "sdm-connector"
-_ENTRY_SCRIPT = _REPO_ROOT / "deploy" / "vs-onto-engine-local" / "api_entry.py"
+_SDM_DIR = _REPO_ROOT / "deploy" / "shared" / "sdm-connector"
+_ENTRY_SCRIPT = _REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local" / "api_entry.py"
 
 if not (_SDM_DIR / "sdm_connector").exists() or not _ENTRY_SCRIPT.exists():
     pytest.skip(
-        "deploy/vs-onto-engine-local/ or deploy/sdm-connector/ is absent from this checkout", allow_module_level=True
+        "deploy/macos/vs-onto-engine-local/ or deploy/shared/sdm-connector/ is absent from this checkout",
+        allow_module_level=True,
     )
 
 os.environ.setdefault("AWS_REGION", "us-east-1")
@@ -108,6 +109,28 @@ def _registry(tmp_path: Path) -> ConnectorRegistry:
 
 
 @pytest.fixture(autouse=True)
+def _pin_handler_tables(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the handler's captured table names to the current env, per test.
+
+    Other SDM suites overwrite the shared table-name env at import time, and
+    pytest may import this file before them, so the names sources_handler
+    captured at its own import can be stale by test time; cached DAO singletons
+    would keep pointing at the old tables. Every test re-pins the names the
+    moto_stack creates and drops the caches.
+    """
+    monkeypatch.setattr(sources_handler, "_SOURCES_TABLE", os.environ["SOURCES_TABLE"])
+    monkeypatch.setattr(sources_handler, "_SOURCE_SCAN_JOBS_TABLE", os.environ["SOURCE_SCAN_JOBS_TABLE"])
+    monkeypatch.setattr(sources_handler, "_NAMESPACES_TABLE", os.environ["NAMESPACES_TABLE"])
+    monkeypatch.setattr(sources_handler, "_BUCKET_NAME", os.environ["BUCKET_NAME"])
+    # Registration tests run without a DataZone domain: the delete flow must take
+    # its no-domain cleanup skip, not an unresolvable-project retention branch.
+    monkeypatch.setattr(sources_handler, "_SMUS_DOMAIN_ID", "")
+    monkeypatch.setattr(sources_handler, "_dao", None)
+    monkeypatch.setattr(sources_handler, "_ns_dao", None)
+    monkeypatch.setattr(sources_handler, "_scan_dao", None)
+
+
+@pytest.fixture(autouse=True)
 def _moto_athena_absent_catalog(monkeypatch: pytest.MonkeyPatch):
     """Moto answers a missing data catalog with ``{"DataCatalog": null}`` and
     does not implement ``DeleteDataCatalog`` at all; real Athena answers 400
@@ -143,7 +166,10 @@ def _moto_athena_absent_catalog(monkeypatch: pytest.MonkeyPatch):
 def moto_stack():
     with mock_aws():
         ddb = boto3.client("dynamodb", region_name=REGION)
-        for name in ("vs-sdm-sources", "vs-sdm-scan-jobs", "vs-sdm-namespaces"):
+        # The code under test reads table names from os.environ, and other SDM
+        # suites may have overwritten those values at import time; create the
+        # tables under the same names so the stack matches in any collection order.
+        for name in (os.environ["SOURCES_TABLE"], os.environ["SOURCE_SCAN_JOBS_TABLE"], os.environ["NAMESPACES_TABLE"]):
             ddb.create_table(
                 TableName=name,
                 KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
@@ -154,12 +180,12 @@ def moto_stack():
                 BillingMode="PAY_PER_REQUEST",
             )
         ddb.create_table(
-            TableName="vs-sdm-idempotency",
+            TableName=os.environ["IDEMPOTENCY_TABLE"],
             KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}],
             AttributeDefinitions=[{"AttributeName": "PK", "AttributeType": "S"}],
             BillingMode="PAY_PER_REQUEST",
         )
-        boto3.client("s3", region_name=REGION).create_bucket(Bucket="vs-sdm-bucket")
+        boto3.client("s3", region_name=REGION).create_bucket(Bucket=os.environ["BUCKET_NAME"])
         boto3.client("iam", region_name=REGION).create_role(
             RoleName="connector",
             AssumeRolePolicyDocument=json.dumps(
@@ -183,12 +209,13 @@ def moto_stack():
             Code={"ZipFile": b"def handler(event, ctx):\n    return {}\n"},
             Tags={TAG_KEY: f"{NS_A} {NS_B}"},
         )
+        namespaces_table = os.environ["NAMESPACES_TABLE"]
         ddb.put_item(
-            TableName="vs-sdm-namespaces",
+            TableName=namespaces_table,
             Item={"PK": {"S": f"NS#{NS_A}"}, "SK": {"S": "METADATA"}, "name": {"S": "sdm-ns"}, "language": {"S": "en"}},
         )
         ddb.put_item(
-            TableName="vs-sdm-namespaces",
+            TableName=namespaces_table,
             Item={
                 "PK": {"S": f"NS#{NS_B}"},
                 "SK": {"S": "METADATA"},
@@ -303,7 +330,9 @@ def test_create_registers_source_and_scan_job(guard: BindingGuard, moto_stack) -
     assert db_detail["customConnectorConfiguration"]["databaseName"] == DATABASE
     assert db_detail["metadataEnrichmentEnabled"] is False
 
-    row = next(item for item in _scan(_table(moto_stack, "vs-sdm-sources")) if item["SK"] == f"SRC#{source_id}")
+    row = next(
+        item for item in _scan(_table(moto_stack, os.environ["SOURCES_TABLE"])) if item["SK"] == f"SRC#{source_id}"
+    )
     assert row["queryable"] is False  # serve gates on this; only a verified scan may set it
     assert row["status"] == "REGISTERED"
 
@@ -321,16 +350,16 @@ def test_scan_job_lands_only_in_dedicated_table(guard: BindingGuard, moto_stack)
     source_id = json.loads(response["body"])["sourceId"]
 
     table_names = set(boto3.client("dynamodb", region_name=REGION).list_tables()["TableNames"])
-    assert "vs-sdm-scan-jobs" in table_names
+    assert os.environ["SOURCE_SCAN_JOBS_TABLE"] in table_names
     assert "source-scan-jobs" not in table_names  # the generic worker's table never materializes here
 
-    jobs = _scan(_table(moto_stack, "vs-sdm-scan-jobs"))
+    jobs = _scan(_table(moto_stack, os.environ["SOURCE_SCAN_JOBS_TABLE"]))
     assert len(jobs) == 1
     assert jobs[0]["PK"] == f"SRC#{source_id}"
     assert jobs[0]["status"] == "IN_PROGRESS"
     assert jobs[0]["triggerType"] == "INITIAL"
     # and nothing landed in the sources table under a scan-job-like key
-    sources = _scan(_table(moto_stack, "vs-sdm-sources"))
+    sources = _scan(_table(moto_stack, os.environ["SOURCES_TABLE"]))
     assert f"SRC#{source_id}" not in {item["PK"] for item in sources}
 
 
@@ -343,9 +372,11 @@ def test_same_client_token_replay_converges(guard: BindingGuard, moto_stack) -> 
     assert replay["headers"].get("X-Idempotent-Replay") == "true"
     assert json.loads(replay["body"]) == json.loads(first["body"])
 
-    source_rows = [item for item in _scan(_table(moto_stack, "vs-sdm-sources")) if item["SK"].startswith("SRC#")]
+    source_rows = [
+        item for item in _scan(_table(moto_stack, os.environ["SOURCES_TABLE"])) if item["SK"].startswith("SRC#")
+    ]
     assert len(source_rows) == 1
-    assert len(_scan(_table(moto_stack, "vs-sdm-scan-jobs"))) == 1
+    assert len(_scan(_table(moto_stack, os.environ["SOURCE_SCAN_JOBS_TABLE"]))) == 1
     catalogs = boto3.client("athena", region_name=REGION).list_data_catalogs()["DataCatalogsSummary"]
     assert len(catalogs) == 1
 
@@ -355,9 +386,11 @@ def test_distinct_tokens_create_independently(guard: BindingGuard, moto_stack) -
     second = guard.handle(_create_event(_sdm_create_body(), "token-b"), None)
     assert first["statusCode"] == 202 and second["statusCode"] == 202
     assert json.loads(first["body"])["sourceId"] != json.loads(second["body"])["sourceId"]
-    source_rows = [item for item in _scan(_table(moto_stack, "vs-sdm-sources")) if item["SK"].startswith("SRC#")]
+    source_rows = [
+        item for item in _scan(_table(moto_stack, os.environ["SOURCES_TABLE"])) if item["SK"].startswith("SRC#")
+    ]
     assert len(source_rows) == 2
-    assert len(_scan(_table(moto_stack, "vs-sdm-scan-jobs"))) == 2
+    assert len(_scan(_table(moto_stack, os.environ["SOURCE_SCAN_JOBS_TABLE"]))) == 2
     catalogs = boto3.client("athena", region_name=REGION).list_data_catalogs()["DataCatalogsSummary"]
     assert len(catalogs) == 2
 
@@ -378,9 +411,11 @@ def test_conflicting_catalog_rolls_back_source_only(
     assert "Failed to register the Athena data catalog" in json.loads(response["body"])["error"]
 
     # The source row and its claim are gone, no scan job was written...
-    source_rows = [item for item in _scan(_table(moto_stack, "vs-sdm-sources")) if item["SK"].startswith("SRC#")]
+    source_rows = [
+        item for item in _scan(_table(moto_stack, os.environ["SOURCES_TABLE"])) if item["SK"].startswith("SRC#")
+    ]
     assert source_rows == []
-    assert _scan(_table(moto_stack, "vs-sdm-scan-jobs")) == []
+    assert _scan(_table(moto_stack, os.environ["SOURCE_SCAN_JOBS_TABLE"])) == []
     # ...but the catalog belongs to something else and must survive untouched.
     catalog = boto3.client("athena", region_name=REGION).get_data_catalog(Name=conflicting_name)["DataCatalog"]
     assert catalog["Parameters"] == {"function": FOREIGN_ARN}
@@ -406,7 +441,9 @@ def test_table_filter_update_through_guard(guard: BindingGuard, moto_stack) -> N
         None,
     )
     assert response["statusCode"] == 200
-    row = next(item for item in _scan(_table(moto_stack, "vs-sdm-sources")) if item["SK"] == f"SRC#{created}")
+    row = next(
+        item for item in _scan(_table(moto_stack, os.environ["SOURCES_TABLE"])) if item["SK"] == f"SRC#{created}"
+    )
     assert json.loads(row["configuration"])["tableFilter"] == "item_*"
 
 
@@ -420,7 +457,7 @@ def test_delete_frees_own_source_and_leaves_other_namespace_intact(guard: Bindin
     # No scan worker runs in this assembly, so the row stays REGISTERED, which
     # is an active-scan state and refuses deletion. Settle it the way the scan
     # worker would on failure before exercising the delete.
-    _table(moto_stack, "vs-sdm-sources").update_item(
+    _table(moto_stack, os.environ["SOURCES_TABLE"]).update_item(
         Key={"PK": f"NS#{NS_A}", "SK": f"SRC#{first}"},
         UpdateExpression="SET #s = :v",
         ExpressionAttributeNames={"#s": "status"},
@@ -437,14 +474,14 @@ def test_delete_frees_own_source_and_leaves_other_namespace_intact(guard: Bindin
     assert derive_catalog_name(first) not in catalogs
     assert derive_catalog_name(second) in catalogs  # the other namespace's catalog is untouched
 
-    sources = _scan(_table(moto_stack, "vs-sdm-sources"))
+    sources = _scan(_table(moto_stack, os.environ["SOURCES_TABLE"]))
     by_source = {item["sourceId"]: item for item in sources if item["SK"].startswith("SRC#")}
     assert first not in by_source and second in by_source  # row freed; the other namespace's row intact
     # The platform catalog claims were released exactly for the deleted source.
     claims = {item["sourceId"]: item for item in sources if not item["SK"].startswith("SRC#")}
     assert first not in claims and second in claims
 
-    jobs = {item["PK"] for item in _scan(_table(moto_stack, "vs-sdm-scan-jobs"))}
+    jobs = {item["PK"] for item in _scan(_table(moto_stack, os.environ["SOURCE_SCAN_JOBS_TABLE"]))}
     assert f"SRC#{first}" not in jobs and f"SRC#{second}" in jobs  # this source's scan job freed with it
 
     # A repeated delete converges: the row is gone, the answer is 404, and no
@@ -462,7 +499,7 @@ def test_no_credential_refs_in_response_or_stored_state(guard: BindingGuard, mot
     body = response["body"]
     assert "sdm-metadata" not in body
     assert "sdm-query" not in body
-    for item in _scan(_table(moto_stack, "vs-sdm-sources")):
+    for item in _scan(_table(moto_stack, os.environ["SOURCES_TABLE"])):
         dumped = json.dumps(item, default=str)  # DynamoDB numbers arrive as Decimal
         assert "sdm-metadata" not in dumped
         assert "sdm-query" not in dumped

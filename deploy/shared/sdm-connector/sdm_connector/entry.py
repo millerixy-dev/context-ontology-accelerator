@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Dedicated entry for the self-hosted SDM connector assembly (VS-SDM-01).
 
-A separate process, next to ``deploy/vs-onto-engine-local/api_entry.py``: it
+A separate process, next to ``deploy/macos/vs-onto-engine-local/api_entry.py``: it
 reuses that entry's adapter, authorizer wiring and route-group protocol, but
 binds ONLY the sources route group specialized for trusted SDM connectors
 (``SdmSourceRoutes``), and starts the Lambda/Athena management compatibility
@@ -28,7 +28,7 @@ import os
 import sys
 from pathlib import Path
 
-_ENGINE_LOCAL_DIR = Path(__file__).resolve().parents[2] / "vs-onto-engine-local"
+_ENGINE_LOCAL_DIR = Path(__file__).resolve().parents[3] / "macos" / "vs-onto-engine-local"
 if str(_ENGINE_LOCAL_DIR) not in sys.path:
     sys.path.insert(0, str(_ENGINE_LOCAL_DIR))
 

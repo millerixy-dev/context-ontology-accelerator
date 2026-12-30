@@ -30,6 +30,17 @@ execution); ``tables``, when declared, is the 01-side check that a request's
 authorization by itself — the binding here is what authorizes, and the scan
 and serve slices re-check it against the stored source record.
 
+VS-ONTOLOGY-013 adds the explicit ``discoveryMode`` choice. The default
+``static`` keeps everything above: ``database`` is the pre-registered database
+name a request must equal and ``models`` is the whitelist. A ``domain``
+binding flips discovery to the SDM business-domain mode: the user hand-fills
+the domain's stable id (``domain_code``) as the request's database name, the
+deployer pre-registers NO database/models/tables/code mapping, the guard
+validates the domain against the SDM API at create time, and every scan
+re-checks it. The modes are mutually exclusive by construction — a dynamic
+binding never falls back to a whitelist, and a static one never enumerates a
+domain.
+
 Downstream slices read the same binding: 02 resolves the metadata credential
 ref, 04/05 the query credential ref. A binding without a query ref can be
 discovered but never activated for query.
@@ -55,6 +66,9 @@ _FUNCTION_ARN_RE = re.compile(
     r"^arn:aws:lambda:(?P<region>[a-z]{2}(?:-[a-z0-9]+)*-\d):(?P<account>\d{12}):function:(?P<name>[A-Za-z0-9._-]+)$"
 )
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+# The documented business-domain id shape (module 04: the ``dom_domain`` slug).
+_DOMAIN_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,62}$")
+_DISCOVERY_MODES = ("static", "domain")
 
 
 class RegistryConfigError(RuntimeError):
@@ -95,6 +109,7 @@ class ConnectorBinding:
     query_credential_ref: str
     models: tuple[str, ...]
     tables: tuple[str, ...]
+    discovery_mode: str = "static"
     discover_metrics: bool = False
     published_model_codes: tuple[tuple[str, str], ...] = ()
 
@@ -197,7 +212,29 @@ class ConnectorRegistry:
             parts = urlsplit(endpoint)
             if parts.scheme not in {"https", "http"} or not parts.netloc:
                 raise RegistryConfigError(f"connector '{name}' endpoint must be an http(s) URL")
-            database = _require_str(entry.get("database"), f"{name}.database")
+            discovery_mode = entry.get("discoveryMode", "static")
+            if not isinstance(discovery_mode, str) or discovery_mode not in _DISCOVERY_MODES:
+                raise RegistryConfigError(
+                    f"connector '{name}' discoveryMode must be one of {', '.join(_DISCOVERY_MODES)} "
+                    f"(got {discovery_mode!r})"
+                )
+            raw_database = entry.get("database")
+            if discovery_mode == "domain":
+                # Dynamic mode discovers from the SDM business domain the request
+                # carries: nothing database/model/table-shaped is pre-registered.
+                if raw_database is not None and (not isinstance(raw_database, str) or raw_database.strip()):
+                    raise RegistryConfigError(
+                        f"connector '{name}' in domain discovery mode must not pre-register a database; "
+                        "the request's databaseName carries the business-domain id"
+                    )
+                if entry.get("models") or entry.get("tables"):
+                    raise RegistryConfigError(
+                        f"connector '{name}' in domain discovery mode must not carry a model or table "
+                        "whitelist; models are enumerated from the business domain"
+                    )
+                database = ""
+            else:
+                database = _require_str(raw_database, f"{name}.database")
             namespaces = _require_uuids(entry.get("namespaces"), name)
             metadata_ref = _require_str(entry.get("metadataCredentialRef"), f"{name}.metadataCredentialRef")
             query_ref = entry.get("queryCredentialRef")
@@ -209,6 +246,11 @@ class ConnectorRegistry:
             if not isinstance(discover_metrics, bool):
                 raise RegistryConfigError(f"connector '{name}' discoverMetrics must be a boolean")
             model_codes = entry.get("publishedModelCodes", {})
+            if discovery_mode == "domain" and model_codes:
+                raise RegistryConfigError(
+                    f"connector '{name}' in domain discovery mode must not pre-register publishedModelCodes; "
+                    "model identity comes from the domain enumeration"
+                )
             if (
                 not isinstance(model_codes, dict)
                 or any(
@@ -237,14 +279,16 @@ class ConnectorRegistry:
                 query_credential_ref=(query_ref or "").strip(),
                 models=_require_strings(entry.get("models"), name, "models"),
                 tables=_require_strings(entry.get("tables"), name, "tables"),
+                discovery_mode=discovery_mode,
             )
             bindings.append(binding)
             logger.info(
-                "sdm_connector_registered name=%s function=%s region=%s database=%s namespaces=%d models=%d "
-                "tables=%d query_ref=%s",
+                "sdm_connector_registered name=%s function=%s region=%s mode=%s database=%s namespaces=%d "
+                "models=%d tables=%d query_ref=%s",
                 name,
                 function_name,
                 region,
+                discovery_mode,
                 database,
                 len(namespaces),
                 len(binding.models),
@@ -269,6 +313,13 @@ class ConnectorRegistry:
         native error shape and nothing is written. The request can never widen
         the binding: namespace, ARN, database and filter scope all come from
         the registry, and the message names which one failed.
+
+        In the ``domain`` discovery mode the request's databaseName *is* the
+        business-domain id, so no pre-registered database is compared; only the
+        documented id shape is checked here. Whether that domain exists and is
+        reachable under the metadata credential is validated against the SDM
+        API by the guard (create) and the scan (rescan), never trusted from
+        the request alone.
         """
         binding = self.binding_for(function_arn)
         if binding is None:
@@ -283,7 +334,14 @@ class ConnectorRegistry:
                 f"Connector '{binding.name}' is not bound to namespace '{namespace_id}'. "
                 "The trusted registry lists the namespaces allowed to use it.",
             )
-        if (database or "") != binding.database:
+        if binding.discovery_mode == "domain":
+            if database and not _DOMAIN_ID_RE.fullmatch(database):
+                raise RegistryRefusal(
+                    "invalid-domain-id",
+                    f"databaseName '{database}' is not a valid SDM business-domain id "
+                    "(expected a lowercase slug such as 'item_domain').",
+                )
+        elif (database or "") != binding.database:
             raise RegistryRefusal(
                 "database-mismatch",
                 f"Connector '{binding.name}' is registered for database '{binding.database}', not '{database or ''}'.",

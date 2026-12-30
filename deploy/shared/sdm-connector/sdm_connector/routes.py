@@ -16,7 +16,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-_ENGINE_LOCAL_DIR = Path(__file__).resolve().parents[2] / "vs-onto-engine-local"
+_ENGINE_LOCAL_DIR = Path(__file__).resolve().parents[3] / "macos" / "vs-onto-engine-local"
 if str(_ENGINE_LOCAL_DIR) not in sys.path:
     sys.path.insert(0, str(_ENGINE_LOCAL_DIR))
 

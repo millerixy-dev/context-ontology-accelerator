@@ -27,6 +27,11 @@ the trusted registry for this namespace, the database matches the binding, the
 table filters stay inside the registered scope, and the derived Athena catalog
 name is the one the record carries — then delegates discovery to
 :class:`sdm_connector.metadata_connector.SdmMetadataConnector`.
+
+In the domain discovery mode (VS-ONTOLOGY-013) the request's databaseName is
+the SDM business-domain id: the registry carries no pre-registered database
+to compare, and discovery enumerates the domain's published models instead
+of reading a whitelist, re-checking the domain binding on every scan.
 """
 
 from __future__ import annotations
@@ -75,12 +80,19 @@ class LocalCustomConnector:
             return _refused(exc.reason, exc.message)
         except (CredentialResolutionError, ValueError, ClientError) as exc:
             return _refused("binding-unresolved", str(exc))
-        return ConnectionTestResult(
-            success=True,
-            message=(
+        if binding.discovery_mode == "domain":
+            message = (
+                f"SDM connector '{binding.name}' bound for this source: business-domain discovery mode; "
+                "the domain is validated at create time and re-checked on every scan."
+            )
+        else:
+            message = (
                 f"SDM connector '{binding.name}' bound for this source: database '{binding.database}', "
                 f"{len(binding.models)} model(s) in scope."
-            ),
+            )
+        return ConnectionTestResult(
+            success=True,
+            message=message,
             checks=[
                 ConnectionCheck(
                     check="connector_binding",
@@ -116,14 +128,21 @@ class LocalCustomConnector:
         adapter = SdmMetadataConnector(
             client, manifest, database=str(config.get("database_name", "")), discover_metrics=binding.discover_metrics
         )
-        metadata = adapter.discover_models(
+        if binding.discovery_mode == "domain":
+            return adapter.discover_domain_models(
+                domain_code=str(config.get("database_name", "") or "").strip(),
+                namespace_id=namespace_id,
+                source_id=source_id,
+                table_filter=str(configuration.get("tableFilter") or ""),
+                table_exclude_filter=str(configuration.get("tableExcludeFilter") or ""),
+            )
+        return adapter.discover_models(
             model_codes=sorted(binding.models),
             namespace_id=namespace_id,
             source_id=source_id,
             table_filter=str(configuration.get("tableFilter") or ""),
             table_exclude_filter=str(configuration.get("tableExcludeFilter") or ""),
         )
-        return metadata
 
     def _resolve_binding(self, config: dict) -> tuple[Any, dict[str, Any]]:
         """Resolve the trusted binding from the source record, per the spec.

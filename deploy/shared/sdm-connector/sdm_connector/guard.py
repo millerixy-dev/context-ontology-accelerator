@@ -22,6 +22,12 @@ Scope discipline:
   Glue/JDBC/Databricks sources belong to the unmodified assembly deployment;
   letting one through here would also write a non-SDM job into the dedicated
   scan-task table.
+* In the domain discovery mode (VS-ONTOLOGY-013) the create/update payload's
+  ``databaseName`` is the SDM business-domain id. After the registry resolves
+  the binding, the guard validates that domain against the documented SDM API
+  with the deployment's *metadata* credential — a domain that does not exist,
+  is not visible, or cannot be validated refuses the write, so no source row
+  is ever persisted with an unverifiable domain binding.
 * Failures return the native ``api_response`` shape so callers cannot tell a
   guard refusal from a native one by structure.
 """
@@ -30,12 +36,15 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from coa_common.response import api_response
 from coa_sources.database.connector_binding import unqualified_function_arn
 
-from sdm_connector.registry import ConnectorRegistry, RegistryRefusal
+from sdm_connector.api_client import SdmApiClient, SdmApiError, SdmContractError
+from sdm_connector.credentials import CredentialResolutionError, SdmCredentialResolver
+from sdm_connector.registry import ConnectorBinding, ConnectorRegistry, RegistryRefusal
 
 logger = logging.getLogger("sdm_connector.guard")
 
@@ -47,13 +56,29 @@ _METADATA_TEMPLATE = "/namespaces/{namespaceId}/sources/{sourceId}/metadata"
 _NON_SDM_CONFIG_MEMBERS = ("glueConfiguration", "jdbcConfiguration", "databricksConfiguration", "sparqlConfiguration")
 
 
+def _default_domain_validator(binding: ConnectorBinding, domain_code: str) -> None:
+    """Validate the domain through the documented module-04 read, live."""
+    client = SdmApiClient(binding.endpoint, bearer=SdmCredentialResolver().bearer_for(binding.metadata_credential_ref))
+    client.domain_detail(domain_code)
+
+
 class BindingGuard:
     """Wrap the native sources handler with the trusted-binding constraints."""
 
-    def __init__(self, registry: ConnectorRegistry, native_handler: Any) -> None:
-        """Bind the trusted registry and the wrapped native handler."""
+    def __init__(
+        self,
+        registry: ConnectorRegistry,
+        native_handler: Any,
+        domain_validator: Callable[[ConnectorBinding, str], None] | None = None,
+    ) -> None:
+        """Bind the trusted registry, the wrapped native handler and the domain validator.
+
+        ``domain_validator`` defaults to a live ``GET /v1/console/domains/{id}``
+        read under the binding's metadata credential; tests inject a stub.
+        """
         self._registry = registry
         self._native = native_handler
+        self._domain_validator = domain_validator
 
     def handle(self, event: dict[str, Any], context: Any) -> dict[str, Any]:
         """Check the operations that write connector state, then delegate."""
@@ -94,19 +119,32 @@ class BindingGuard:
                 "customConnectorConfiguration.",
             )
         arn = str(config.get("connectorFunctionArn") or "")
+        domain_code = str(config.get("databaseName") or "").strip()
         try:
             binding = self._registry.resolve(
                 namespace_id, arn, str(config.get("databaseName") or ""), str(config.get("tableFilter") or "")
             )
         except RegistryRefusal as refusal_exc:
             return self._refuse(refusal_exc.reason, refusal_exc.message)
+        if binding.discovery_mode == "domain":
+            if not domain_code:
+                return self._refuse(
+                    "domain-id-required",
+                    "Business-domain discovery mode requires databaseName to carry the SDM business-domain id.",
+                )
+            refusal = self._validate_domain(binding, domain_code)
+            if refusal is not None:
+                return refusal
         logger.info(
-            "sdm_binding_accepted namespace_id=%s connector=%s function=%s region=%s database=%s query_ref=%s",
+            "sdm_binding_accepted namespace_id=%s connector=%s function=%s region=%s mode=%s database=%s "
+            "domain=%s query_ref=%s",
             namespace_id,
             binding.name,
             unqualified_function_arn(arn).rsplit(":", 1)[-1],
             binding.region,
+            binding.discovery_mode,
             binding.database,
+            domain_code if binding.discovery_mode == "domain" else "",
             bool(binding.query_credential_ref),
         )
         return None
@@ -136,12 +174,52 @@ class BindingGuard:
             )
         except RegistryRefusal as refusal_exc:
             return self._refuse(refusal_exc.reason, refusal_exc.message)
+        if binding.discovery_mode == "domain":
+            # An update carrying no databaseName keeps the stored domain; one
+            # that changes it must be re-validated before the write.
+            domain_code = str(config.get("databaseName") or "").strip()
+            if domain_code:
+                refusal = self._validate_domain(binding, domain_code)
+                if refusal is not None:
+                    return refusal
         logger.info(
             "sdm_binding_update_accepted namespace_id=%s connector=%s query_ref=%s",
             namespace_id,
             binding.name,
             bool(binding.query_credential_ref),
         )
+        return None
+
+    def _validate_domain(self, binding: ConnectorBinding, domain_code: str) -> dict[str, Any] | None:
+        """Verify the business domain exists and is reachable, refusing otherwise.
+
+        A documented ``404`` means the domain does not exist *or* is not
+        visible to the metadata credential — both refuse as not accessible,
+        because the credential cannot distinguish them and neither binding
+        may be persisted. Any other transport, HTTP or contract failure is a
+        reachability refusal: creation is blocked, not silently accepted.
+        """
+        validator = self._domain_validator or _default_domain_validator
+        try:
+            validator(binding, domain_code)
+        except SdmApiError as exc:
+            if exc.status == 404:
+                return self._refuse(
+                    "domain-not-accessible",
+                    f"Business domain '{domain_code}' does not exist or is not visible to the metadata credential.",
+                )
+            return self._refuse(
+                "domain-unreachable",
+                f"Business domain '{domain_code}' could not be validated: {exc.detail}",
+            )
+        except SdmContractError as exc:
+            return self._refuse(
+                "domain-unreachable",
+                f"Business domain '{domain_code}' could not be validated: {exc.detail}",
+            )
+        except CredentialResolutionError as exc:
+            return self._refuse("binding-unresolved", str(exc))
+        logger.info("sdm_domain_validated connector=%s domain=%s", binding.name, domain_code)
         return None
 
     def _refuse(self, reason: str, message: str) -> dict[str, Any]:

@@ -11,6 +11,15 @@ is a mixed-version conflict and refuses the scan), and assembles the native
 ``Table``/``Column`` objects the unmodified discovery handler already knows
 how to write and merge.
 
+VS-ONTOLOGY-013 adds the business-domain discovery mode: instead of a
+whitelist, ``discover_domain_models`` re-checks the bound domain, pages
+through the domain's published models (platform module 08 contract), applies
+the include/exclude filters to the enumerated logical table names *before*
+any per-model read, and reuses the same per-model contract verification.
+Zero matches are a legal empty discovery; an incomplete page, a foreign
+domain entry, or a duplicate identity refuses the scan so a partial result
+can never overwrite the previous catalog.
+
 Discovery semantics pinned by the change:
 
 * only the metadata API is called — the client surface has no query path, so
@@ -57,6 +66,10 @@ logger = logging.getLogger("sdm_connector.metadata_connector")
 _METRIC_ROLE = "metric"
 
 _PK_COLUMNS_FIELD = "columns"
+
+# The documented page-size ceiling of ``GET /v1/console/views`` (module 08:
+# page_size clamped 1..100); the scan always requests the maximum.
+_DOMAIN_PAGE_SIZE = 100
 
 
 class SdmMetadataConnector:
@@ -140,16 +153,181 @@ class SdmMetadataConnector:
         tables.sort(key=lambda t: t.name)
         return DiscoveredMetadata(tables=tables, filter_warnings=filter_warnings)
 
+    def discover_domain_models(
+        self,
+        *,
+        domain_code: str,
+        namespace_id: str,
+        source_id: str,
+        table_filter: str,
+        table_exclude_filter: str,
+    ) -> DiscoveredMetadata:
+        """Discover every published model one SDM business domain leaves in scope.
+
+        The domain discovery mode has no whitelist: the binding names the
+        domain and every scan re-derives the model set from it.
+
+        Args:
+            domain_code: the trusted binding's business-domain id, already
+                shape-checked by the registry; the scan re-verifies that the
+                domain still exists and is reachable under the metadata
+                credential before anything is enumerated.
+            namespace_id: identity recorded in the manifest and on every table.
+            source_id: the unprefixed source id for the manifest and tables.
+            table_filter: the source record's include filter, matched against
+                the enumerated logical table names (the published codes) with
+                the native glob semantics — applied *before* any per-model
+                read, so a filtered-out model is never read at all.
+            table_exclude_filter: the source record's exclude filter.
+
+        Returns:
+            Native metadata for the in-scope models. Zero matches is a legal
+            empty discovery carrying the filter warnings.
+
+        Raises:
+            SdmContractError: the domain recheck, the page enumeration, or any
+                per-model contract verification failed. Nothing is returned
+                and no partial metadata is produced — the caller keeps the
+                previous catalog and reports a failed scan.
+        """
+        if not domain_code:
+            raise SdmContractError(
+                "registry",
+                "domain discovery mode carries no business-domain id; refusing to discover",
+            )
+
+        include_re = compile_filter(table_filter, "tableFilter")
+        exclude_re = compile_filter(table_exclude_filter, "tableExcludeFilter")
+
+        # Scan-time recheck of the domain binding: a domain that vanished or
+        # became unreachable under the metadata credential must fail the scan
+        # before any enumeration, never read as an empty domain.
+        self._client.domain_detail(domain_code)
+
+        candidates = self._enumerate_domain(domain_code)
+        selected = [
+            (view_id, code)
+            for view_id, code in candidates
+            if (include_re is None or include_re.match(code)) and (exclude_re is None or not exclude_re.match(code))
+        ]
+        for view_id, code in candidates:
+            if include_re is not None and not include_re.match(code):
+                logger.info(
+                    "sdm_domain_model_out_of_include_filter domain=%s code=%s view=%s", domain_code, code, view_id
+                )
+            if exclude_re is not None and exclude_re.match(code):
+                logger.info("sdm_domain_model_excluded_by_filter domain=%s code=%s view=%s", domain_code, code, view_id)
+
+        filter_warnings = [
+            warning
+            for warning in (
+                unmatched_regex_warning(table_filter, "tableFilter", [code for _, code in candidates]),
+                unmatched_regex_warning(table_exclude_filter, "tableExcludeFilter", [code for _, code in candidates]),
+            )
+            if warning
+        ]
+        if not selected:
+            return DiscoveredMetadata(tables=[], filter_warnings=filter_warnings)
+
+        metrics = (
+            self._client.metric_references([view_id for view_id, _ in selected]) if self._discover_metrics else None
+        )
+        tables: list[Table] = []
+        seen_tables: set[str] = set()
+        for view_id, code in selected:
+            table = self._discover_model(
+                view_id,
+                namespace_id=namespace_id,
+                source_id=source_id,
+                metric_refs=metrics[view_id] if metrics is not None else None,
+                expected_table=code,
+            )
+            if table.name in seen_tables:
+                raise SdmContractError(
+                    "identity",
+                    f"domain {domain_code}: models {view_id!r} and an earlier model both map to logical table "
+                    f"{table.name!r}; refusing a duplicate table discovery",
+                )
+            seen_tables.add(table.name)
+            tables.append(table)
+
+        tables.sort(key=lambda t: t.name)
+        return DiscoveredMetadata(tables=tables, filter_warnings=filter_warnings)
+
+    def _enumerate_domain(self, domain_code: str) -> list[tuple[str, str]]:
+        """Page through the domain's published models, refusing any incomplete envelope.
+
+        Returns ``(viewId, publishedCode)`` pairs in listing order. The
+        documented envelope (``{items, total, page, page_size, total_pages}``,
+        Spring ``total_pages`` semantics with 0 for an empty set) is checked
+        for completeness on every page: an echo mismatch, a moving total, a
+        short page, or a wrong ``total_pages`` refuses the scan instead of
+        quietly discovering a prefix of the domain.
+        """
+        pairs: list[tuple[str, str]] = []
+        seen_ids: set[str] = set()
+        seen_codes: set[str] = set()
+        total: int | None = None
+        page = 0
+        while total is None or page * _DOMAIN_PAGE_SIZE < total:
+            page += 1
+            payload = self._client.published_views_page(domain_code, page, _DOMAIN_PAGE_SIZE)
+            offset = (page - 1) * _DOMAIN_PAGE_SIZE
+            if type(payload.get("total")) is not int or payload["total"] < 0:
+                raise SdmContractError("domain-views", f"domain {domain_code}: view list carries no usable total")
+            if total is None:
+                total = payload["total"]
+            elif payload["total"] != total:
+                raise SdmContractError(
+                    "domain-views",
+                    f"domain {domain_code}: view list total moved from {total} to "
+                    f"{payload['total']} during enumeration",
+                )
+            if payload.get("page") != page or payload.get("page_size") != _DOMAIN_PAGE_SIZE:
+                raise SdmContractError(
+                    "domain-views",
+                    f"domain {domain_code}: page {page} echo does not match the request",
+                )
+            if payload.get("total_pages") != (total + _DOMAIN_PAGE_SIZE - 1) // _DOMAIN_PAGE_SIZE:
+                raise SdmContractError(
+                    "domain-views",
+                    f"domain {domain_code}: total_pages {payload.get('total_pages')!r} disagrees with total {total}",
+                )
+            items = payload.get("items")
+            if not isinstance(items, list) or len(items) != min(_DOMAIN_PAGE_SIZE, total - offset):
+                raise SdmContractError("domain-views", f"domain {domain_code}: incomplete view list page {page}")
+            for item in items:
+                pairs.append(_domain_model_identity(domain_code, item, seen_ids, seen_codes))
+        return pairs
+
     def _discover_model(
-        self, code: str, *, namespace_id: str, source_id: str, metric_refs: list[dict[str, str]] | None = None
+        self,
+        code: str,
+        *,
+        namespace_id: str,
+        source_id: str,
+        metric_refs: list[dict[str, str]] | None = None,
+        expected_table: str | None = None,
     ) -> Table:
-        """Read one model's published contract, verify it, and build its table."""
+        """Read one model's published contract, verify it, and build its table.
+
+        ``expected_table`` pins the logical table name the caller already
+        knows for this model (the enumerated published code in the domain
+        discovery mode); a detail page answering a different name means the
+        model changed between enumeration and read and refuses the scan.
+        """
         protocol = _as_dict(self._client.api_protocol(code), "api-protocol", code)
         detail = _as_dict(self._client.detail(code), "detail", code)
         # The live protocol page publishes no checksum — the detail page's is
         # the only carrier — so the identity gate runs on the assembled pair.
         protocol = assemble_identity(protocol, detail)
         _verify_identity(code, protocol, detail)
+        if expected_table is not None and str(protocol["code"]) != expected_table:
+            raise SdmContractError(
+                "identity",
+                f"model {code}: published code {protocol['code']!r} does not match the enumerated model "
+                f"{expected_table!r}; the enumeration and the contract disagree",
+            )
 
         outputs = _as_dict(self._client.outputs(code), "outputs", code)
         _check_response_identity(code, protocol, outputs, "outputs")
@@ -210,6 +388,12 @@ class SdmMetadataConnector:
             technical_metadata=TechnicalMetadata(column_count=len(columns)),
             technical_metadata_hash=_compute_hash(columns),
         )
+        if expected_table is not None and table.name != expected_table:
+            raise SdmContractError(
+                "detail",
+                f"model {code}: logical table {table.name!r} does not match the enumerated model "
+                f"{expected_table!r}; the published code changed between enumeration and read",
+            )
         self._manifest.record(
             {
                 "namespaceId": namespace_id,
@@ -262,6 +446,46 @@ def _as_dict(payload: object, stage: str, code: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise SdmContractError(stage, f"model {code}: {stage} response is not a JSON object")
     return payload
+
+
+def _domain_model_identity(domain_code: str, item: object, seen_ids: set[str], seen_codes: set[str]) -> tuple[str, str]:
+    """Validate one view-list entry and return its ``(viewId, publishedCode)`` pair.
+
+    Every entry must belong to the scanned domain and be published — the
+    enumeration carries the filter server-side, so a foreign or unpublished
+    row is a contract breach, not data. Duplicate view ids or codes refuse
+    the scan before any per-model read; the documented ``code``-falls-back-
+    to-``name`` rule supplies the logical table name candidate.
+    """
+    if not isinstance(item, dict):
+        raise SdmContractError("domain-views", f"domain {domain_code}: view list entry is not an object")
+    view_id = item.get("id")
+    if not isinstance(view_id, str) or not view_id.strip():
+        raise SdmContractError("domain-views", f"domain {domain_code}: view list entry carries no view id")
+    if view_id in seen_ids:
+        raise SdmContractError("domain-views", f"domain {domain_code}: duplicate view id {view_id!r} in enumeration")
+    seen_ids.add(view_id)
+    if str(item.get("domain", "")) != domain_code:
+        raise SdmContractError(
+            "domain-views",
+            f"domain {domain_code}: view {view_id!r} reports foreign domain {item.get('domain')!r}; "
+            "refusing a cross-domain scan",
+        )
+    if item.get("lifecycle_status") != "published":
+        raise SdmContractError(
+            "domain-views",
+            f"domain {domain_code}: view {view_id!r} is not published",
+        )
+    code = str(item.get("code") or item.get("name") or "").strip()
+    if not code:
+        raise SdmContractError("domain-views", f"domain {domain_code}: view {view_id!r} carries no model code")
+    if code in seen_codes:
+        raise SdmContractError(
+            "domain-views",
+            f"domain {domain_code}: duplicate model code {code!r} in enumeration",
+        )
+    seen_codes.add(code)
+    return view_id, code
 
 
 def _require(payload: dict[str, Any], key: str, stage: str, code: str) -> Any:

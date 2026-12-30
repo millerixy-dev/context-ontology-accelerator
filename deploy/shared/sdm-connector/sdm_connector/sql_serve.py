@@ -1128,7 +1128,7 @@ def load_sql_serve_config(path: Path) -> SqlServeConfig:
             raise SqlServeConfigError(
                 "serve config field 'executionBackend' was removed by vs-sdm-014-sdm-only-execution: SQL "
                 "executes only through the approved SDM SQL service; remove the field (or set it to "
-                f"'{SDM_BACKEND_NAME}') and configure 'sqlQueryPath' — see deploy/sdm-connector/README.md "
+                f"'{SDM_BACKEND_NAME}') and configure 'sqlQueryPath' — see deploy/shared/sdm-connector/README.md "
                 "section 'SQL Serve 单入口部署与迁移'"
             )
     sql_query_path = raw.get("sqlQueryPath")
