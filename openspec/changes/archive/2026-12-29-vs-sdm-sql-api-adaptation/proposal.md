@@ -6,13 +6,13 @@ VS-SDM-014 把执行入口统一到 SDM 正式 SQL API，其连接器实现按�
 
 ## 关联 VS
 
-- [VS-SDM-09 真实模型验收](../../archive/2026-12-29-vs-sdm-09-real-model-acceptance/proposal.md)：**阻塞修复**。本变更适配真实 `/v1/sql/query` 契约，解除其任务 2.2 闭环 Serve 交付被推定夹具契约硬阻塞的状态；真实 Serve 交付验收仍由 09 执行，本变更不替代其验收。
+- [VS-SDM-09 真实模型验收](../2026-12-29-vs-sdm-09-real-model-acceptance/proposal.md)：**阻塞修复**。本变更适配真实 `/v1/sql/query` 契约，解除其任务 2.2 闭环 Serve 交付被推定夹具契约硬阻塞的状态；真实 Serve 交付验收仍由 09 执行，本变更不替代其验收。
 - [VS-SDM-10 联邦隔离](../../vs-sdm-10-federation-isolation/proposal.md)：**前置**。10 的联邦实施依赖本变更的真实契约提交路径、数组行归一化与联邦类型合并语义。
 - [VS 台账](../../../../docs/vertical-slices/registry.md)：本变更作为非 VS 支撑 change 登记，阻塞修复与前置关系见 SDM-09/10 行及非 VS change 表。
 
 ## What Changes
 
-- 自托管 SDM 连接器（`deploy/sdm-connector`）的 SQL 下推执行路径适配真实 `POST /v1/sql/query` 契约：
+- 自托管 SDM 连接器（`deploy/shared/sdm-connector`）的 SQL 下推执行路径适配真实 `POST /v1/sql/query` 契约：
   - 提交体改为 `{"sql": <获准语句>}` 单键（SQL 模式），不再发送 `participants`/`maxRows`；语句经既有编译目标渲染管线产出，寻址保持获准逻辑表名，提交渲染时把逻辑表名改写为获准发布编码（当前两模型两者相同，改写为幂等兜底），改写后仍走既有 `_verify_target` 全量复核。
   - 结果信封校验适配真实响应：`columns`（有序唯一列名）+ `rows`（数组形式，按列序严格归一化为对象行）+ `row_count`（与行数一致性核对）；列集合仍必须等于获准计划投影（既有 `expected_columns` 检查保留）；`semantic_sql`/`mode` 仅记录，不作为验收门。
   - `columnTypes` 不取自响应：从审批冻结的发现清单（有序公开列及其声明类型）取，随 `ApprovedPlan` 冻结。清单已声明的结果列按声明类型交付；获准语句自身派生的清单外投影（聚合别名等）不虚构已审核类型（实施期 DP-5 修订：严格键集一致会拒绝计数与分组查询）；结果列集合必须等于获准计划投影，不一致整体拒绝。
@@ -33,7 +33,7 @@ VS-SDM-014 把执行入口统一到 SDM 正式 SQL API，其连接器实现按�
 
 ## Impact
 
-- **代码**　`deploy/sdm-connector/sdm_connector/`：`sql_pushdown.py` 的 `SdmSqlClient.submit`（提交体）与 `_verified_envelope`（信封校验与边界规则）、`SdmSqlCompiler.render_submission`（逻辑表名→发布编码改写）；`query_executor.py` 的 `ApprovedPlan` 增加 `approved_column_types`（审批时从清单冻结）。`runtime_contract.py`、`federation.py`、`execution_backend.py` 的既有语义不动。
-- **测试**　`deploy/sdm-connector/tests/unit/`：014 契约夹具与回环服务改发真实形状信封（去敏构造）；新增 `test_vs_sdm_sql_api_adaptation.py` 覆盖提交体、数组行归一化、类型来源、边界规则矩阵（含语句 LIMIT 恰等行数拒绝、服务上限拒绝、超计划上限截断）、绑定残余窗口的如实记录；既有 07/09/11/12/13 套件回归不改动语义断言。
+- **代码**　`deploy/shared/sdm-connector/sdm_connector/`：`sql_pushdown.py` 的 `SdmSqlClient.submit`（提交体）与 `_verified_envelope`（信封校验与边界规则）、`SdmSqlCompiler.render_submission`（逻辑表名→发布编码改写）；`query_executor.py` 的 `ApprovedPlan` 增加 `approved_column_types`（审批时从清单冻结）。`runtime_contract.py`、`federation.py`、`execution_backend.py` 的既有语义不动。
+- **测试**　`deploy/shared/sdm-connector/tests/unit/`：014 契约夹具与回环服务改发真实形状信封（去敏构造）；新增 `test_vs_sdm_sql_api_adaptation.py` 覆盖提交体、数组行归一化、类型来源、边界规则矩阵（含语句 LIMIT 恰等行数拒绝、服务上限拒绝、超计划上限截断）、绑定残余窗口的如实记录；既有 07/09/11/12/13 套件回归不改动语义断言。
 - **真实验收**　本机凭据链有效时，经适配后的连接器执行路径对真实服务端到端提交获准计划并交付结果（vs-sdm-09 任务 2.2 闭环 serve 的前置），证据按 09 验收记录口径留存（分列模型定义保证与业务数据读取保证）。
 - **下游依赖**　vs-sdm-09 任务 2.2 及之后、SDM-10 的联邦实施依赖本变更；`sqlQueryPath` 部署配置改为 `/v1/sql/query`。

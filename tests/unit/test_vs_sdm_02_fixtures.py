@@ -3,7 +3,7 @@
 
 """Contract-fact tests for the desensitized S00017H v3 fixture set (VS-SDM-02 task 1.1).
 
-The fixtures in ``deploy/sdm-connector/fixtures/s00017h_v3/`` are the recorded
+The fixtures in ``deploy/shared/sdm-connector/fixtures/s00017h_v3/`` are the recorded
 desensitized copy of the published contract the discovery adapter is built
 against. These tests pin the facts the change and the architecture doc state,
 independently of any implementation import: model code and version identity
@@ -25,10 +25,13 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-FIXTURE_DIR = Path(__file__).resolve().parents[2] / "deploy" / "sdm-connector" / "fixtures" / "s00017h_v3"
+FIXTURE_DIR = Path(__file__).resolve().parents[2] / "deploy" / "shared" / "sdm-connector" / "fixtures" / "s00017h_v3"
 
 if not FIXTURE_DIR.exists():
-    pytest.skip("deploy/sdm-connector/fixtures/s00017h_v3/ is absent from this checkout", allow_module_level=True)
+    pytest.skip(
+        "deploy/shared/sdm-connector/fixtures/s00017h_v3/ is absent from this checkout",
+        allow_module_level=True,
+    )
 
 
 def _load(name: str) -> dict[str, Any]:
@@ -49,7 +52,7 @@ def documents() -> dict[str, dict[str, Any]]:
 
 def test_fixture_directory_is_separate_from_the_package() -> None:
     """Fixtures live beside the package, not inside it: data is not code."""
-    deploy_dir = Path(__file__).resolve().parents[2] / "deploy" / "sdm-connector"
+    deploy_dir = Path(__file__).resolve().parents[2] / "deploy" / "shared" / "sdm-connector"
     package_dir = deploy_dir / "sdm_connector"
     assert deploy_dir / "fixtures" / "s00017h_v3" == FIXTURE_DIR
     assert not (package_dir / "fixtures").exists()

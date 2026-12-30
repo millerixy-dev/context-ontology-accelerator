@@ -21,7 +21,7 @@ from types import ModuleType
 from typing import Any
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SDM_DIR = _REPO_ROOT / "deploy" / "sdm-connector"
+_SDM_DIR = _REPO_ROOT / "deploy" / "shared" / "sdm-connector"
 
 if str(_SDM_DIR) not in sys.path:
     sys.path.insert(0, str(_SDM_DIR))
@@ -351,7 +351,7 @@ class ApprovedCatalogReader:
     def read_approved(self, namespace_id: str, source_id: str) -> dict[str, Any]:
         import sys
 
-        engine_local = str(Path(__file__).resolve().parents[2] / "deploy" / "vs-onto-engine-local")
+        engine_local = str(Path(__file__).resolve().parents[2] / "deploy" / "macos" / "vs-onto-engine-local")
         if engine_local not in sys.path:
             sys.path.insert(0, engine_local)
         from coa_common.metadata_store.reader import read_assets_for_datasource

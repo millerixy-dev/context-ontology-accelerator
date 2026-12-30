@@ -22,7 +22,7 @@ from pydantic import ValidationError
 from .test_local_deploy import DOMAIN, OPERATOR, seed_release_a, seed_release_b
 from .test_local_deploy import state as state
 
-S2 = Path(__file__).resolve().parents[4] / "deploy" / "vs01" / "s2"
+S2 = Path(__file__).resolve().parents[4] / "deploy" / "macos" / "vs01" / "s2"
 SOURCE = "s2-neo4j"
 
 

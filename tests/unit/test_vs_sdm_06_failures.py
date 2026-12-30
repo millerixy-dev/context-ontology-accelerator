@@ -18,7 +18,7 @@ from coa_mcp import backend_dispatch, backend_extension, server
 
 # isort: off
 
-# The harness puts deploy/sdm-connector and tests/unit on sys.path first.
+# The harness puts deploy/shared/sdm-connector and tests/unit on sys.path first.
 from vs_sdm_04_harness import (
     DETAIL_SQL,
     sql_envelope,

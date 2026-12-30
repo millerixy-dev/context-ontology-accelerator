@@ -19,7 +19,7 @@ import pytest
 
 # isort: off
 
-# The harness puts deploy/sdm-connector on sys.path before sdm_connector imports.
+# The harness puts deploy/shared/sdm-connector on sys.path before sdm_connector imports.
 from vs_sdm_04_harness import NS
 from vs_sdm_05_harness import (
     APPROVED_COLUMNS,

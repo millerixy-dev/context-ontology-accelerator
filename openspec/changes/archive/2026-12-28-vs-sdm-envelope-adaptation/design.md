@@ -2,9 +2,9 @@
 
 ## Context
 
-真实 SDM 服务的元数据信封与连接器锁定的夹具契约漂移（见 [proposal.md](proposal.md#why) 与去敏证据 `/tmp/sdm-accept/evidence/metadata-envelope-drift.json`）：线上协议页把身份嵌套在 `protocol_meta`（snake_case `view_id`、整数 `published_version`、`model`、`endpoint`、`published` 等），详情页把身份嵌套在 `asset`（`code`、整数 `version`、`checksum`、`is_hub`、`hub_identity_fields`），输出页为 `{items, total}` 信封；替代路由均 404，不存在另一承载形状的端点。连接器身份门（[metadata_connector.py](../../../../deploy/sdm-connector/sdm_connector/metadata_connector.py#L249) `_verify_identity`、`_require`）按设计对真实文档对拒绝，vs-sdm-09 任务 2.2 起被硬阻塞。
+真实 SDM 服务的元数据信封与连接器锁定的夹具契约漂移（见 [proposal.md](proposal.md#why) 与去敏证据 `/tmp/sdm-accept/evidence/metadata-envelope-drift.json`）：线上协议页把身份嵌套在 `protocol_meta`（snake_case `view_id`、整数 `published_version`、`model`、`endpoint`、`published` 等），详情页把身份嵌套在 `asset`（`code`、整数 `version`、`checksum`、`is_hub`、`hub_identity_fields`），输出页为 `{items, total}` 信封；替代路由均 404，不存在另一承载形状的端点。连接器身份门（[metadata_connector.py](../../../../deploy/shared/sdm-connector/sdm_connector/metadata_connector.py#L249) `_verify_identity`、`_require`）按设计对真实文档对拒绝，vs-sdm-09 任务 2.2 起被硬阻塞。
 
-读取边界的消费方有三处：发现连接器五页读取（[metadata_connector.py](../../../../deploy/sdm-connector/sdm_connector/metadata_connector.py#L135)）、serve 启动与逐请求运行时契约检查（[runtime_contract.py](../../../../deploy/sdm-connector/sdm_connector/runtime_contract.py#L152)）、查询执行器实时协议声明核对（[query_executor.py](../../../../deploy/sdm-connector/sdm_connector/query_executor.py#L529)）。三处均要求规范形状：平铺身份键、`status: "PUBLISHED"`、`apiProtocol` 声明块（`queryPath`、`sortRequired`、`pageEndSemantics`、`maxPageSize`）。
+读取边界的消费方有三处：发现连接器五页读取（[metadata_connector.py](../../../../deploy/shared/sdm-connector/sdm_connector/metadata_connector.py#L135)）、serve 启动与逐请求运行时契约检查（[runtime_contract.py](../../../../deploy/shared/sdm-connector/sdm_connector/runtime_contract.py#L152)）、查询执行器实时协议声明核对（[query_executor.py](../../../../deploy/shared/sdm-connector/sdm_connector/query_executor.py#L529)）。三处均要求规范形状：平铺身份键、`status: "PUBLISHED"`、`apiProtocol` 声明块（`queryPath`、`sortRequired`、`pageEndSemantics`、`maxPageSize`）。
 
 ### 实施依赖
 
@@ -17,7 +17,7 @@
 
 ## Decisions
 
-1. **归一化位置：读取边界单点**　在 [api_client.py](../../../../deploy/sdm-connector/sdm_connector/api_client.py#L160) 的 `request()` 出口（JSON 解码后、返回前）按 `stage` 应用归一化，`dag` 可选页保持透传。备选：仅在 `metadata_connector` 内归一化——否决，因为 `runtime_contract` 与 `query_executor` 独立读取实时协议，逐消费方适配会复制映射并引入页间不一致风险；读取边界单点让三个消费方自动获得同一规范形状。备选：包装 `SdmApiClient` 为适配器类——否决，`api_client` 本属自托管装配（非原生代码），在其读取出口内联装配映射函数即可，装配点集中在 `local_connector.py` 构造处无需变动。
+1. **归一化位置：读取边界单点**　在 [api_client.py](../../../../deploy/shared/sdm-connector/sdm_connector/api_client.py#L160) 的 `request()` 出口（JSON 解码后、返回前）按 `stage` 应用归一化，`dag` 可选页保持透传。备选：仅在 `metadata_connector` 内归一化——否决，因为 `runtime_contract` 与 `query_executor` 独立读取实时协议，逐消费方适配会复制映射并引入页间不一致风险；读取边界单点让三个消费方自动获得同一规范形状。备选：包装 `SdmApiClient` 为适配器类——否决，`api_client` 本属自托管装配（非原生代码），在其读取出口内联装配映射函数即可，装配点集中在 `local_connector.py` 构造处无需变动。
 2. **规范形状：维持既有夹具契约**　归一化目标是 SDM-02 时代锁定并贯穿身份门、版本清单、契约摘要、放行证据的夹具形状，不重锁夹具。备选（以线上形状重锁夹具并同步分派扩展）否决：波及全部套件、信任链构造器与摘要口径，改动面与风险远大于单向映射，且线上形状仍可能在演化。
 3. **版本形态统一**　线上整数版本（`published_version: 3`、`version: 4`）归一化为规范字符串形态 `v{N}`，协议、详情、关系页共用同一版本映射函数；校验值统一为带 `sha256:` 前缀形态（裸十六进制补前缀，已带前缀透传）。身份门 `str()` 比较由此在统一形态上工作，不因形态差异误判混版。
 4. **声明映射只编码观察到的契约**　`apiProtocol` 声明块从线上协议页的既有字段映射（实施时重取线上文档确认：`endpoint.path` → `queryPath`、`endpoint.pagination.params` 的 `page_size` 条目 `default/maximum` → 页大小上限、`pagination.style == "page"` → `pageEndSemantics`）。实施探测发现线上协议页**不发布**校验值与排序要求：校验值仅由详情页 `asset.checksum` 携带，排序要求仅由输入页 `builtins.sort.enabled` 声明——三个跨页装配助手（`assemble_identity`、`assemble_relations_version`、`assemble_query_declaration`）在 `metadata_connector._discover_model` 的四个插入点以同页已发布值幂等补齐，均不虚构：线上声明缺失时槽位保持为空，执行器实时核对按既有语义拒绝而非假设。`published: true` → `status: "PUBLISHED"`；非真即拒绝（发现只面向已发布契约）。
@@ -30,7 +30,7 @@
 classDiagram
     direction TB
     class EnvelopeNormalizer {
-        <<deploy/sdm-connector 新增 envelope.py>>
+        <<deploy/shared/sdm-connector 新增 envelope.py>>
         +normalize_document(stage, payload)
         +assemble_identity(protocol, detail)
         +assemble_relations_version(protocol, relations)
@@ -71,7 +71,7 @@ classDiagram
 
 ## Migration Plan
 
-适配层随 `deploy/sdm-connector` 一起交付，无独立部署步骤：重启扫描 worker 与 serve 即生效。回滚＝移除归一化装配（单模块），恢复既有拒绝行为。无数据迁移；目录与信任链存储形态不变。
+适配层随 `deploy/shared/sdm-connector` 一起交付，无独立部署步骤：重启扫描 worker 与 serve 即生效。回滚＝移除归一化装配（单模块），恢复既有拒绝行为。无数据迁移；目录与信任链存储形态不变。
 
 ## Open Questions
 

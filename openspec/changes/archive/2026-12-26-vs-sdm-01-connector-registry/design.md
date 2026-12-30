@@ -12,7 +12,7 @@
 
 ### EP1 · 保留原生登记，增加授权后的绑定检查和管理兼容端点
 
-**有条件符合。** [ListTags 只接收 Resource](../../../packages/sources/src/coa_sources/database/connector_binding.py#L103)，标签由完整 ARN 和受信配置派生，namespace 由原生代码比对。库名、富化选项和过滤范围必须在有完整上下文的位置检查。在独立入口将 SdmSourceRoutes 注入 [ApiGatewayEventAdapter(route_groups)](../../../deploy/vs-onto-engine-local/api_entry.py#L789)，仅接收受信 SDM 域的源管理流量，普通源仍走原部署。专用入口通过 [SourceRoutes 的处理器加载点](../../../deploy/vs-onto-engine-local/api_entry.py#L312)装配包装器，沿用原生鉴权后再执行附加约束。该加载点是私有方法，拟在独立子类覆盖，需锁定签名和调用顺序。禁止改写全局 handler 或借响应后处理器做准入。专用入口拒绝向专用任务表写入非 SDM 作业。
+**有条件符合。** [ListTags 只接收 Resource](../../../packages/sources/src/coa_sources/database/connector_binding.py#L103)，标签由完整 ARN 和受信配置派生，namespace 由原生代码比对。库名、富化选项和过滤范围必须在有完整上下文的位置检查。在独立入口将 SdmSourceRoutes 注入 [ApiGatewayEventAdapter(route_groups)](../../../../deploy/macos/vs-onto-engine-local/api_entry.py#L789)，仅接收受信 SDM 域的源管理流量，普通源仍走原部署。专用入口通过 [SourceRoutes 的处理器加载点](../../../../deploy/macos/vs-onto-engine-local/api_entry.py#L312)装配包装器，沿用原生鉴权后再执行附加约束。该加载点是私有方法，拟在独立子类覆盖，需锁定签名和调用顺序。禁止改写全局 handler 或借响应后处理器做准入。专用入口拒绝向专用任务表写入非 SDM 作业。
 
 复用原生解析、clientToken、写源、[派生目录与登记](../../../packages/sources/src/coa_sources/api/database_routes.py#L1304)和回滚。管理端点仅提供 ListTags 及 Get/Create/DeleteDataCatalog。CUSTOM_CONNECTOR 不携带 Databricks 的 sourceId 标签，[删除按派生名称执行](../../../packages/sources/src/coa_sources/api/sources_handler.py#L1368)。兼容层依据可信源记录和派生目录建立归属索引，重试比对类型、处理器与归属。登记后若绑定撤销，阻止读与重扫，仍允许获准清理。
 

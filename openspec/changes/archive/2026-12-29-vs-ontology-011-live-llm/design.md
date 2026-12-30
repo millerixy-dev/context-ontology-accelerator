@@ -2,7 +2,7 @@
 
 ## Context
 
-[010](../../archive/2026-12-29-vs-ontology-010-ttl-runtime/acceptance.md) 的真实 SDM 验收使用固定 SQL 和占位向量。[SQL Serve](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py) 已能按 `module:callable` 加载客户端。[TtlWriter.bind](../../../../deploy/sdm-connector/sdm_connector/ttl_context.py) 已经选定唯一的获准类，但 [SQLGenerator.generate](../../../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/sql_generator.py) 在调用检索器前会执行 embed()。只改模型工厂无法消除这一步。
+[010](../2026-12-29-vs-ontology-010-ttl-runtime/acceptance.md) 的真实 SDM 验收使用固定 SQL 和占位向量。[SQL Serve](../../../../deploy/shared/sdm-connector/sdm_connector/sql_serve.py) 已能按 `module:callable` 加载客户端。[TtlWriter.bind](../../../../deploy/shared/sdm-connector/sdm_connector/ttl_context.py) 已经选定唯一的获准类，但 [SQLGenerator.generate](../../../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/sql_generator.py) 在调用检索器前会执行 embed()。只改模型工厂无法消除这一步。
 
 ## Goals / Non-Goals
 

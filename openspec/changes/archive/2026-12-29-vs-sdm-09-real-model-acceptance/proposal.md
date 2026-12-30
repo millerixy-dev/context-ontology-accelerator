@@ -2,7 +2,7 @@
 
 ## Why
 
-[05 任务 2.1](../../archive/2026-12-27-vs-sdm-05-tier2-mcp/tasks.md#L15) 延期，已有测试验证了回环交互。仍需证明真实发布、行键与同一快照下的查询结果可核对。
+[05 任务 2.1](../2026-12-27-vs-sdm-05-tier2-mcp/tasks.md#L15) 延期，已有测试验证了回环交互。仍需证明真实发布、行键与同一快照下的查询结果可核对。
 
 ## What Changes
 
@@ -27,4 +27,4 @@
 
 ## Dependencies
 
-既有 13 基线验证保留。最终验收依赖 [SDM-014](../../archive/2026-12-28-vs-sdm-014-sdm-only-execution/design.md) 归档。向 [SDM-10](../../vs-sdm-10-federation-isolation/design.md) 提供真实单模型验收记录，联邦不阻塞单表。见[总体实施依赖](../../vs-semantic-model-sql-view/design.md#implementation-plan)。
+既有 13 基线验证保留。最终验收依赖 [SDM-014](../2026-12-28-vs-sdm-014-sdm-only-execution/design.md) 归档。向 [SDM-10](../../vs-sdm-10-federation-isolation/design.md) 提供真实单模型验收记录，联邦不阻塞单表。见[总体实施依赖](../../vs-semantic-model-sql-view/design.md#implementation-plan)。

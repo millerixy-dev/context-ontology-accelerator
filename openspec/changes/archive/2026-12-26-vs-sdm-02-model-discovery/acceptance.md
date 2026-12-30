@@ -15,7 +15,7 @@ VS-SDM-02　SDM 元数据发现的验收记录。规格场景（[spec](specs/sdm
 
 ## 任务 1.1　去敏夹具与字段对照
 
-夹具位于 `deploy/sdm-connector/fixtures/s00017h_v3/`（api_protocol / detail / outputs / inputs / relations 五份 JSON，刻意不含 dag 文件），与实现目录 `sdm_connector/` 分离（`test_fixture_directory_is_separate_from_the_package`）。
+夹具位于 `deploy/shared/sdm-connector/fixtures/s00017h_v3/`（api_protocol / detail / outputs / inputs / relations 五份 JSON，刻意不含 dag 文件），与实现目录 `sdm_connector/` 分离（`test_fixture_directory_is_separate_from_the_package`）。
 
 契约事实（`test_vs_sdm_02_fixtures.py` 全部锁定）：
 
@@ -73,7 +73,7 @@ VS-SDM-02　SDM 元数据发现的验收记录。规格场景（[spec](specs/sdm
 
 ## 任务 2.3　停用装配、原生回归与启停记录
 
-专用入口 `deploy/sdm-connector/sdm_connector/worker_entry.py`（10 项测试，`test_vs_sdm_02_worker_entry.py`）：
+专用入口 `deploy/shared/sdm-connector/sdm_connector/worker_entry.py`（10 项测试，`test_vs_sdm_02_worker_entry.py`）：
 
 - 任务表隔离：`ensure_task_table_isolation` 拒绝同名表（共享表竞争为设计禁止情形）、拒绝专用表不可描述；表名不同且专用表存在才放行。
 - 环境门禁：任一 `REQUIRED_ENV` 缺失即 `SystemExit`，消息逐项点名，任何客户端构造之前。
@@ -89,4 +89,4 @@ VS-SDM-02　SDM 元数据发现的验收记录。规格场景（[spec](specs/sdm
 
 **真实元数据与夹具差异**（未验证范围）：本验收环境未接入真实 SDM 平台，40 列夹具为去敏代表名单（见任务 1.1 去敏说明）。真实接入后的预期差异：真实列名单与描述文本（夹具为代表性命名）、平台可能出现的隐藏字段与 DAG 血缘、以及 `page_format` DATE 声明与 JSON 表达式输出的执行期差异（归 SDM-04 运行时核对）。发现链路的判定逻辑（契约一致性、逐列对齐、重扫合并）均以契约语义验收，不依赖具体列值；真实元数据核对项在 SDM 环境可用时按本文件同组场景复跑。
 
-**凭据泄露检查**：对 `deploy/sdm-connector/`、共享夹具与全部 SDM-02 测试文件执行密钥模式扫描（AKIA/ASIA 访问键、AWS secret、私钥块、长随机 Bearer、password 字面量）零匹配；唯一凭据样值 `meta-credential-abcdef` 为显式合成测试值，经部署侧环境变量 `SDM_CREDENTIAL_SDM_METADATA` 注入，绑定未声明查询凭据引用，业务行请求为零。
+**凭据泄露检查**：对 `deploy/shared/sdm-connector/`、共享夹具与全部 SDM-02 测试文件执行密钥模式扫描（AKIA/ASIA 访问键、AWS secret、私钥块、长随机 Bearer、password 字面量）零匹配；唯一凭据样值 `meta-credential-abcdef` 为显式合成测试值，经部署侧环境变量 `SDM_CREDENTIAL_SDM_METADATA` 注入，绑定未声明查询凭据引用，业务行请求为零。

@@ -15,8 +15,8 @@
 | 分类 | 组件 | 职责 |
 |---|---|---|
 | 原生复用 | `coa_sources.api.sources_handler.handler`、`coa_common.secret_binding`、`ConnectSource.tsx` 除必填校验外的全部逻辑 | 保持原样，注册、扫描、Serve 三处绑定复核继续生效 |
-| 基于 COA 扩展 | `deploy/vs-onto-engine-local/api_entry.py` 的 `SourceRoutes.dispatch` | 在 `_dispatch_authorized` 前展开请求、后折回响应；`CREDENTIAL_ALIAS` 关闭时零开销直通 |
-| 新增组件 | `deploy/vs-onto-engine-local/credential_alias.py` | 凭据短名 ↔ ARN 映射、空值按 Namespace 选默认凭据、请求体与响应体适配 |
+| 基于 COA 扩展 | `deploy/macos/vs-onto-engine-local/api_entry.py` 的 `SourceRoutes.dispatch` | 在 `_dispatch_authorized` 前展开请求、后折回响应；`CREDENTIAL_ALIAS` 关闭时零开销直通 |
+| 新增组件 | `deploy/macos/vs-onto-engine-local/credential_alias.py` | 凭据短名 ↔ ARN 映射、空值按 Namespace 选默认凭据、请求体与响应体适配 |
 | 装配 | `scripts/vs-onto-engine-local.sh` 的 `entry` 命令 | `VS_ONTO_ENGINE_CREDENTIAL_ALIAS=1` 时注入 `CREDENTIAL_ALIAS=1` 与 `JDBC_CREDENTIALS_FILE` |
 
 依赖方向：`api_entry.py` → `credential_alias.py` → `secrets_endpoint.load_credential_file`（复用其模式 600 校验与 JSON 结构校验）。`credential_alias.py` 不导入 boto3，不访问网络，不打印凭据值。

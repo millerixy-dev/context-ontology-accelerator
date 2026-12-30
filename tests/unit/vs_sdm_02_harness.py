@@ -35,9 +35,9 @@ from typing import Any
 from coa_common.metadata_store.base import AssetResult, SearchResult
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SDM_DIR = _REPO_ROOT / "deploy" / "sdm-connector"
+_SDM_DIR = _REPO_ROOT / "deploy" / "shared" / "sdm-connector"
 _FIXTURE_DIR = _SDM_DIR / "fixtures" / "s00017h_v3"
-_ENGINE_LOCAL_DIR = _REPO_ROOT / "deploy" / "vs-onto-engine-local"
+_ENGINE_LOCAL_DIR = _REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local"
 
 if str(_SDM_DIR) not in sys.path:
     sys.path.insert(0, str(_SDM_DIR))
@@ -269,7 +269,7 @@ def load_scan_worker() -> ModuleType:
     """The local scan worker module, loaded from its deploy script path once."""
     script = _ENGINE_LOCAL_DIR / "scan_worker.py"
     if not script.exists():
-        raise RuntimeError("deploy/vs-onto-engine-local/scan_worker.py is absent from this checkout")
+        raise RuntimeError("deploy/macos/vs-onto-engine-local/scan_worker.py is absent from this checkout")
     existing = sys.modules.get("vs_onto_scan_worker")
     if existing is not None:
         return existing

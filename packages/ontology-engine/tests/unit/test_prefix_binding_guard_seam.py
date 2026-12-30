@@ -4,7 +4,7 @@
 
 ``induce_catalog`` and ``proposals`` expose a module-level
 ``_prefix_binding_guard`` that the self-hosted assembly injects at startup
-(deploy/vs-onto-engine-local/ontology_prefix_bootstrap.py). These tests pin
+(deploy/macos/vs-onto-engine-local/ontology_prefix_bootstrap.py). These tests pin
 the native side of that interface: the default ``None`` keeps every path
 byte-identical, a set guard runs before ANY dispatch or accept write, its
 return value replaces the request's prefix for every strategy, and a guard

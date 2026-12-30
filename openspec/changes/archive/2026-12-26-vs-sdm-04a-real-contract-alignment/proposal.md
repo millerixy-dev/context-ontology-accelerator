@@ -24,7 +24,7 @@ VS-SDM-02、03、04 分别验证了发现、发布候选和单模型执行，但
 
 ## Impact
 
-变更限于 [自托管 SDM 连接器](../../../../deploy/sdm-connector/)、回环夹具、测试和运维说明。旧清单仍可追溯，缺少可信关联的记录需重扫、复审才能参与新执行流程。沿用原生 Sources、审核、归纳、QueryExecutor 与 QueryResult，保持 Smithy、Cedar、原生启动和其他源不变。通用扫描代次管理、治理全量核验服务、额外分页策略、AWS 连接器、SDM 引擎修复、MCP 路由和多模型联邦均在本切片范围外。
+变更限于 [自托管 SDM 连接器](../../../../deploy/shared/sdm-connector)、回环夹具、测试和运维说明。旧清单仍可追溯，缺少可信关联的记录需重扫、复审才能参与新执行流程。沿用原生 Sources、审核、归纳、QueryExecutor 与 QueryResult，保持 Smithy、Cedar、原生启动和其他源不变。通用扫描代次管理、治理全量核验服务、额外分页策略、AWS 连接器、SDM 引擎修复、MCP 路由和多模型联邦均在本切片范围外。
 
 ## Dependencies
 

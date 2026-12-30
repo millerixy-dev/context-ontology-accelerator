@@ -6,10 +6,10 @@
 
 本次只新增自托管外围组件与启动开关，不改 Smithy 合约、生成代码、原生 sources 处理器、原生批量评审 worker、前端或 Smithy 客户端：
 
-- 新增 `deploy/vs-onto-engine-local/sqs_endpoint.py`：仅绑定回环的 SQS 兼容端点（JSON 与 Query 双协议），内存队列 + 可见性超时，`SendMessage` / `ReceiveMessage` / `DeleteMessage` / `GetQueueAttributes` / `GetQueueUrl`，不访问 AWS。
-- 新增 `deploy/vs-onto-engine-local/bulk_review_worker.py`：轮询队列并以原生 SQS 事件形状调用未修改的 `coa_sources.database.bulk_review.worker.handler`，仅在成功返回后 `DeleteMessage`。
+- 新增 `deploy/macos/vs-onto-engine-local/sqs_endpoint.py`：仅绑定回环的 SQS 兼容端点（JSON 与 Query 双协议），内存队列 + 可见性超时，`SendMessage` / `ReceiveMessage` / `DeleteMessage` / `GetQueueAttributes` / `GetQueueUrl`，不访问 AWS。
+- 新增 `deploy/macos/vs-onto-engine-local/bulk_review_worker.py`：轮询队列并以原生 SQS 事件形状调用未修改的 `coa_sources.database.bulk_review.worker.handler`，仅在成功返回后 `DeleteMessage`。
 - 更新 `scripts/vs-onto-engine-local.sh`：新增 `VS_ONTO_ENGINE_BULK_REVIEW=1` 开关、`sqs` 与 `bulk-review-worker` 命令；关闭时入口不注入 `REVIEW_QUEUE_URL`。
-- 修复 `deploy/vs-onto-engine-local/datazone_endpoint.py` 与 `data_catalog_endpoint.py` 的单页 DynamoDB `scan()`：改为 `ConsistentRead=True` + `LastEvaluatedKey` 全分页扫描，避免资产超过 1 MB 后批量评审漏表（实测曾导致 5 表仅批准 3 表）。
+- 修复 `deploy/macos/vs-onto-engine-local/datazone_endpoint.py` 与 `data_catalog_endpoint.py` 的单页 DynamoDB `scan()`：改为 `ConsistentRead=True` + `LastEvaluatedKey` 全分页扫描，避免资产超过 1 MB 后批量评审漏表（实测曾导致 5 表仅批准 3 表）。
 - 新增单测 `tests/unit/test_vs_onto_engine_local_bulk_review.py` 与 DataZone 端点分页回归单测，API 验收 `scripts/vs-onto-engine-local/case_bulk_review.py`，浏览器验收 `scripts/vs-native-jdbc-source/verify_bulk_review.py`。
 
 ## 验证结果

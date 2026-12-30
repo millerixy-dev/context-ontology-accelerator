@@ -31,11 +31,14 @@ from moto import mock_aws
 pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_CATALOG = _REPO_ROOT / "deploy" / "vs-onto-engine-local" / "data_catalog_endpoint.py"
-_DATAZONE = _REPO_ROOT / "deploy" / "vs-onto-engine-local" / "datazone_endpoint.py"
+_CATALOG = _REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local" / "data_catalog_endpoint.py"
+_DATAZONE = _REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local" / "datazone_endpoint.py"
 
 if not _CATALOG.exists() or not _DATAZONE.exists():
-    pytest.skip("deploy/vs-onto-engine-local/ is absent from this checkout (public mirror)", allow_module_level=True)
+    pytest.skip(
+        "deploy/macos/vs-onto-engine-local/ is absent from this checkout (public mirror)",
+        allow_module_level=True,
+    )
 
 
 def _load(name: str, script: Path) -> ModuleType:

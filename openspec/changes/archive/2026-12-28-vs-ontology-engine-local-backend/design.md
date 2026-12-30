@@ -130,7 +130,7 @@ SPARQL 查询用于读取 RDF，SPARQL Update 用于更新数据集内的图。G
 | GSP 写图 | `POST /sparql/gsp/?graph=<编码后的图 IRI>`，请求体为 `text/turtle` | `POST /coa/data?graph=<编码后的图 IRI>`，验证原生 POST 写入语义、图名、内容类型和状态码 |
 | GSP 读图 | `GET /sparql/gsp/?graph=<编码后的图 IRI>`，请求 Turtle | `GET /coa/get?graph=<编码后的图 IRI>`，验证读回内容，并区分图不存在、权限拒绝与后端故障 |
 
-仓库既有 Fuseki 配置可作为 `/coa/query`、`/coa/data` 和 `/coa/get` 的路径参考。上述映射属于本切片的待验证方案。先用部署配置核对能否接通，证实有缺口后才做外围转换。适配器须保留请求方法、图 IRI、失败语义和单数据集 `MOVE` 的原子性。 [原生 SPARQL 调用](../../../../packages/ontology-engine/src/coa_ontology/stores/neptune_db_graph.py#L238) · [原生 GSP 调用](../../../../packages/ontology-engine/src/coa_ontology/stores/neptune_db_graph.py#L314) · [Fuseki 端点配置](../../../../deploy/vs-onto01/fuseki/coa-deploy.ttl#L27)
+仓库既有 Fuseki 配置可作为 `/coa/query`、`/coa/data` 和 `/coa/get` 的路径参考。上述映射属于本切片的待验证方案。先用部署配置核对能否接通，证实有缺口后才做外围转换。适配器须保留请求方法、图 IRI、失败语义和单数据集 `MOVE` 的原子性。 [原生 SPARQL 调用](../../../../packages/ontology-engine/src/coa_ontology/stores/neptune_db_graph.py#L238) · [原生 GSP 调用](../../../../packages/ontology-engine/src/coa_ontology/stores/neptune_db_graph.py#L314) · [Fuseki 端点配置](../../../../deploy/macos/vs-onto01/fuseki/coa-deploy.ttl#L27)
 
 #### UML 类图 · 外围适配与新增类
 

@@ -1,14 +1,14 @@
 # vs-jdbc-source-local 验收记录
 
-2026-12-25，本机回环端到端验收，基线 `dev/v0.4.0`（分组提交与 tag `vsjdbc-group1-2026-12-25` … `vsjdbc-group6-2026-12-25`）。原生 COA 源码、Smithy 契约、Cedar 策略与默认启动路径零改动；全部扩展位于 `deploy/vs-onto-engine-local/` 与 `scripts/vs-onto-engine-local.sh`。运行环境：Keycloak `coa-local-test`、ExtendDB `:18080`、SeaweedFS `:8333`、Fuseki `:3035`、OpenSearch `:9200`、`jdbc-postgres` `:15432`（`pc_insurance` 子集 5 表）、原生 Engine `:8001`、控制台 vite `:5173`。
+2026-12-25，本机回环端到端验收，基线 `dev/v0.4.0`（分组提交与 tag `vsjdbc-group1-2026-12-25` … `vsjdbc-group6-2026-12-25`）。原生 COA 源码、Smithy 契约、Cedar 策略与默认启动路径零改动；全部扩展位于 `deploy/macos/vs-onto-engine-local/` 与 `scripts/vs-onto-engine-local.sh`。运行环境：Keycloak `coa-local-test`、ExtendDB `:18080`、SeaweedFS `:8333`、Fuseki `:3035`、OpenSearch `:9200`、`jdbc-postgres` `:15432`（`pc_insurance` 子集 5 表）、原生 Engine `:8001`、控制台 vite `:5173`。
 
 ## 任务与证据对应
 
 | 任务 | 验证方式 | 结果 | 证据 / 说明 |
 | --- | --- | --- | --- |
-| 1.1 | `sources-ddb-cases` | PASS | `~/.coa-vs-onto-engine-local/evidence/sources-ddb-cases.jsonl`（25/25 `ok=true`）；ExtendDB 兼容说明见 [README](../../../../deploy/vs-onto-engine-local/README.md) |
+| 1.1 | `sources-ddb-cases` | PASS | `~/.coa-vs-onto-engine-local/evidence/sources-ddb-cases.jsonl`（25/25 `ok=true`）；ExtendDB 兼容说明见 [README](../../../../deploy/macos/vs-onto-engine-local/README.md) |
 | 1.2 | `up --vector` + `status` | PASS | `jdbc-postgres` 仅绑定回环 `:15432`，首次启动执行 `pc_insurance` DDL 与样例数据，原生驱动可连 |
-| 1.3 | `jdbc-credentials` | PASS | 生成模式 600 的 `deploy/vs-onto-engine-local/jdbc-credentials.json`（已忽略），示例 `jdbc-credentials.example.json` 可解析，凭据带 `coa:namespace` 绑定标签 |
+| 1.3 | `jdbc-credentials` | PASS | 生成模式 600 的 `deploy/macos/vs-onto-engine-local/jdbc-credentials.json`（已忽略），示例 `jdbc-credentials.example.json` 可解析，凭据带 `coa:namespace` 绑定标签 |
 | 2.1 | 单测 `test_vs_onto_engine_local_secrets_endpoint.py` | PASS | 解析、缺失凭据、标签过滤与日志脱敏 |
 | 2.2 | `secrets-cases` | PASS | `secrets-binding-cases.jsonl`（11/11 `pass=true`）；入口与扫描进程经 `AWS_ENDPOINT_URL_SECRETS_MANAGER`/`_STS` 指向 `:8339` |
 | 2.3 | 创建请求对未绑定凭据拒绝 | PASS | STS 兼容响应固定账号 `000000000000`，未绑定凭据返回 400 而非 503；已记入 README 已知降级项 |
@@ -46,7 +46,7 @@
 
 - `pnpm exec openspec validate vs-jdbc-source-local --strict` → `Change 'vs-jdbc-source-local' is valid`
 - `uv run --no-sync pytest tests/unit/test_vs_onto_engine_local_*.py -q` → **44 passed**
-- `uv run --no-sync ruff check` 与 `ruff format --check`（`deploy/vs-onto-engine-local`、`scripts/vs-native-jdbc-source/verify_ui_jdbc_source.py`、`scripts/vs-onto-engine-local/case_e2e.py`、受影响单测）→ 全部通过
+- `uv run --no-sync ruff check` 与 `ruff format --check`（`deploy/macos/vs-onto-engine-local`、`scripts/vs-native-jdbc-source/verify_ui_jdbc_source.py`、`scripts/vs-onto-engine-local/case_e2e.py`、受影响单测）→ 全部通过
 - `bash -n scripts/vs-onto-engine-local.sh`、`git diff --check` → 无错误
 
 ## 未验证范围与例外依据

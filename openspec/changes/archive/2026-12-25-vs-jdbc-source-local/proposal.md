@@ -26,9 +26,9 @@
 
 ## Impact
 
-- 入口与启动：`deploy/vs-onto-engine-local/api_entry.py` 新增数据源路由组与数据目录监听；`scripts/vs-onto-engine-local.sh` 新增 PostgreSQL 容器、凭据文件、DataZone 资产协议兼容端点、扫描工作进程与数据目录的启动项，引擎进程增加 `DATA_CATALOG_URL`。
+- 入口与启动：`deploy/macos/vs-onto-engine-local/api_entry.py` 新增数据源路由组与数据目录监听；`scripts/vs-onto-engine-local.sh` 新增 PostgreSQL 容器、凭据文件、DataZone 资产协议兼容端点、扫描工作进程与数据目录的启动项，引擎进程增加 `DATA_CATALOG_URL`。
 - 复用的原生代码：`packages/sources` 的 `JdbcConnector`、`dialects`、表评审与状态枚举，`packages/ontology-engine` 的 `fetch_datasource_catalog`（HTTP 目录路径）。原生源码、Smithy 契约、Cedar 策略与默认启动路径零改动。
 - 授权：数据源操作沿用原生控制面处理器的 Cedar 判权，入口只负责路由装配与依赖注入，不信任客户端指定的身份。
 - 依赖：新增 PostgreSQL 容器镜像与 JDBC 驱动（psycopg 等）本机依赖；不访问 AWS 托管端点。
-- 文档：`deploy/vs-onto-engine-local/README.md` 增加数据源接入、凭据文件格式与未验证范围说明。
+- 文档：`deploy/macos/vs-onto-engine-local/README.md` 增加数据源接入、凭据文件格式与未验证范围说明。
 - 不在范围：AI 元数据富化（Bedrock）、Athena 联邦查询与通过 JDBC 数据源执行 Tier 2 查询、Glue / Databricks / Custom connector / SPARQL / Documents 数据源、多引擎验收（仅 PostgreSQL 容器验收，其余引擎沿用原生方言但未验证）。

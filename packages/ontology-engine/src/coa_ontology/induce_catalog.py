@@ -1203,7 +1203,7 @@ _schemas_mod: Any = None  # injected by main.py at startup; import-time cycle av
 _catalog_table_cls = None
 
 # Dispatch guard injected by the self-hosted assembly (see
-# deploy/vs-onto-engine-local/ontology_prefix_bootstrap.py, change
+# deploy/macos/vs-onto-engine-local/ontology_prefix_bootstrap.py, change
 # vs-console-induce-prefix-reuse design D4). Called with (namespace, normalized
 # requested prefix) BEFORE any strategy dispatch or side effect; returns the
 # persisted prefix to run with, or raises HTTPException(409/503). None keeps

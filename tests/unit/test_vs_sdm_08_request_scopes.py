@@ -20,7 +20,7 @@ import pytest
 
 # isort: off
 
-# The harnesses put deploy/sdm-connector and tests/unit on sys.path first.
+# The harnesses put deploy/shared/sdm-connector and tests/unit on sys.path first.
 from vs_sdm_04_harness import (
     AGGREGATE_SQL,
     DATABASE,

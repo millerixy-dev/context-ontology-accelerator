@@ -2,7 +2,7 @@
 
 ## Context
 
-[02](../../archive/2026-12-26-vs-sdm-02-model-discovery/acceptance.md) 写发现清单，[03](../../archive/2026-12-26-vs-sdm-03-ontology-binding/acceptance.md) 已验证同一事项的两份材料，[04](../../archive/2026-12-26-vs-sdm-04-query-executor/acceptance.md) 已验证单模型执行。04 的测试另行构造清单，且用单列 Hub id 判断页内和跨页顺序，尚未证明实际发现和审核产物可用于材料查询。真实 SDM 的成功响应、排序和快照条件仍待核实。
+[02](../2026-12-26-vs-sdm-02-model-discovery/acceptance.md) 写发现清单，[03](../2026-12-26-vs-sdm-03-ontology-binding/acceptance.md) 已验证同一事项的两份材料，[04](../2026-12-26-vs-sdm-04-query-executor/acceptance.md) 已验证单模型执行。04 的测试另行构造清单，且用单列 Hub id 判断页内和跨页顺序，尚未证明实际发现和审核产物可用于材料查询。真实 SDM 的成功响应、排序和快照条件仍待核实。
 
 ## Goals / Non-Goals
 

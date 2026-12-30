@@ -39,7 +39,7 @@ from pytest import MonkeyPatch
 
 # isort: off
 
-# The harness puts deploy/sdm-connector and tests/unit on sys.path first.
+# The harness puts deploy/shared/sdm-connector and tests/unit on sys.path first.
 from vs_sdm_05_harness import (
     NS,
     SERVE_PORT,

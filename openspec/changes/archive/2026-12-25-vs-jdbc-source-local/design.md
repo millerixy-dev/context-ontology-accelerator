@@ -4,7 +4,7 @@
 
 动机见 proposal.md「Why」。与本设计相关的现状：
 
-- 自托管入口 `deploy/vs-onto-engine-local/api_entry.py` 已经用"原生请求授权器 + 未修改的原生业务处理器 + 协议兼容服务"的方式服务本体路由和可选的 `CONTROL_PLANE_ROUTES` 控制面路由组；路由模板取自原生生成的 OpenAPI，入口自身不维护路径知识。
+- 自托管入口 `deploy/macos/vs-onto-engine-local/api_entry.py` 已经用"原生请求授权器 + 未修改的原生业务处理器 + 协议兼容服务"的方式服务本体路由和可选的 `CONTROL_PLANE_ROUTES` 控制面路由组；路由模板取自原生生成的 OpenAPI，入口自身不维护路径知识。
 - 原生 sources 处理器 `packages/sources/src/coa_sources/api/sources_handler.py` 是 Lambda 代理处理器，数据访问通过模块级工厂（`_get_dao()`、`_get_scan_dao()`、`_get_sqs()`、`_get_s3()`）取得 boto3 资源，没有可注入的接缝；表名、队列地址和桶名来自环境变量。
 - 原生 JDBC 链路的 AWS 耦合点有三处：创建与发现时通过 Secrets Manager 读取凭据并校验凭据与 Namespace 的标签绑定（`database_routes.py:239`、`connectors/jdbc.py:614`）；创建后向 SQS 入队，由 Step Functions 状态机调度发现与富化；富化依赖 Bedrock 与 ECS。schema 发现本身（`JdbcConnector.discover_metadata` 与 `dialects.py`）是进程内纯逻辑，仅依赖驱动和凭据输入。
 - 引擎读取目录的原生路径是 `CATALOG_SOURCE` 默认值 `http` 下的 `GET {DATA_CATALOG_URL}/api/v1/catalogs/{datasourceId}`（`induce_catalog.py:284`），目录结构为 `datasourceId`、`sourceType`、`databases[].tables[].columns[]`；本机目前只通过 `-mock` 标识读取内置夹具。
@@ -15,7 +15,7 @@
 
 **Goals:**
 
-- 原生 Web、Smithy 契约、`packages/sources` 与 `packages/ontology-engine` 源码零改动；全部扩展位于 `deploy/vs-onto-engine-local/` 与启动脚本。
+- 原生 Web、Smithy 契约、`packages/sources` 与 `packages/ontology-engine` 源码零改动；全部扩展位于 `deploy/macos/vs-onto-engine-local/` 与启动脚本。
 - 复用原生 JDBC 连接器、方言、表评审与状态枚举，不重新实现发现逻辑。
 - 新增的每项装配（路由组、凭据端点、表记录协议端点、扫描工作进程、数据目录、PostgreSQL 容器）都能独立关闭。
 
@@ -37,7 +37,7 @@
 
 ### 决策 2：用 Secrets Manager 协议兼容端点提供本机凭据
 
-新增 `deploy/vs-onto-engine-local/secrets_endpoint.py`，实现 `GetSecretValue` 与 `DescribeSecret`/`ListTags`（含凭据的 Namespace 绑定标签），数据来自启动时指定、已加入版本控制忽略的本机凭据文件。入口与扫描工作进程通过 boto3 的服务级端点环境变量把 Secrets Manager 调用指向该端点。`jdbcConfiguration.credentialSecretArn` 字段承载本机凭据的 ARN 形式标识，标识须满足 Smithy `SecretArn` 形状的约束。
+新增 `deploy/macos/vs-onto-engine-local/secrets_endpoint.py`，实现 `GetSecretValue` 与 `DescribeSecret`/`ListTags`（含凭据的 Namespace 绑定标签），数据来自启动时指定、已加入版本控制忽略的本机凭据文件。入口与扫描工作进程通过 boto3 的服务级端点环境变量把 Secrets Manager 调用指向该端点。`jdbcConfiguration.credentialSecretArn` 字段承载本机凭据的 ARN 形式标识，标识须满足 Smithy `SecretArn` 形状的约束。
 
 - **理由**：原生代码在创建、绑定校验和发现三处读取 Secrets Manager，协议兼容端点让这三处无需改动即可工作，并保留"凭据必须绑定到 Namespace"的原生安全语义（本机凭据文件中的标签声明允许使用该凭据的 Namespace）。这与 ExtendDB、EventBridge 端点、embed server 是同一模式。
 - **备选**：给 `JdbcConnector` 和绑定校验增加可注入的凭据提供者——需要修改原生源码，违反保护范围，否决。
@@ -45,7 +45,7 @@
 
 ### 决策 3：本机扫描工作进程替代 SQS 与 Step Functions
 
-新增 `deploy/vs-onto-engine-local/scan_worker.py`，轮询本机扫描任务表中未完成的任务，按原生状态机发现步骤所传的事件结构构造事件，调用未修改的 `coa_sources.database.pipeline.discovery_handler.handler`，由它完成连接、发现、表记录写入与状态推进。入口进程不设置 `SCAN_QUEUE_URL`，因此原生处理器只写入扫描任务记录而不入队。
+新增 `deploy/macos/vs-onto-engine-local/scan_worker.py`，轮询本机扫描任务表中未完成的任务，按原生状态机发现步骤所传的事件结构构造事件，调用未修改的 `coa_sources.database.pipeline.discovery_handler.handler`，由它完成连接、发现、表记录写入与状态推进。入口进程不设置 `SCAN_QUEUE_URL`，因此原生处理器只写入扫描任务记录而不入队。
 
 原生状态机除了调用处理器，还负责扫描任务记录的状态写入（`sources-stack.ts` 的 `makeDbStatusUpdate`：`DISCOVERING`、`ENRICHING`、`COMPLETED`，失败链为 `FAILED`）；处理器自身不写扫描任务状态。工作进程按同一顺序补上这些状态写入，并以原生 `SourceStatus` 与错误链语义落终态：发现或"无富化"推进失败时，扫描任务记录写 `FAILED` 与客户端可读的 `errorMessage`，数据源行按处理器的失败路径落 `SCAN_FAILED`。联邦步骤（Athena 联邦目录）不在装配范围（见 Non-Goals），工作进程不执行它，`queryable` 保持原生 JDBC 数据源在联邦前的 `false`。
 
@@ -57,7 +57,7 @@ SQS 对每个任务只投递一次；轮询没有这种投递保证，工作进�
 
 ### 决策 4：本地数据目录按引擎原生 HTTP 契约提供已评审的表
 
-新增 `deploy/vs-onto-engine-local/data_catalog_endpoint.py`，提供 `GET /api/v1/catalogs/{datasourceId}`，从本机 sources 表读取指定数据源中已批准的表与列，转换为引擎的目录结构（数据库、表、列、数据类型、主键、外键）。引擎进程通过 `DATA_CATALOG_URL` 指向该端点，`CATALOG_SOURCE` 保持默认 `http`。
+新增 `deploy/macos/vs-onto-engine-local/data_catalog_endpoint.py`，提供 `GET /api/v1/catalogs/{datasourceId}`，从本机 sources 表读取指定数据源中已批准的表与列，转换为引擎的目录结构（数据库、表、列、数据类型、主键、外键）。引擎进程通过 `DATA_CATALOG_URL` 指向该端点，`CATALOG_SOURCE` 保持默认 `http`。
 
 - **理由**：这是引擎原生的目录读取路径，本机本体生成因此直接读取真实发现的 schema，无需改动引擎，也无需 `-mock` 标识。
 - **备选**：把发现结果导出为夹具 JSON 并沿用 `-mock` 路径——每次评审变化都要重新导出，且 `-mock` 是测试约定，不适合作为交付路径，否决。
@@ -72,7 +72,7 @@ SQS 对每个任务只投递一次；轮询没有这种投递保证，工作进�
 
 ### 决策 6：DataZone 资产协议兼容端点承载表记录与评审记录（实施中发现的缺口）
 
-初稿类图把发现的表记录画为直接写入 ExtendDB，实施核实后确认与原生实现不符：未修改的 `discovery_handler` 经 `metadata_writer.write_to_datazone` → `SMUSClient`（boto3 `datazone` 客户端）写入 DataZone 资产，原生 `ListTables`/`GetTable`/评审/元数据更新路由与重扫合并基线也全部通过同一协议读写。没有该协议的兼容端点，任何一次扫描都会在资产写入处失败，`metadataEnrichmentEnabled=false` 的推进也就无从发生。因此新增 `deploy/vs-onto-engine-local/datazone_endpoint.py`，以 rest-json 协议实现本装配实际触达的操作子集：
+初稿类图把发现的表记录画为直接写入 ExtendDB，实施核实后确认与原生实现不符：未修改的 `discovery_handler` 经 `metadata_writer.write_to_datazone` → `SMUSClient`（boto3 `datazone` 客户端）写入 DataZone 资产，原生 `ListTables`/`GetTable`/评审/元数据更新路由与重扫合并基线也全部通过同一协议读写。没有该协议的兼容端点，任何一次扫描都会在资产写入处失败，`metadataEnrichmentEnabled=false` 的推进也就无从发生。因此新增 `deploy/macos/vs-onto-engine-local/datazone_endpoint.py`，以 rest-json 协议实现本装配实际触达的操作子集：
 
 - 资产操作：`Search`、`CreateAsset`、`CreateAssetRevision`、`GetAsset`、`DeleteAsset`（REST 路径取自 botocore `datazone` 服务模型 `/v2/domains/{domainIdentifier}/...`）。
 - 项目操作：`CreateProject`、`CreateProjectMembership`、`DeleteProject`，语义与 `api_entry.py` 现有 NNI 兼容监听一致（项目 ID 从 Namespace UUID 派生），使入口的 `AWS_ENDPOINT_URL_DATAZONE` 可以单地址同时服务控制面命名空间流与 sources 表操作。
@@ -308,7 +308,7 @@ sequenceDiagram
 
 评审结论：
 
-- **依赖方向**：新增代码全部位于 `deploy/vs-onto-engine-local/` 与启动脚本，只依赖原生包；原生包不反向依赖自托管模块，也没有循环依赖。
+- **依赖方向**：新增代码全部位于 `deploy/macos/vs-onto-engine-local/` 与启动脚本，只依赖原生包；原生包不反向依赖自托管模块，也没有循环依赖。
 - **原生入口无本地分支**：原生处理器通过环境变量取得表名、端点地址与开关，自托管差异全部由装配根注入，原生代码中不出现任何本地模式或部署判断。
 - **无重复实现**：数据源契约、授权、表评审状态机、JDBC 发现与目录读取都直接调用原生实现；新增模块只做协议转换与编排。
 - **独立关闭**：EP-1 至 EP-6 各有开关或独立进程，关闭后入口与引擎回到原生默认行为；两个路由组可同时启用，也可单独关闭。

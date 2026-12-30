@@ -2,8 +2,8 @@
 
 ## 实施范围回顾
 
-- `deploy/vs-onto-engine-local/ontology_prefix_binding.py`：绑定存储、PUT 预确认检查、注入原生模块的分派/受理守卫。
-- `deploy/vs-onto-engine-local/api_entry.py` + `scripts/vs-onto-engine-local.sh`：`OntologyPrefixRoutes` 路由组与 `VS_ONTO_ENGINE_PREFIX_BINDING=1` 启动完整性耦合。
+- `deploy/macos/vs-onto-engine-local/ontology_prefix_binding.py`：绑定存储、PUT 预确认检查、注入原生模块的分派/受理守卫。
+- `deploy/macos/vs-onto-engine-local/api_entry.py` + `scripts/vs-onto-engine-local.sh`：`OntologyPrefixRoutes` 路由组与 `VS_ONTO_ENGINE_PREFIX_BINDING=1` 启动完整性耦合。
 - `packages/web-app/src/pages/OntologyPage.tsx` + `NamespacePage` 设置卡片：管理员确认入口与 Induce 弹窗自动读取只读展示。
 - 单测：`tests/unit/test_vs_onto_engine_local_ontology_prefix.py`（51 项）；前端：`OntologyPage.prefix.test.tsx` 等（92 项，2 个文件）。
 - 验收脚本：`scripts/vs-console-induce-prefix-reuse/verify_induce_prefix_reuse.py`（主阶段 P0–P4、`--p4-only` 恢复模式、`--flag-off` 对照阶段）。
@@ -60,7 +60,7 @@
 1. **控制台实例**：`vite.local.ts` 启动器不可用（coa-local-api 未运行，且 Keycloak 中 `coa-local-web` 未注册 5173 回调、管理员口令不可得）。改用默认 vite（5173）+ 扩展 `packages/web-app/public/runtime-config.json`（`localProfile`/`localNamespaceManagement`/`localOntology`/`localOntologyPrefix` = true，`clientId: coa-native-web`，`apiEndpoint: http://127.0.0.1:8337`）。验收结束后该文件已还原为原始内容，未随本变更提交。
 2. **入口 flag 集**：entry 必须带全部路由组 flag（`PREFIX_BINDING`+`CP_ROUTES`+`SOURCES_ROUTES`+`CREDENTIAL_ALIAS`+`BULK_REVIEW`+`INDUCIBLE_PROJECTION`）重启，否则缺组时 CORS 预检 403（路由组未绑定，OPTIONS 落空）。
 3. **engine 补 `VS_ONTO_ENGINE_DATA_CATALOG=1`**：一次重启遗漏该 flag，`table_to_ontology` 归纳回落到原生默认 `localhost:8003`，任务以 `[Errno 61] Connection refused` 失败；补齐后指向 8341 的 catalog 端点，任务正常完成。
-4. **B 空间密钥**：验收要求 B 空间自有 JDBC 源，而既有密钥仅绑定 A 的 UUID。在 `deploy/vs-onto-engine-local/jdbc-credentials.json` 增加 `vsjdbc/pc-insurance-pcapp-B-local01`（同一本机测试凭据，`coa:namespace` 标签为 B 的 UUID），重启 secrets 端点（8339）后脚本以 `B_SECRET_ARN` 引用。
+4. **B 空间密钥**：验收要求 B 空间自有 JDBC 源，而既有密钥仅绑定 A 的 UUID。在 `deploy/macos/vs-onto-engine-local/jdbc-credentials.json` 增加 `vsjdbc/pc-insurance-pcapp-B-local01`（同一本机测试凭据，`coa:namespace` 标签为 B 的 UUID），重启 secrets 端点（8339）后脚本以 `B_SECRET_ARN` 引用。
 5. **恢复模式**：引擎对已受理归纳去重（`duplicate_of`）且在途提案守卫拒绝二次派发，失败重跑不能简单重复 P3/P4。脚本新增 `--p4-only` 与两条恢复分支（检测 B 已有 pending 提案或已受理 pc# 本体时复用既有状态），恢复路径在 steps.jsonl 中以 `resumed: true` 标注，其对应的真实执行证据取自前次运行的 PASS 记录。
 6. **错误文案等待**：`get_by_text(re.escape(...))` 把转义反斜杠当字面量导致永不匹配；改为原始字符串子串匹配（脚本修正，非产品缺陷）。
 

@@ -12,7 +12,7 @@
 - **A4（4.1–4.5）**
   - 4.1 独立入口：`build_orchestrator` 装配唯一策略，Tier-1/Tier-3 依赖为延迟替身（显式路径触碰即抛错，测试断言 touches 为空）；`coa_serve/local_query_app.py` 独立验证令牌/身份/Cedar、重建可信 profile、payload 门在分派前、`timeoutMs`→单调 Deadline；版本不匹配与扩展关闭在模型读取前拒绝；`coa-local-query-serve` 启动模块注入共享身份与授权服务。见 `test_local_serve_assembly.py::TestOrchestratorAssembly`、`test_local_query_app.py`。
   - 4.2/4.3/4.5：BoundNeo4jExecutor 与 LocalCommunityExecutor 同契约；激活+独立查询双证明、测试证明拒绝、身份/角色/数据库探测；锁定驱动 `unit_of_work(timeout=…)`、无重试延长、取消与迟到结果丢弃；同步点换代旧请求零业务读取、新请求重规划、双域交错隔离。见 `test_cypher_bound_executor.py`、`test_cypher_verified_executor.py`。
-  - 4.4 审计抽查（`test_local_serve_assembly.py::TestAuditSampling`）：成功记录 `executed` + 行数 + 全脱敏字段集；域内拒绝无任何执行记录（不虚构业务读取）；图源故障 `refused/stage=read/reason=executor.driver_unavailable` 且 `row_count=null`。部署、换代与回退步骤见 [deploy/vs02a/README.md](../../../deploy/vs02a/README.md)。
+  - 4.4 审计抽查（`test_local_serve_assembly.py::TestAuditSampling`）：成功记录 `executed` + 行数 + 全脱敏字段集；域内拒绝无任何执行记录（不虚构业务读取）；图源故障 `refused/stage=read/reason=executor.driver_unavailable` 且 `row_count=null`。部署、换代与回退步骤见 [deploy/macos/vs02a/README.md](../../../deploy/macos/vs02a/README.md)。
 
 ## 5.3 静态检查与开闭验证
 

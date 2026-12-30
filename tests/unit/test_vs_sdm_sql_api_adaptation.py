@@ -21,7 +21,7 @@ import pytest
 
 # isort: off
 
-# The harnesses put deploy/sdm-connector and tests/unit on sys.path first.
+# The harnesses put deploy/shared/sdm-connector and tests/unit on sys.path first.
 from vs_sdm_04_harness import (
     ACTIVE_RELEASE,
     AGGREGATE_SQL,
@@ -80,7 +80,7 @@ from sdm_connector.sql_serve import FederatedModel, SqlServeConfigError, load_sq
 
 pytestmark = pytest.mark.unit
 
-_FIXTURE_DIR = Path(__file__).resolve().parents[2] / "deploy" / "sdm-connector" / "fixtures" / "s00017h_v3"
+_FIXTURE_DIR = Path(__file__).resolve().parents[2] / "deploy" / "shared" / "sdm-connector" / "fixtures" / "s00017h_v3"
 NAMED_SQL = "SELECT materials_name, copy_cnt, material_necessity FROM S00017H ORDER BY id"
 JOIN_COPY_SQL = (
     f"SELECT r.copy_cnt, m.materials_name FROM {DATABASE}.{TABLE} r "

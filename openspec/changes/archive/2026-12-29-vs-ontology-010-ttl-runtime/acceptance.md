@@ -1,6 +1,6 @@
 # VS-ONTOLOGY-010 验收记录
 
-2026-12-29，Mac arm64，Python 3.12.16。实现 5a77cf4。单模型 S00017G（item_impl_detail v4），本地回环受控验收。复跑步骤见 deploy/sdm-connector/README.md 的「单模型 TTL 读取」。
+2026-12-29，Mac arm64，Python 3.12.16。实现 5a77cf4。单模型 S00017G（item_impl_detail v4），本地回环受控验收。复跑步骤见 deploy/shared/sdm-connector/README.md 的「单模型 TTL 读取」。
 
 ## 输入与证据边界
 

@@ -12,7 +12,7 @@
 
 ### EP3 · 组合审核和归纳，独立校验可激活的部署
 
-**符合，前提是发布资格由受控流程签发。** 新增 BindingWorkflow 组合现有接口，无需更改归纳策略或键编辑接口。[目录投影](../../../deploy/vs-onto-engine-local/data_catalog_endpoint.py#L115)会过滤未获准列，必须在审批后重新核对键列。[原生主体模板](../../../packages/ontology-engine/src/coa_ontology/inducer/strategies/base.py#L1600)缺键时可选首列。SDM 校验器在归纳前检查粒度、顺序、人工冲突和可见列，归纳后比对主体模板和版本。保留其他源的默认规则。
+**符合，前提是发布资格由受控流程签发。** 新增 BindingWorkflow 组合现有接口，无需更改归纳策略或键编辑接口。[目录投影](../../../../deploy/macos/vs-onto-engine-local/data_catalog_endpoint.py#L115)会过滤未获准列，必须在审批后重新核对键列。[原生主体模板](../../../packages/ontology-engine/src/coa_ontology/inducer/strategies/base.py#L1600)缺键时可选首列。SDM 校验器在归纳前检查粒度、顺序、人工冲突和可见列，归纳后比对主体模板和版本。保留其他源的默认规则。
 
 以 SDM 独立保证或稳定完整结果作为键证据。只登记核准的出向关系，列对或分组不可还原则待审。将源、模型版本、审核快照、映射摘要及候选部署写入受控清单。即使其他入口直接完成原生部署，也无法仅凭该部署取得 EP5 的就绪资格。
 
@@ -96,7 +96,7 @@ sequenceDiagram
 
 ### 实施决策（任务 1.1–1.2）
 
-- **新增模块位置**　`deploy/sdm-connector/sdm_connector/binding_evidence.py` 与 `binding_workflow.py`，全部逻辑放在 SDM 连接器目录，不改动原生 `coa_sources`、`coa_common` 或本体引擎包；组合通过原生 Lambda 处理器的代理事件完成（与控制台同一 Wire 契约）。
+- **新增模块位置**　`deploy/shared/sdm-connector/sdm_connector/binding_evidence.py` 与 `binding_workflow.py`，全部逻辑放在 SDM 连接器目录，不改动原生 `coa_sources`、`coa_common` 或本体引擎包；组合通过原生 Lambda 处理器的代理事件完成（与控制台同一 Wire 契约）。
 - **键证据口径**　仅接受 `sdm-key-attestation` 与 `authorized-result-scan` 两种证据来源；`platform-declared` Hub 关系只算结构信息，不构成键保证。Hub-only 候选一律拒绝，不做首列回退。
 - **校验风格**　所有失败原因一次性收集（不短路），候选列按原生键编辑器同样的保序去重（`dict.fromkeys`）处理，`0` 视为有效键值、`None` 与空白串视为缺失。
 - **外键登记策略**　只登记引用方（出向声明所在表）的 `VERIFIED` 出向关系；入向仅作交叉核对，引用方未声明则整批挂起。任一 pending 使整批拒绝（不做部分登记），PATCH 前合并管理员的既有外键（既有条目优先），无可登记内容时不发 PATCH——空声明绝不会清空手工关系。

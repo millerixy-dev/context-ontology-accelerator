@@ -21,7 +21,7 @@
 
 ## 复跑入口
 
-先按 010 部署说明准备同一份 TTL 清单、只读 SDM 绑定及限时主体授权。按 deploy/sdm-connector/llm.md 配置正式客户端。仅在隔离验收环境运行 scripts/vs_ontology_011_mock.py，传入模型模拟密钥文件和证据路径。MCP 完整链路复用 scripts/vs_ontology_010_acceptance.py 的 verify 及真实主体。对照脚本 scripts/vs_ontology_011_compare.py 接收 --manifest、--evidence，读取既有 SDM 测试凭据及 SDM_API_KEYS_FILE。
+先按 010 部署说明准备同一份 TTL 清单、只读 SDM 绑定及限时主体授权。按 deploy/shared/sdm-connector/llm.md 配置正式客户端。仅在隔离验收环境运行 scripts/vs_ontology_011_mock.py，传入模型模拟密钥文件和证据路径。MCP 完整链路复用 scripts/vs_ontology_010_acceptance.py 的 verify 及真实主体。对照脚本 scripts/vs_ontology_011_compare.py 接收 --manifest、--evidence，读取既有 SDM 测试凭据及 SDM_API_KEYS_FILE。
 
 ## 剩余验收
 

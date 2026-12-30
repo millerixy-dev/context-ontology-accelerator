@@ -25,12 +25,15 @@ import pytest
 pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_DEPLOY_DIR = _REPO_ROOT / "deploy" / "vs-onto-engine-local"
+_DEPLOY_DIR = _REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local"
 _SQS_SCRIPT = _DEPLOY_DIR / "sqs_endpoint.py"
 _WORKER_SCRIPT = _DEPLOY_DIR / "bulk_review_worker.py"
 
 if not (_SQS_SCRIPT.exists() and _WORKER_SCRIPT.exists()):
-    pytest.skip("deploy/vs-onto-engine-local/ is absent from this checkout (public mirror)", allow_module_level=True)
+    pytest.skip(
+        "deploy/macos/vs-onto-engine-local/ is absent from this checkout (public mirror)",
+        allow_module_level=True,
+    )
 
 
 def _load(name: str, path: Path) -> ModuleType:

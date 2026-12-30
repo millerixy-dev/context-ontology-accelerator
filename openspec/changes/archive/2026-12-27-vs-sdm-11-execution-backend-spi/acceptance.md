@@ -18,10 +18,10 @@
 
 ## 实际接口与装配
 
-- 逻辑计划（EP11.1）：[execution_backend.py](../../../../deploy/sdm-connector/sdm_connector/execution_backend.py) `freeze_logical_plan` 在绑定与审计完成后、引擎方言渲染前冻结 `LogicalPlan`（trino 规范化文本含绑定字面量、排序参数对、关系→列映射、`policy_digest`）；`SingleModelPolicy.approve` 与联邦 `_approve_join` 都在 `_finalize` 前冻结；与 `ApprovedPlan.logical` 并存，复用 `read_specs`；无逻辑计划的旧策略走既有单后端路径，不从渲染文本逆推。
+- 逻辑计划（EP11.1）：[execution_backend.py](../../../../deploy/shared/sdm-connector/sdm_connector/execution_backend.py) `freeze_logical_plan` 在绑定与审计完成后、引擎方言渲染前冻结 `LogicalPlan`（trino 规范化文本含绑定字面量、排序参数对、关系→列映射、`policy_digest`）；`SingleModelPolicy.approve` 与联邦 `_approve_join` 都在 `_finalize` 前冻结；与 `ApprovedPlan.logical` 并存，复用 `read_specs`；无逻辑计划的旧策略走既有单后端路径，不从渲染文本逆推。
 - 后端协议（EP11.2）：`ExecutionBackend`（`prepare`/`execute`/`aclose`）+ `CompiledTarget` + 只读 `BackendExecutionContext`（plan/specs/reader/budget/deadline/`max_full_rows`/`schema_scope`/probe，不含凭据值与 `TrustedQueryContext`）；执行器 `_verify_target` 按声明方言解析、拒绝 CTE/子查询、核准函数白名单、关系集合精确相等、规范化文本与冻结计划逐字一致（`backend-target-invalid` / `backend-target-divergence`），校验通过才进入 `execute`；`before-delivery` 探针由两条路径共享，`finally` 统一 `aclose`。
 - DataFusion 封装（EP11.3）：`DataFusionEngine.prepare` 仅编译（trino→postgres 渲染并复解析，不可读即 `backend-plan-unreadable`），`execute` 复用共享 `read_all_pages`/`register_and_run`（每请求独占会话、页末按 `page-returned-rows`、共享预算与探针），`aclose` 释放句柄；`EXECUTION_BACKEND_FACTORIES` + `resolve_execution_backend_factory`（未知名 `ValueError`）。
-- 装配接线：[sql_serve.py](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py) `SqlServeConfig.executionBackend`（缺省空串=旧路径）→ 装配期解析为 `SdmSqlStrategy.backend_factory` → 每次执行构造实例；显式指定但未注册的实现启动即拒绝（`SqlServeConfigError`）。默认装配仍是旧单后端路径，13 才调整部署默认值。
+- 装配接线：[sql_serve.py](../../../../deploy/shared/sdm-connector/sdm_connector/sql_serve.py) `SqlServeConfig.executionBackend`（缺省空串=旧路径）→ 装配期解析为 `SdmSqlStrategy.backend_factory` → 每次执行构造实例；显式指定但未注册的实现启动即拒绝（`SqlServeConfigError`）。默认装配仍是旧单后端路径，13 才调整部署默认值。
 
 ## 与 12 / 13 的交接
 

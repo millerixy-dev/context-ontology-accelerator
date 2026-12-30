@@ -15,9 +15,9 @@ SDM-11 至 13 已归档。当前源码仍允许自托管计算。下面是 014 �
 
 | 位置与现状 | 014 实施方式 | 必须保留 |
 |---|---|---|
-| [启动装配](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py) 顶层导入 LocalSqlEngine，策略保存会话工厂，选择 SDM 后仍创建 QueryClientFactory | 修改连接器组合根，只注入 SdmPushdownEngine 工厂，删除分支、会话默认值与业务取页客户端装配。只在配置入口兼容旧值 | 既有 SQL 服务入口、域源解析、部署和资格核对 |
-| [执行器](../../../../deploy/sdm-connector/sdm_connector/query_executor.py) 缺工厂或逻辑计划会走 `_run_legacy`，正常委派前也构造 reader | 删除隐式执行、拉页注册和会话清理分支。缺依赖或计划直接拒绝。收窄私有上下文，移除取页字段和 `max_full_rows`，结果结束证据不再默认为行集页末 | QueryExecutor / QueryResult 签名、PlanPolicy、逻辑计划、SQL Firewall、参与方检查与请求预算 |
-| [后端协议](../../../../deploy/sdm-connector/sdm_connector/execution_backend.py) 和 进程内引擎 `sql_engine.py` | 保留内部 ExecutionBackend 协议与依赖注入，删除 DataFusionEngine、LocalSqlEngine、选择器和专用渲染。测试可注入替身 | [下推实现](../../../../deploy/sdm-connector/sdm_connector/sql_pushdown.py) 从批准的逻辑计划生成 PG 子集 SQL，重新核验表、列、函数和范围 |
+| [启动装配](../../../../deploy/shared/sdm-connector/sdm_connector/sql_serve.py) 顶层导入 LocalSqlEngine，策略保存会话工厂，选择 SDM 后仍创建 QueryClientFactory | 修改连接器组合根，只注入 SdmPushdownEngine 工厂，删除分支、会话默认值与业务取页客户端装配。只在配置入口兼容旧值 | 既有 SQL 服务入口、域源解析、部署和资格核对 |
+| [执行器](../../../../deploy/shared/sdm-connector/sdm_connector/query_executor.py) 缺工厂或逻辑计划会走 `_run_legacy`，正常委派前也构造 reader | 删除隐式执行、拉页注册和会话清理分支。缺依赖或计划直接拒绝。收窄私有上下文，移除取页字段和 `max_full_rows`，结果结束证据不再默认为行集页末 | QueryExecutor / QueryResult 签名、PlanPolicy、逻辑计划、SQL Firewall、参与方检查与请求预算 |
+| [后端协议](../../../../deploy/shared/sdm-connector/sdm_connector/execution_backend.py) 和 进程内引擎 `sql_engine.py` | 保留内部 ExecutionBackend 协议与依赖注入，删除 DataFusionEngine、LocalSqlEngine、选择器和专用渲染。测试可注入替身 | [下推实现](../../../../deploy/shared/sdm-connector/sdm_connector/sql_pushdown.py) 从批准的逻辑计划生成 PG 子集 SQL，重新核验表、列、函数和范围 |
 | 授权、发布、排序与行集协议 | 单独辨认仅用于分页的排序键、页长、终页和取行授权，不作为 SQL 执行前提。独立基准与行键核验仍按各自协议取证 | 主体及凭据的逐模型、逐列、运算和源端范围证明，业务 ORDER BY、已审核关系、发布标识与读取一致性 |
 | [依赖清单](../../../../pyproject.toml)、uv.lock、许可清单和镜像 | 删除直接 datafusion 依赖，检查 pyarrow 的其他消费者后仅移除专属依赖，重新锁定、构建并校验 NOTICE | 不改其他工作负载及 SDM 服务端可能使用的同名组件 |
 
@@ -85,4 +85,4 @@ sequenceDiagram
 
 ## Migration Plan
 
-依 [部署迁移步骤](../../../../deploy/sdm-connector/README.md#sdm-only-migration) 盘点、预检、排空、切换并验证。014 以离线契约与干净安装验证收口。09 负责真实单模型，10 负责获准同源 JOIN 与隔离，最终放行顺序为 014 → 09 → 10。旧取行许可不可转作 SQL 许可。失败撤销资格，仅能恢复已验证的单入口版本或保持关闭。
+依 [部署迁移步骤](../../../../deploy/shared/sdm-connector/README.md#sdm-only-migration) 盘点、预检、排空、切换并验证。014 以离线契约与干净安装验证收口。09 负责真实单模型，10 负责获准同源 JOIN 与隔离，最终放行顺序为 014 → 09 → 10。旧取行许可不可转作 SQL 许可。失败撤销资格，仅能恢复已验证的单入口版本或保持关闭。

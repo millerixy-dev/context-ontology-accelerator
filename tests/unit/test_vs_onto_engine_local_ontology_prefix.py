@@ -52,12 +52,15 @@ from moto import mock_aws
 pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_DEPLOY_DIR = _REPO_ROOT / "deploy" / "vs-onto-engine-local"
+_DEPLOY_DIR = _REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local"
 _ENTRY = _DEPLOY_DIR / "api_entry.py"
 _SCRIPT = _REPO_ROOT / "scripts" / "vs-onto-engine-local.sh"
 
 if not _ENTRY.exists():
-    pytest.skip("deploy/vs-onto-engine-local/ is absent from this checkout (public mirror)", allow_module_level=True)
+    pytest.skip(
+        "deploy/macos/vs-onto-engine-local/ is absent from this checkout (public mirror)",
+        allow_module_level=True,
+    )
 
 # The engine modules this suite imports resolve their bucket through STS unless
 # the artifacts bucket is pinned, and any stray client must never reach AWS.

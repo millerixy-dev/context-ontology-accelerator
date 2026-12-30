@@ -144,7 +144,7 @@ sequenceDiagram
 
 ### 实施决策（2.2–2.3 实施期间记录）
 
-- **SDM 执行失败经 ContextVar 在 Serve 边界还原，封死伪空集路径**（2.3）　原生 `StructuredQueryTier` 循环把策略异常记为"未命中"并继续（仅三类终止错误除外）→ 编排层返回 404 `NoResultError` → MCP 工具把非 Cypher 策略的 404 译成"成功空集"（`resultRows: []`）。SDM 的分页 502、快照漂移等执行失败会被伪装成合法空结果。修复限定在 SDM 模块（不触碰原生策略循环，OCP）：[sql_serve.py](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py) 以 `_MAPPED_FAILURE` ContextVar 由适配器在抛出前记录受控错误，每次 dispatch 复位，`_dispatch` 的 `except ServeError` 优先还原其自身状态与类型——交付的是受控错误而非空集。故障矩阵四例断言 `"resultRows" not in parsed` 即回归证据。
+- **SDM 执行失败经 ContextVar 在 Serve 边界还原，封死伪空集路径**（2.3）　原生 `StructuredQueryTier` 循环把策略异常记为"未命中"并继续（仅三类终止错误除外）→ 编排层返回 404 `NoResultError` → MCP 工具把非 Cypher 策略的 404 译成"成功空集"（`resultRows: []`）。SDM 的分页 502、快照漂移等执行失败会被伪装成合法空结果。修复限定在 SDM 模块（不触碰原生策略循环，OCP）：[sql_serve.py](../../../../deploy/shared/sdm-connector/sdm_connector/sql_serve.py) 以 `_MAPPED_FAILURE` ContextVar 由适配器在抛出前记录受控错误，每次 dispatch 复位，`_dispatch` 的 `except ServeError` 优先还原其自身状态与类型——交付的是受控错误而非空集。故障矩阵四例断言 `"resultRows" not in parsed` 即回归证据。
 - **路由移除后的原生语义按检查顺序断言**（2.2）　原生 query 工具先过 Cypher 能力门（该装配下 `nl_to_cypher` → `STRATEGY_UNAVAILABLE`，先于判权），未路由的 `nl_to_sql` 落入原生分派由身份边界拒绝（`AUTHENTICATION_REQUIRED`）。两种应答都证明路由移除生效且原生契约自答；Cypher 装配的显式图查询回归由前置归档的分派扩展测试保留，shutdown 套件证明 SQL 路由从不认领该策略。
 
 ## Risks / Trade-offs

@@ -14,7 +14,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SDM_DIR = _REPO_ROOT / "deploy" / "sdm-connector"
+_SDM_DIR = _REPO_ROOT / "deploy" / "shared" / "sdm-connector"
 if str(_SDM_DIR) not in sys.path:
     sys.path.insert(0, str(_SDM_DIR))
 

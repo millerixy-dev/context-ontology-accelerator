@@ -294,7 +294,7 @@ C003 无订单，仍应出现在客户键集中。产品到供应商按产品建
 
 ### 7. 单独保存核验记录与生效指向
 
-**本地 M1 验收**　[S2 装载脚本](../../../../scripts/vs01-load-s2.py) 持有一次性 Community 管理员凭据，仅在脚本内装载和读回合成数据。脚本核实业务库只读，在临时 SQLite 中演练绑定激活，重建容器后读回同一卷及绑定。报告输出 `activation_eligible=false` 和 `test_binding.scope=disposable-test-state`。临时资源随测试清理，正式控制库不变。复现方式见 [S2 本地联调](../../../../deploy/vs01/s2/README.md)。
+**本地 M1 验收**　[S2 装载脚本](../../../../scripts/vs01-load-s2.py) 持有一次性 Community 管理员凭据，仅在脚本内装载和读回合成数据。脚本核实业务库只读，在临时 SQLite 中演练绑定激活，重建容器后读回同一卷及绑定。报告输出 `activation_eligible=false` 和 `test_binding.scope=disposable-test-state`。临时资源随测试清理，正式控制库不变。复现方式见 [S2 本地联调](../../../../deploy/macos/vs01/s2/README.md)。
 
 **正式交付**　上述作用域仅出现在演练报告中。VS01 的正式管理命令仍检查登记、独立只读证明及核验报告，不接受脚本的测试证明。独立账号和真实图源激活的实机验收延后，见[本地验收记录](../../../../docs/local/vs01-dev-environment.md#72-和-73-本地验收记录)。绑定记录中的作用域校验和测试专用查询接口由 VS02 跟踪。
 

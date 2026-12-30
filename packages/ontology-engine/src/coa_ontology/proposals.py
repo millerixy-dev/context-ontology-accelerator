@@ -66,7 +66,7 @@ _log = logging.getLogger("proposals.accept")
 router = APIRouter()
 
 # Dispatch guard injected by the self-hosted assembly (see
-# deploy/vs-onto-engine-local/ontology_prefix_bootstrap.py, change
+# deploy/macos/vs-onto-engine-local/ontology_prefix_bootstrap.py, change
 # vs-console-induce-prefix-reuse design D4). Called with (namespace, proposal
 # ontology_id, resolved target ontology_id) AFTER the target is resolved but
 # BEFORE any accept write; raises HTTPException(409/503) on conflict. None

@@ -7,10 +7,10 @@
 
 ## 回放样本来源
 
-- **命名样本**　[fixtures/s00017h_v3_published_code](../../../../deploy/sdm-connector/fixtures/s00017h_v3_published_code/)：控制台资源 id `S00017H` ≠ 发布编码 `item_material_requirement`，公共字段 0 基序号（任务 1.1 补充形状）。
+- **命名样本**　[fixtures/s00017h_v3_published_code](../../../../deploy/shared/sdm-connector/fixtures/s00017h_v3_published_code)：控制台资源 id `S00017H` ≠ 发布编码 `item_material_requirement`，公共字段 0 基序号（任务 1.1 补充形状）。
 - **同名样本**　04 夹具（viewId 与 code 相同）保留做兼容回归；`materials_id` 声明类型与历史观察的差异按[设计 Risks](design.md#risks--trade-offs) 保留。
 - **伴生模型**　06 夹具 `S00018M` v1（物料批次，镜像关系 `materials_id → item_material_requirement.materials_id`），用于经实际工厂的联邦回放。
-- **行集规模**　去敏回放读取 501 行（第 500/501 行共享 Hub 值的边界样本）；真实观察行计数 350279 以能力台账 limits 文本登记（[sql_capability.py](../../../../deploy/sdm-connector/sdm_connector/sql_capability.py)），非本机实测。
+- **行集规模**　去敏回放读取 501 行（第 500/501 行共享 Hub 值的边界样本）；真实观察行计数 350279 以能力台账 limits 文本登记（[sql_capability.py](../../../../deploy/shared/sdm-connector/sdm_connector/sql_capability.py)），非本机实测。
 
 ## 单元回归
 
@@ -26,10 +26,10 @@
 
 ## 实际接口与装配
 
-- 运行时契约（EP7.1–7.2）：[runtime_contract.py](../../../../deploy/sdm-connector/sdm_connector/runtime_contract.py) 冻结 `ModelRuntimeContract`；[query_executor.py](../../../../deploy/sdm-connector/sdm_connector/query_executor.py) `_check_live_protocol` 先身份后声明逐字段比对，同版本路径/分页/页末/排序漂移在业务读取前拒绝（`protocol-declaration-drift`），计划只引用核准值。
-- 查询凭据（EP7.3）：[query_credentials.py](../../../../deploy/sdm-connector/sdm_connector/query_credentials.py) `QueryCredentialProvider` + `QueryClientFactory`；`SqlServeConfig.queryAuthMode` 显式选择 bearer/api_key；两类凭据不可用映射 `DataSourceUnavailableError("The query credential is not configured.")`。
-- SQL 能力台账（EP7.4）：[sql_capability.py](../../../../deploy/sdm-connector/sdm_connector/sql_capability.py) 四种调用常量、`SqlCallEvidence`（去敏回放证据 + 适用边界）、`SqlCapabilityContract`（只含凭据引用）、`require_sql_submission` 提交门；`from_runtime_contract` 以 EP7.1 冻结契约为唯一身份来源。
-- 集成装配：[sql_serve.py](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py) 启动循环逐模型校验运行时契约；`federationModels` 装配伴生模型；`queryAuthMode` 选择凭据提供器。集成桩仅替换三个部署自有接缝（`build_http_identity`、`build_service`、SQL writer），其余全真实。
+- 运行时契约（EP7.1–7.2）：[runtime_contract.py](../../../../deploy/shared/sdm-connector/sdm_connector/runtime_contract.py) 冻结 `ModelRuntimeContract`；[query_executor.py](../../../../deploy/shared/sdm-connector/sdm_connector/query_executor.py) `_check_live_protocol` 先身份后声明逐字段比对，同版本路径/分页/页末/排序漂移在业务读取前拒绝（`protocol-declaration-drift`），计划只引用核准值。
+- 查询凭据（EP7.3）：[query_credentials.py](../../../../deploy/shared/sdm-connector/sdm_connector/query_credentials.py) `QueryCredentialProvider` + `QueryClientFactory`；`SqlServeConfig.queryAuthMode` 显式选择 bearer/api_key；两类凭据不可用映射 `DataSourceUnavailableError("The query credential is not configured.")`。
+- SQL 能力台账（EP7.4）：[sql_capability.py](../../../../deploy/shared/sdm-connector/sdm_connector/sql_capability.py) 四种调用常量、`SqlCallEvidence`（去敏回放证据 + 适用边界）、`SqlCapabilityContract`（只含凭据引用）、`require_sql_submission` 提交门；`from_runtime_contract` 以 EP7.1 冻结契约为唯一身份来源。
+- 集成装配：[sql_serve.py](../../../../deploy/shared/sdm-connector/sdm_connector/sql_serve.py) 启动循环逐模型校验运行时契约；`federationModels` 装配伴生模型；`queryAuthMode` 选择凭据提供器。集成桩仅替换三个部署自有接缝（`build_http_identity`、`build_service`、SQL writer），其余全真实。
 
 ## 与 08 / 12 的交接
 

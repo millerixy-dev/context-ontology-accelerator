@@ -39,10 +39,13 @@ from moto import mock_aws
 pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPT = _REPO_ROOT / "deploy" / "vs-onto-engine-local" / "datazone_endpoint.py"
+_SCRIPT = _REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local" / "datazone_endpoint.py"
 
 if not _SCRIPT.exists():
-    pytest.skip("deploy/vs-onto-engine-local/ is absent from this checkout (public mirror)", allow_module_level=True)
+    pytest.skip(
+        "deploy/macos/vs-onto-engine-local/ is absent from this checkout (public mirror)",
+        allow_module_level=True,
+    )
 
 
 def _load() -> ModuleType:

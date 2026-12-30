@@ -36,5 +36,5 @@
 
 ## 未验证范围
 
-- TRAE 真实客户端（IDE 内 MCP 配置加载与 `x-coa-correlation-id` 透传）未在本机 TRAE 会话内实测；配置按 [deploy/local-test-accounts/README.md](../../../deploy/local-test-accounts/README.md) 交付，Streamable HTTP + Bearer 注入为标准能力。
+- TRAE 真实客户端（IDE 内 MCP 配置加载与 `x-coa-correlation-id` 透传）未在本机 TRAE 会话内实测；配置按 [deploy/macos/local-test-accounts/README.md](../../../../deploy/macos/local-test-accounts/README.md) 交付，Streamable HTTP + Bearer 注入为标准能力。
 - 令牌更换（替换 `accounts.json` 并重启双进程）未专项重放，行为由启动快照校验单测覆盖。

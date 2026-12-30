@@ -40,10 +40,10 @@ os.environ.setdefault("MOTO_ACCOUNT_ID", "000000000000")
 os.environ["AWS_REGION"] = "us-east-1"
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SDM_DIR = _REPO_ROOT / "deploy" / "sdm-connector"
+_SDM_DIR = _REPO_ROOT / "deploy" / "shared" / "sdm-connector"
 
 if not (_SDM_DIR / "sdm_connector").exists():
-    pytest.skip("deploy/sdm-connector/ is absent from this checkout", allow_module_level=True)
+    pytest.skip("deploy/shared/sdm-connector/ is absent from this checkout", allow_module_level=True)
 
 # isort: off
 

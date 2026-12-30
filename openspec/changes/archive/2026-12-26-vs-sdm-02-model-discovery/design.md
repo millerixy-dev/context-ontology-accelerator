@@ -12,7 +12,7 @@
 
 ### EP2 · 专用进程注册 MetadataConnector 实现，隔离任务来源
 
-**有条件符合。** [ScanWorker](../../../deploy/vs-onto-engine-local/scan_worker.py#L76) 支持指定任务表，轮询时先认领再读源。01 的独立 Sources 实例与本 worker 使用同一专用 SOURCE_SCAN_JOBS_TABLE。按部署隔离写入方和消费方，通用 worker 无权读取该表，专用入口只将已绑定 SDM 作业写入该表。禁止让两组 worker 在同一未分区任务表上竞争后再按源分流。若尚不能隔离，保持消费关闭。
+**有条件符合。** [ScanWorker](../../../../deploy/macos/vs-onto-engine-local/scan_worker.py#L76) 支持指定任务表，轮询时先认领再读源。01 的独立 Sources 实例与本 worker 使用同一专用 SOURCE_SCAN_JOBS_TABLE。按部署隔离写入方和消费方，通用 worker 无权读取该表，专用入口只将已绑定 SDM 作业写入该表。禁止让两组 worker 在同一未分区任务表上竞争后再按源分流。若尚不能隔离，保持消费关闭。
 
 [工厂](../../../packages/sources/src/coa_sources/database/connectors/__init__.py#L25)用无参构造且注册表为进程全局。专用进程启动时仅替换 CUSTOM_CONNECTOR 对应项，未启用时不导入装配。无参分派类从进程内只读配置获取依赖，不缓存请求身份。保留[原生绑定复核与配置映射](../../../packages/sources/src/coa_sources/database/pipeline/discovery_handler.py#L691)，从 namespace_id 和 data_source_id 查源，核对 ARN、派生目录与库。实现侧执行原生过滤语义与白名单交集。禁止读取模型行，禁用 AI 富化。
 

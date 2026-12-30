@@ -31,10 +31,13 @@ from moto import mock_aws
 pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SCRIPT = _REPO_ROOT / "deploy" / "vs-onto-engine-local" / "scan_worker.py"
+_SCRIPT = _REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local" / "scan_worker.py"
 
 if not _SCRIPT.exists():
-    pytest.skip("deploy/vs-onto-engine-local/ is absent from this checkout (public mirror)", allow_module_level=True)
+    pytest.skip(
+        "deploy/macos/vs-onto-engine-local/ is absent from this checkout (public mirror)",
+        allow_module_level=True,
+    )
 
 
 def _load() -> ModuleType:
@@ -280,16 +283,19 @@ def test_rescan_event_claim_row_from_failed_rescan(tables: Any) -> None:
     assert event["hadOpenRescan"] == "true"
 
 
-def test_poll_filters_terminal_and_in_flight_jobs(tables: Any) -> None:
+def test_poll_filters_terminal_and_in_flight_jobs(tables: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SMUS_DOMAIN_ID", "domain-1")
+    monkeypatch.setenv("NAMESPACES_TABLE", "test-namespaces")
     _seed_source(tables)
     _seed_scan_job(tables, status="COMPLETED", sk="2026-12-25T00:00:01.000000Z")
     _seed_scan_job(tables, status="FAILED", sk="2026-12-25T00:00:02.000000Z")
     _seed_scan_job(tables, status="IN_PROGRESS", sk="2026-12-25T00:00:03.000000Z")
-    recorder = Recorder()
-    worker = _make_worker(tables, recorder.discovery, recorder.enrichment)
+    discovery, enrichment = Recorder(), Recorder()
+    worker = _make_worker(tables, discovery.discovery, enrichment.enrichment)
 
     assert worker.poll_and_dispatch() is True
-    assert len(recorder.calls) == 1
+    assert len(discovery.calls) == 1
+    assert len(enrichment.calls) == 1
     assert worker.poll_and_dispatch() is False  # terminal rows never re-run
 
     # A row already recorded as in flight (same process) is not re-picked.

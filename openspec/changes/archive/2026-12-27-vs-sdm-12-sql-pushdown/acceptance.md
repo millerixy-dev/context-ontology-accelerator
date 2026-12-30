@@ -22,12 +22,12 @@
 
 ## 实际接口与装配
 
-- 传输（EP12.1）：[api_client.py](../../../../deploy/sdm-connector/sdm_connector/api_client.py) 新增 `post_sdm_json`——与 `read_sdm_json` 同一套 URL 守卫（scheme/host/userinfo/query/fragment/路径校验、`_RejectRedirect` 拒绝跟随重定向），POST 体为 JSON，凭据由调用方头部携带，401/403/5xx 与传输失败折叠为 `SdmApiError(stage, status, detail)`。
-- 客户端（EP12.1）：[sql_pushdown.py](../../../../deploy/sdm-connector/sdm_connector/sql_pushdown.py) `SdmSqlClient`——地址只来自装配期部署配置（`SqlServeConfig.sqlQueryPath`，`_is_sql_path` 校验路径形态），绝不取自工具输入、重定向或控制台样本；凭据经 EP7.3 `QueryCredentialProvider` 每次提交解析（bearer=`Authorization`、api_key=`X-API-Key`），请求体 `{statement, participants, maxRows}`。
+- 传输（EP12.1）：[api_client.py](../../../../deploy/shared/sdm-connector/sdm_connector/api_client.py) 新增 `post_sdm_json`——与 `read_sdm_json` 同一套 URL 守卫（scheme/host/userinfo/query/fragment/路径校验、`_RejectRedirect` 拒绝跟随重定向），POST 体为 JSON，凭据由调用方头部携带，401/403/5xx 与传输失败折叠为 `SdmApiError(stage, status, detail)`。
+- 客户端（EP12.1）：[sql_pushdown.py](../../../../deploy/shared/sdm-connector/sdm_connector/sql_pushdown.py) `SdmSqlClient`——地址只来自装配期部署配置（`SqlServeConfig.sqlQueryPath`，`_is_sql_path` 校验路径形态），绝不取自工具输入、重定向或控制台样本；凭据经 EP7.3 `QueryCredentialProvider` 每次提交解析（bearer=`Authorization`、api_key=`X-API-Key`），请求体 `{statement, participants, maxRows}`。
 - 编译器（EP12.2）：`SdmSqlCompiler.prepare` 把冻结计划渲染为 PG 方言目标（复解析 + 自渲染一致），仅放行顶层只读 SELECT 并拒绝 17 类非读语句构造；`render_submission` 在执行器复核之后才执行——把批准逻辑关系重命名为逐模型已发布 code（`node.this` 重写），回改名复解析比对规范化 SQL 证明等价（`backend-target-divergence` 拒绝任何漂移）。物理表名与 catalog 永不出现在提交文本；参数已由冻结计划绑定为字面量，无用户文本拼接。
 - 信封验证（EP12.3）：`_verified_envelope` 锁定记录型契约——有序列名（唯一非空）、`columnTypes` 覆盖全部列（空集同样校验）、行键与列精确相等、`hasMore` 布尔、`hasMore` 与 N+1 行数证据一致（`maxRows = plan.max_rows + 1`；不一致即 `sql-result-end` 拒绝，不猜截断）、参与方回显逐一核对 code/version/snapshot（漂移即 `version-drift`）；`resolvedSql` 等内部字段只丢弃不透传。
 - 下推引擎：`SdmPushdownEngine` 按 EP11.2 `ExecutionBackend` 实现——`prepare` 只编译、`execute` 一次提交（剩余预算作为传输超时，取消即断连；`remaining<=0` 先拒绝）、`aclose` 空释放；执行器既有 `_verify_target`（方言解析、CTE/子查询排除、函数白名单、关系集合精确相等、规范化一致性）与 `before-first-read`/`before-delivery` 探针对下推路径同样生效。
-- 装配接线：[sql_serve.py](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py) `SqlServeConfig.sqlQueryPath`（配置加载期校验：pushdown 后端必须配对 `sqlQueryPath`、路径形态守卫）；`build_sql_serve_runtime` 在 `executionBackend=sdm-pushdown` 时构造共享 `SdmSqlClient`（凭据提供者与分页读同一 EP7.3 选择）并经 `backend_factory` 每次执行构造引擎。默认装配不变，部署默认值仍由 13 调整。
+- 装配接线：[sql_serve.py](../../../../deploy/shared/sdm-connector/sdm_connector/sql_serve.py) `SqlServeConfig.sqlQueryPath`（配置加载期校验：pushdown 后端必须配对 `sqlQueryPath`、路径形态守卫）；`build_sql_serve_runtime` 在 `executionBackend=sdm-pushdown` 时构造共享 `SdmSqlClient`（凭据提供者与分页读同一 EP7.3 选择）并经 `backend_factory` 每次执行构造引擎。默认装配不变，部署默认值仍由 13 调整。
 
 ## 与 13 / 09 / 10 的交接
 

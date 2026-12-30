@@ -20,13 +20,13 @@ def load(name, path):
 
 @pytest.fixture
 def consumer():
-    return load("vkg_consumer_test", "deploy/vs-onto-engine-local/vkg_consumer.py")
+    return load("vkg_consumer_test", "deploy/macos/vs-onto-engine-local/vkg_consumer.py")
 
 
 @pytest.fixture
 def runtime(monkeypatch):
     monkeypatch.setenv("NAMESPACE", "ns-a")
-    return load("vkg_runtime_test", "deploy/vs-onto-engine-local/vkg_runtime.py")
+    return load("vkg_runtime_test", "deploy/macos/vs-onto-engine-local/vkg_runtime.py")
 
 
 def event(did="d1"):

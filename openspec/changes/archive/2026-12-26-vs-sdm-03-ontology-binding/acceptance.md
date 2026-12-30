@@ -83,4 +83,4 @@ VS-SDM-03　SDM 本体绑定与发布候选的验收记录。规格场景（[spe
 
 ## 凭据泄露检查
 
-对 `deploy/sdm-connector/` 与全部 SDM-03 测试文件执行密钥模式扫描（AKIA/ASIA 访问键、私钥块、secret_access_key、长随机 Bearer）零匹配；唯一含 `password` 字样的位置是验收域 `describe_schema` 调用的 `password="unused"`——`resolve_schema` 签名要求的占位合成值，本地控制路径不消费，非真实凭据。元数据凭据经环境变量注入（与 SDM-02 一致），发布与发现全程零业务读取，无任何真实凭据或 `.env` 内容进入代码、日志或本记录。
+对 `deploy/shared/sdm-connector/` 与全部 SDM-03 测试文件执行密钥模式扫描（AKIA/ASIA 访问键、私钥块、secret_access_key、长随机 Bearer）零匹配；唯一含 `password` 字样的位置是验收域 `describe_schema` 调用的 `password="unused"`——`resolve_schema` 签名要求的占位合成值，本地控制路径不消费，非真实凭据。元数据凭据经环境变量注入（与 SDM-02 一致），发布与发现全程零业务读取，无任何真实凭据或 `.env` 内容进入代码、日志或本记录。

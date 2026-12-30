@@ -1,6 +1,6 @@
 # Tasks
 
-直接依赖已归档的 [03](../../archive/2026-12-26-vs-sdm-03-ontology-binding/acceptance.md) 和 [04](../../archive/2026-12-26-vs-sdm-04-query-executor/acceptance.md)。以既有回环夹具验证单模型契约贯通。归档前记录真实 SDM 的验证缺口与 [05 在线跟踪项](../2026-12-27-vs-sdm-05-tier2-mcp/tasks.md)。
+直接依赖已归档的 [03](../2026-12-26-vs-sdm-03-ontology-binding/acceptance.md) 和 [04](../2026-12-26-vs-sdm-04-query-executor/acceptance.md)。以既有回环夹具验证单模型契约贯通。归档前记录真实 SDM 的验证缺口与 [05 在线跟踪项](../2026-12-27-vs-sdm-05-tier2-mcp/tasks.md)。
 
 ## 1. 发现与审核引用
 

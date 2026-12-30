@@ -25,6 +25,6 @@
 
 ## Impact
 
-- 未来实现范围为现有 `deploy/vs-onto-engine-local/` 外围入口、配置、必要兼容端点与验证脚本。原生默认入口和既有自托管入口不变，无公共契约变更。
+- 未来实现范围为现有 `deploy/macos/vs-onto-engine-local/` 外围入口、配置、必要兼容端点与验证脚本。原生默认入口和既有自托管入口不变，无公共契约变更。
 - 演示复用现有 Keycloak + ExtendDB + PostgreSQL、SeaweedFS 和单实例单数据集 Fuseki/TDB2；政务客户 PoC 仍采用客户环境标准版 ExtendDB + 客户 PostgreSQL，以及客户已准入的 S3 兼容存储，现场复验作为后续工作。
 - 验收以真实原生浏览器为准。原生 UI 登录、Namespace 创建、Identity/Permissions 授权与撤权，以及新建 UUID 的本体页面与只读 API 交接均有可观察证据。当前仅生成规划产物，实施待评审后执行。

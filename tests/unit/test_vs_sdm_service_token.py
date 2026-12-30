@@ -44,7 +44,7 @@ def test_renewal_rotation_and_rejection(tmp_path: Path, monkeypatch: pytest.Monk
 def test_published_metadata_keeps_identity(tmp_path: Path) -> None:
     server = FixtureServer()
     try:
-        fixture = Path(__file__).resolve().parents[2] / "deploy/sdm-connector/fixtures/s00017g_live_envelope"
+        fixture = Path(__file__).resolve().parents[2] / "deploy/shared/sdm-connector/fixtures/s00017g_live_envelope"
         code = "item_impl_detail"
         view_id = "S00017G"
         for suffix in ("api-protocol", "detail", "outputs", "inputs", "relations"):

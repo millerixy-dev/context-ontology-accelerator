@@ -19,7 +19,7 @@
   - 路由：`test_a_withdrawn_grant_refuses_before_any_submission`——撤权在任何提交前拒绝。
 - **排空与切换**：配置切换仅在重启后生效，运行中实例继续按旧配置服务（排空语义）；`test_a_restarted_assembly_binds_the_pushdown_backend_under_both_accepted_spellings`——重启后省略与 `sdm` 两种写法均绑定唯一下推工厂。
 - **恢复单入口或保持关闭**：`test_a_restart_to_an_invalid_config_refuses_and_keeps_the_running_instance`——重启到无效配置拒绝且保持运行实例；DataFusion 路径已删除、无旧引擎可回退，失败只能恢复到已验证的单入口版本或保持关闭（与[迁移计划](design.md#migration-plan)一致）。
-- **干净安装模板**：[sql-serve.example.json](../../../../deploy/sdm-connector/sql-serve.example.json) 为 014 兼容模板（无 `executionBackend`、`sqlQueryPath` 占位）；现场升级步骤见[部署迁移说明](../../../../deploy/sdm-connector/README.md#sdm-only-migration)。
+- **干净安装模板**：[sql-serve.example.json](../../../../deploy/shared/sdm-connector/sql-serve.example.json) 为 014 兼容模板（无 `executionBackend`、`sqlQueryPath` 占位）；现场升级步骤见[部署迁移说明](../../../../deploy/shared/sdm-connector/README.md#sdm-only-migration)。
 
 ## 依赖与进程内计算移除
 
@@ -37,5 +37,5 @@
 
 ## 未验证范围与后续
 
-- 真实 SDM SQL 服务端到端（正式路径连通、生产认证、真实数据对账）未验证——交由 [VS-SDM-09](../../archive/2026-12-29-vs-sdm-09-real-model-acceptance/proposal.md) 验收 S00017G 明细、计数与分组对独立基准，[VS-SDM-10](../../vs-sdm-10-federation-isolation/proposal.md) 验收获准同源 JOIN 与隔离。
+- 真实 SDM SQL 服务端到端（正式路径连通、生产认证、真实数据对账）未验证——交由 [VS-SDM-09](../2026-12-29-vs-sdm-09-real-model-acceptance/proposal.md) 验收 S00017G 明细、计数与分组对独立基准，[VS-SDM-10](../../vs-sdm-10-federation-isolation/proposal.md) 验收获准同源 JOIN 与隔离。
 - 真实环境的旧部署现场升级演练（含排空在途请求）未执行；本机演练覆盖配置加载、装配绑定、重启语义与失败关闭的契约级验证，现场步骤按部署迁移说明执行。

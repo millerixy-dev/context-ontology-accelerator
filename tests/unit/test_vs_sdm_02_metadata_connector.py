@@ -27,11 +27,11 @@ import pytest
 pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SDM_DIR = _REPO_ROOT / "deploy" / "sdm-connector"
+_SDM_DIR = _REPO_ROOT / "deploy" / "shared" / "sdm-connector"
 _FIXTURE_DIR = _SDM_DIR / "fixtures" / "s00017h_v3"
 
 if not (_SDM_DIR / "sdm_connector").exists() or not _FIXTURE_DIR.exists():
-    pytest.skip("deploy/sdm-connector/ is absent from this checkout", allow_module_level=True)
+    pytest.skip("deploy/shared/sdm-connector/ is absent from this checkout", allow_module_level=True)
 
 # isort: off
 

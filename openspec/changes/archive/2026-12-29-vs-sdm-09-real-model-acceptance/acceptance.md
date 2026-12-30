@@ -39,8 +39,8 @@
 
 ## 实施组件
 
-- `deploy/sdm-connector/sdm_connector/release_evidence.py`（新增）：`ReleaseEvidenceStore`（文件证据存储，逐请求重读）、`ReleaseEvidenceGate`（就绪复核之外逐请求组合校验）、`ReleaseEvidenceUnavailable`（携带机器可读拒绝原因）。
-- `deploy/sdm-connector/sdm_connector/sql_serve.py`：配置三字段（`releaseEvidencePath`；`acceptanceSubject`/`acceptanceCandidateVersion` 成对校验）；分发阶段先绑定主体与候选版本核对、再过放行证据门；交付前以就绪复核回写的新记录复过证据门；拒绝走既有 `AccessDeniedError` 信封映射，审计自动记录归属。
+- `deploy/shared/sdm-connector/sdm_connector/release_evidence.py`（新增）：`ReleaseEvidenceStore`（文件证据存储，逐请求重读）、`ReleaseEvidenceGate`（就绪复核之外逐请求组合校验）、`ReleaseEvidenceUnavailable`（携带机器可读拒绝原因）。
+- `deploy/shared/sdm-connector/sdm_connector/sql_serve.py`：配置三字段（`releaseEvidencePath`；`acceptanceSubject`/`acceptanceCandidateVersion` 成对校验）；分发阶段先绑定主体与候选版本核对、再过放行证据门；交付前以就绪复核回写的新记录复过证据门；拒绝走既有 `AccessDeniedError` 信封映射，审计自动记录归属。
 - `tests/unit/vs_sdm_07_harness.py`：`write_named_serve_config` 支持三个新配置字段。
 
 ## 真实环境验收（2026-12-27，任务 2.1/2.2/3.1）
@@ -80,7 +80,7 @@ H 独立基准与下推证据需要真实 H 行集，上游 502 阻塞。
   - **跨域**（david，data-steward 仅绑定另一命名空间）：`describe_schema` 与 `query` 均在授权阶段被拒，未转发 serve（关联号 3d0f3799…）。
   - **未绑定主体**（sdm09-unbound，Keycloak 用户无绑定行）：两动作均在授权阶段以身份拒绝关闭，未转发 serve（关联号 de7fefd4…）。
 - **动作与拒绝阶段核对**　MCP 边界日志（`boundary=authorization` 对 `boundary=context_manager`）与 serve 审计（`stage=dispatch`）逐关联号互证：三个拒绝阶段（身份拒绝、路由 Cedar 拒绝、serve 分发放行门）分层闭合，全部拒绝在业务读取前发生。
-- **装配学习（部署配置，非代码变更）**　`COA_LOCAL_DISCOVERY_ROLE_ENABLED=1` 必须在原生 MCP 与 SQL serve 两个进程一致设置，否则持有 ontology-viewer 角色的主体在授权快照校验处失效关闭（503）；发现读取身份为 `coa-reader`（deploy/native-mcp-local/README.md 既有约定）。激活使用与 09 单测相同的联邦分支桩（原生扫描分支已在任务 2.2 于真实契约边界被拒）。
+- **装配学习（部署配置，非代码变更）**　`COA_LOCAL_DISCOVERY_ROLE_ENABLED=1` 必须在原生 MCP 与 SQL serve 两个进程一致设置，否则持有 ontology-viewer 角色的主体在授权快照校验处失效关闭（503）；发现读取身份为 `coa-reader`（deploy/macos/native-mcp-local/README.md 既有约定）。激活使用与 09 单测相同的联邦分支桩（原生扫描分支已在任务 2.2 于真实契约边界被拒）。
 
 ### 信封适配后的扫描重放（2026-12-27，vs-sdm-envelope-adaptation 任务 3.2，任务 2.2 目录回读完成）
 
@@ -147,7 +147,7 @@ S00017H 的 jsonb_array_elements 故障交由 SDM 平台跟踪，H 的独立行�
 
 ## SDM-014 后的验收范围
 
-前文保留原验证环境和历史结果。取页、会话或旧路由测试不计入[单入口验收](../../archive/2026-12-28-vs-sdm-014-sdm-only-execution/design.md)。09 以 S00017G 验收正式服务。S00017H 独立延期。 每个通过审核的计划仅一次 SQL、零模型分页、零自托管会话。独立基准单列，失败零部分交付。此处仅更新口径，未增加实测结论。
+前文保留原验证环境和历史结果。取页、会话或旧路由测试不计入[单入口验收](../2026-12-28-vs-sdm-014-sdm-only-execution/design.md)。09 以 S00017G 验收正式服务。S00017H 独立延期。 每个通过审核的计划仅一次 SQL、零模型分页、零自托管会话。独立基准单列，失败零部分交付。此处仅更新口径，未增加实测结论。
 
 ## 2026-12-28 凭据恢复与正式 SQL API 核验（任务 2.1 完成）
 

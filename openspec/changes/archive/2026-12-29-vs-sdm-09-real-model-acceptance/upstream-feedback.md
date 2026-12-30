@@ -135,7 +135,7 @@ curl -sS -G "$SDM_BASE/api/v1/semantic/item_impl_detail/query" \
 | SDM SQL 唯一计算入口 | 确认正式 SQL API 的认证、各参与模型的版本绑定和变更语义。可通过服务声明、版本固定、可信回执或其他经过验证的方式满足 | 确认单条语句的读取一致性、跨模型语义、授权生效时点，以及结果类型、行数上限和截断标志。单次执行不自动保证跨源共同快照 |
 | 仅限独立对账或行键取证，按需分页 | 确认各页或整个读取周期使用的模型定义与已审核版本一致 | 多页完整读取须有稳定排序、可靠结束条件和可重复读取保证，可评估固定批次、数据快照或经证明的只读窗口。单页仍须验证类型、截断和权限 |
 
-当前下推实现提交 `statement/participants/maxRows`，并要求 `participants` 中回显版本与 `snapshot`，还校验类型及 `hasMore`。这些是夹具契约，正式 SQL API 的实际请求、响应和语义尚未证实。[SDM-014](../../archive/2026-12-28-vs-sdm-014-sdm-only-execution/design.md) 将移除 Serve 的取行计算。分页字段和逐页协议不作为正式 SQL 服务准入条件。等价证据需评审和验证，现有 SQL 校验继续有效。
+当前下推实现提交 `statement/participants/maxRows`，并要求 `participants` 中回显版本与 `snapshot`，还校验类型及 `hasMore`。这些是夹具契约，正式 SQL API 的实际请求、响应和语义尚未证实。[SDM-014](../2026-12-28-vs-sdm-014-sdm-only-execution/design.md) 将移除 Serve 的取行计算。分页字段和逐页协议不作为正式 SQL 服务准入条件。等价证据需评审和验证，现有 SQL 校验继续有效。
 
 ### 请 SDM 确认
 

@@ -22,7 +22,7 @@
 
 ## Impact
 
-- 主要代码：`deploy/vs-onto-engine-local/api_entry.py`（`SourceRoutes.dispatch` 响应后处理）、新增投影模块与启动脚本开关；测试放在 `tests/unit/` 或 `deploy/vs-onto-engine-local/` 对应用例。
+- 主要代码：`deploy/macos/vs-onto-engine-local/api_entry.py`（`SourceRoutes.dispatch` 响应后处理）、新增投影模块与启动脚本开关；测试放在 `tests/unit/` 或 `deploy/macos/vs-onto-engine-local/` 对应用例。
 - 既有契约与行为：原生 `GET /namespaces/{namespaceId}/sources` 的响应结构、字段名、错误语义与授权链路不变；`GET /namespaces/{namespaceId}/sources/{sourceId}` 详情仍返回原生 `PENDING_REVIEW`；`data_catalog_endpoint.py` 与 `scan_worker.py` 不改；EP-4 目录端点与 `POST /induce` 契约不变。
 - 控制台可见差异：投影按列表接口生效，源列表页与命名空间页对符合条件的数据源同样显示 `APPROVED`，详情页仍为 `PENDING_REVIEW`；投影资格与数据目录端点的表级批准判定一致，不附加列级条件。
 - 依赖：不新增外部服务，不访问 AWS；沿用现有 `RouteGroup` 协议与 `CredentialAliasResolver` 已验证的响应后处理位置。

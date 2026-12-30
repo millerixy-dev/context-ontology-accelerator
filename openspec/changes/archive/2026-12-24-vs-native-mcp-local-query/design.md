@@ -12,14 +12,14 @@
 
 - 原生 Server 提供可选的工具分派钩子。通过原生工具的参数模型与结果契约分派本地 `describe_schema` 和显式 `query`。复用 VS02A 的 guard、本地发现、已校验的 `invoke` 客户端及本地 Serve。
 - 本地模式在启动时经 `SCL_LOCAL_*` 显式配置。本地授权 DAO 固定连接已验证的回环端点。显式 SDK 配置隔离本地和原生后端的 AWS 地址及凭据。
-- macOS 宿主机运行 `python -m coa_mcp` 和 `coa-local-query-serve`，依赖使用 Docker 提供的回环端口。客户端连接原生 `/mcp`，Serve 在回环 `/invoke` 独立复核身份和权限。沿用 VS01/VS02A 本地状态目录、已激活图源和只读证明。[VS01 Docker 槽位](../../../deploy/vs01/README.md) · [VS02A 配置与前置条件](../../../deploy/vs02a/README.md)
+- macOS 宿主机运行 `python -m coa_mcp` 和 `coa-local-query-serve`，依赖使用 Docker 提供的回环端口。客户端连接原生 `/mcp`，Serve 在回环 `/invoke` 独立复核身份和权限。沿用 VS01/VS02A 本地状态目录、已激活图源和只读证明。[VS01 Docker 槽位](../../../../deploy/macos/vs01/README.md) · [VS02A 配置与前置条件](../../../../deploy/macos/vs02a/README.md)
 - 本次 VS02A 开发与验收通过原生入口。原有精简入口用于历史切片回归。移除本地启动配置后，原生入口恢复默认后端分派。
 
 ## 身份鉴别与授权
 
 Keycloak 负责登录和签发 OIDC 访问令牌。原生 MCP 的本地装配与本地 Serve 在各自的请求边界验证签发方、签名、有效期、用途、受众和客户端。两端通过 ExtendDB 中的 `(issuer, sub)` 绑定取得稳定的 COA `user-id`，并从同一份 `trust.json` 读取主体启用状态和受信组。令牌中的域限制只收窄权限。角色由 ExtendDB 中的授予记录和 Cedar 策略决定。[OIDC 认证规格](../../specs/local-oidc-authentication/spec.md) · [本地角色管理](../../specs/local-role-management/spec.md)
 
-管理员通过现有工具登记新用户。以下流程使用 VS02A 已登记的零售 Namespace 和已激活的 S2 图源。MCP 接收公开的 Namespace UUID，Serve 用活动部署把该 UUID 解析为 `retail` 域键。两处授权通过同一个稳定主体 ID 关联。[身份管理命令](../../../packages/mcp-server/src/coa_mcp/local_auth/cli.py) · [VS02A 配置](../../../deploy/vs02a/README.md)
+管理员通过现有工具登记新用户。以下流程使用 VS02A 已登记的零售 Namespace 和已激活的 S2 图源。MCP 接收公开的 Namespace UUID，Serve 用活动部署把该 UUID 解析为 `retail` 域键。两处授权通过同一个稳定主体 ID 关联。[身份管理命令](../../../packages/mcp-server/src/coa_mcp/local_auth/cli.py) · [VS02A 配置](../../../../deploy/macos/vs02a/README.md)
 
 ```mermaid
 flowchart TD

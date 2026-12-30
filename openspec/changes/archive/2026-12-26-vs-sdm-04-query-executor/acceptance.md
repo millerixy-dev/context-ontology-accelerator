@@ -52,7 +52,7 @@ VS-SDM-04　SDM 单模型查询执行器的验收记录。规格场景（[spec](
 
 ## 任务 2.3　真实接口对照（阻塞标记）
 
-**阻塞**：本验收环境未接入真实 SDM 平台（与 [SDM-02 归档记录](../../archive/2026-12-26-vs-sdm-02-model-discovery/acceptance.md)一致），历史真实接口 502。按[自托管连接器架构](../../../docs/architecture/coa-sdm-self-hosted-connector.md#验收与回退)约定，502 不作为通用分派或 SDM-05 的开工前置；SDM-05 交付前使用有效服务端凭据复测真实 S00017H，补记模型及目录版本、计划、授权范围、结果计数和耗时，缺少同权限真实对照结果时保持待验收。
+**阻塞**：本验收环境未接入真实 SDM 平台（与 [SDM-02 归档记录](../2026-12-26-vs-sdm-02-model-discovery/acceptance.md)一致），历史真实接口 502。按[自托管连接器架构](../../../docs/architecture/coa-sdm-self-hosted-connector.md#验收与回退)约定，502 不作为通用分派或 SDM-05 的开工前置；SDM-05 交付前使用有效服务端凭据复测真实 S00017H，补记模型及目录版本、计划、授权范围、结果计数和耗时，缺少同权限真实对照结果时保持待验收。
 
 已按夹具完成的部分：
 
@@ -86,7 +86,7 @@ VS-SDM-04　SDM 单模型查询执行器的验收记录。规格场景（[spec](
 
 ## 凭据泄露检查
 
-对 `deploy/sdm-connector/` 三个新模块、共享 harness 与 4 个测试文件执行密钥模式扫描（AKIA/ASIA 访问键、AWS secret、私钥块、password 字面量）零匹配；唯一凭据样值 `query-credential-123456` 与 `meta-credential-abcdef` 为显式合成测试值，查询凭据只出现在回环服务的 Authorization 头断言中，未写入日志、清单或错误消息（诊断脱敏测试锁定）。
+对 `deploy/shared/sdm-connector/` 三个新模块、共享 harness 与 4 个测试文件执行密钥模式扫描（AKIA/ASIA 访问键、AWS secret、私钥块、password 字面量）零匹配；唯一凭据样值 `query-credential-123456` 与 `meta-credential-abcdef` 为显式合成测试值，查询凭据只出现在回环服务的 Authorization 头断言中，未写入日志、清单或错误消息（诊断脱敏测试锁定）。
 
 ## 未验证范围
 

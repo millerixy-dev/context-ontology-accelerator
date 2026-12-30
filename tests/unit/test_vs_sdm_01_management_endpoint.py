@@ -37,12 +37,13 @@ from botocore.exceptions import ClientError
 pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SDM_DIR = _REPO_ROOT / "deploy" / "sdm-connector"
-_ENTRY_SCRIPT = _REPO_ROOT / "deploy" / "vs-onto-engine-local" / "api_entry.py"
+_SDM_DIR = _REPO_ROOT / "deploy" / "shared" / "sdm-connector"
+_ENTRY_SCRIPT = _REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local" / "api_entry.py"
 
 if not (_SDM_DIR / "sdm_connector").exists() or not _ENTRY_SCRIPT.exists():
     pytest.skip(
-        "deploy/vs-onto-engine-local/ or deploy/sdm-connector/ is absent from this checkout", allow_module_level=True
+        "deploy/macos/vs-onto-engine-local/ or deploy/shared/sdm-connector/ is absent from this checkout",
+        allow_module_level=True,
     )
 
 os.environ.setdefault("AWS_REGION", "us-east-1")

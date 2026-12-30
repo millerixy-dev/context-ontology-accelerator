@@ -15,10 +15,10 @@
 
 ## 实际接口与装配
 
-- 计划策略：[federation.py](../../../../deploy/sdm-connector/sdm_connector/federation.py) 的 `FederatedPlanPolicy` 装饰 EP4 `SingleModelPolicy`——单表语句逐字节委派原策略；多表语句按一个计划核准：共享授权域与快照基准、逐参与者激活与协议核验（`verify_activation`）、连接结构与批准关系（`JoinValidator`，等值 INNER/LEFT，双向任一候选外键即可证明）、逐模型批准列，随后冻结与 EP4 相同的 `ApprovedPlan`。新拒绝原因码：`unapproved-relation`、`unsupported-join-structure`、`ambiguous-column`、`approval-unreadable`。
+- 计划策略：[federation.py](../../../../deploy/shared/sdm-connector/sdm_connector/federation.py) 的 `FederatedPlanPolicy` 装饰 EP4 `SingleModelPolicy`——单表语句逐字节委派原策略；多表语句按一个计划核准：共享授权域与快照基准、逐参与者激活与协议核验（`verify_activation`）、连接结构与批准关系（`JoinValidator`，等值 INNER/LEFT，双向任一候选外键即可证明）、逐模型批准列，随后冻结与 EP4 相同的 `ApprovedPlan`。新拒绝原因码：`unapproved-relation`、`unsupported-join-structure`、`ambiguous-column`、`approval-unreadable`。
 - 外键证据：审批时从记录的绑定候选读取（`_declared_foreign_keys`），按逻辑表名建键；发现指纹不含外键，协调器重导出指纹保证候选与激活一致。
-- 执行器泛化：[query_executor.py](../../../../deploy/sdm-connector/sdm_connector/query_executor.py) 的 `ApprovedPlan` 增加 `participants`（`ModelReadSpec` 每参与者：发布版本、校验和、查询路径、核准全序、快照基准、引用列与声明列），`read_specs()` 兼容单模型计划；`_read_pages` 共享一个页读取器与预算逐侧读取，`_run_session` 每逻辑表注册一次、按声明列注册结构，探测阶段（读取前/页间/交付前）语义不变。
-- 装配与配置：[sql_serve.py](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py) 按 Serve 配置 `federationModels`（伴生模型 code 列表）装配 `FederatedAssembly`；缺省或留空即单模型 EP4。多模型请求分派核验全部 code，表允许清单合并参与模型，交付前复核全部模型。
+- 执行器泛化：[query_executor.py](../../../../deploy/shared/sdm-connector/sdm_connector/query_executor.py) 的 `ApprovedPlan` 增加 `participants`（`ModelReadSpec` 每参与者：发布版本、校验和、查询路径、核准全序、快照基准、引用列与声明列），`read_specs()` 兼容单模型计划；`_read_pages` 共享一个页读取器与预算逐侧读取，`_run_session` 每逻辑表注册一次、按声明列注册结构，探测阶段（读取前/页间/交付前）语义不变。
+- 装配与配置：[sql_serve.py](../../../../deploy/shared/sdm-connector/sdm_connector/sql_serve.py) 按 Serve 配置 `federationModels`（伴生模型 code 列表）装配 `FederatedAssembly`；缺省或留空即单模型 EP4。多模型请求分派核验全部 code，表允许清单合并参与模型，交付前复核全部模型。
 - harness 契约：[vs_sdm_06_harness.py](../../../../tests/unit/vs_sdm_06_harness.py) 的 `StubRowReader` 模拟查询凭据的列投影与页回显（版本/批次/页码），故障注入（502、批次漂移、慢读、撤权钩子）确定性触发；`RecordingSessionFactory` 包裹真实 `LocalSqlEngine` 记录每次注册与关闭。
 
 ## 调用顺序（联邦交付链）

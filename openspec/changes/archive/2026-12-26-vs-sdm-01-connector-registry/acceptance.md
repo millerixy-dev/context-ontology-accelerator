@@ -2,12 +2,12 @@
 
 ## 实施范围回顾
 
-- `deploy/sdm-connector/sdm_connector/registry.py`：受信注册表——namespace、逻辑 ARN、database、模型与表范围绑定，凭据仅存引用；启动时一次性完整校验，任一缺陷整体拒绝。
-- `deploy/sdm-connector/sdm_connector/guard.py`：`BindingGuard` 在原生鉴权之后、原处理器之前检查连接器写操作（创建、元数据更新）；非 SDM 源一律拒绝。
-- `deploy/sdm-connector/sdm_connector/routes.py`：`SdmSourceRoutes` 经 `SourceRoutes._load_handler` 私有接缝为全部 sources 模板包裹守卫；发现未包裹处理器即启动失败。未修改任何原生文件。
-- `deploy/sdm-connector/sdm_connector/management_endpoint.py`：ListTags 与 Athena Get/Create/DeleteDataCatalog 兼容端点；归属索引要求目录名派生自受信源行；删除从不查注册表。
-- `deploy/sdm-connector/sdm_connector/entry.py`：独立入口；`AWS_ENDPOINT_URL_LAMBDA` / `AWS_ENDPOINT_URL_ATHENA` 缺失即拒绝启动，扫描任务落在 `SOURCE_SCAN_JOBS_TABLE` 隔离表。
-- `deploy/sdm-connector/README.md`：启停顺序、环境变量清单、补偿步骤、信任边界与证据留存口径（任务 2.3 的文档部分）。
+- `deploy/shared/sdm-connector/sdm_connector/registry.py`：受信注册表——namespace、逻辑 ARN、database、模型与表范围绑定，凭据仅存引用；启动时一次性完整校验，任一缺陷整体拒绝。
+- `deploy/shared/sdm-connector/sdm_connector/guard.py`：`BindingGuard` 在原生鉴权之后、原处理器之前检查连接器写操作（创建、元数据更新）；非 SDM 源一律拒绝。
+- `deploy/shared/sdm-connector/sdm_connector/routes.py`：`SdmSourceRoutes` 经 `SourceRoutes._load_handler` 私有接缝为全部 sources 模板包裹守卫；发现未包裹处理器即启动失败。未修改任何原生文件。
+- `deploy/shared/sdm-connector/sdm_connector/management_endpoint.py`：ListTags 与 Athena Get/Create/DeleteDataCatalog 兼容端点；归属索引要求目录名派生自受信源行；删除从不查注册表。
+- `deploy/shared/sdm-connector/sdm_connector/entry.py`：独立入口；`AWS_ENDPOINT_URL_LAMBDA` / `AWS_ENDPOINT_URL_ATHENA` 缺失即拒绝启动，扫描任务落在 `SOURCE_SCAN_JOBS_TABLE` 隔离表。
+- `deploy/shared/sdm-connector/README.md`：启停顺序、环境变量清单、补偿步骤、信任边界与证据留存口径（任务 2.3 的文档部分）。
 - 单测：`tests/unit/test_vs_sdm_01_connector_registry.py`、`test_vs_sdm_01_management_endpoint.py`、`test_vs_sdm_01_registration_flow.py`。
 
 ## 验证结果（2026-12-26）

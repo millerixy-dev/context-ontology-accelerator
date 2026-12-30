@@ -43,7 +43,7 @@ FIXTURES = ROOT / "packages/context-manager/tests/unit"
 @contextmanager
 def temporary_fuseki():
     """Use a fresh TDB2 store and only stop the container created here."""
-    config = ROOT / "deploy/vs01/fuseki/coa-deploy.ttl"
+    config = ROOT / "deploy/macos/vs01/fuseki/coa-deploy.ttl"
     container = subprocess.check_output(
         [
             "docker",

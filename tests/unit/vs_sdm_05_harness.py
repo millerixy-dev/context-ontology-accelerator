@@ -32,7 +32,7 @@ import httpx
 import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SDM_DIR = _REPO_ROOT / "deploy" / "sdm-connector"
+_SDM_DIR = _REPO_ROOT / "deploy" / "shared" / "sdm-connector"
 _TESTS_DIR = Path(__file__).resolve().parent
 
 if str(_SDM_DIR) not in sys.path:

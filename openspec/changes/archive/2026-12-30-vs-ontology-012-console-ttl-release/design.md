@@ -10,16 +10,16 @@
 
 ### 静态单模型 Scan 的正式装配
 
-[通用启动脚本](../../../../scripts/vs-onto-engine-local.sh)装配通用 Sources 与 Worker。[SDM 登记入口](../../../../deploy/sdm-connector/sdm_connector/entry.py)只注册 SdmSourceRoutes，[专用 Worker](../../../../deploy/sdm-connector/sdm_connector/worker_entry.py)才注册进程内连接器。[SDM-09 脚本](../../../../scripts/vs-sdm-09-real-acceptance.py)使用 Moto 和替代目录，不能证明正式进程间的连接。
+[通用启动脚本](../../../../scripts/vs-onto-engine-local.sh)装配通用 Sources 与 Worker。[SDM 登记入口](../../../../deploy/shared/sdm-connector/sdm_connector/entry.py)只注册 SdmSourceRoutes，[专用 Worker](../../../../deploy/shared/sdm-connector/sdm_connector/worker_entry.py)才注册进程内连接器。[SDM-09 脚本](../../../../scripts/vs-sdm-09-real-acceptance.py)使用 Moto 和替代目录，不能证明正式进程间的连接。
 
 1. **登记与路由**　采用自托管外围路由和启动配置，使同一控制台访问通用入口和独立监听的 SDM 入口，避免两者默认端口冲突。创建请求按 customConnectorConfiguration 分派，已有源按命名空间和 sourceId 查持久化的 sourceSubType。专用入口独立验证授权和受信绑定。创建、状态、重扫、表审核走一致的源归属，普通源保留原路径。保留 OIDC、Cedar 和原生授权后 BindingGuard 校验。无权、未知绑定或 SDM 入口失联不得改走通用入口。不得按请求改写进程全局环境或在原生 handler 加 SDM 分支。
 2. **管理与任务**　部署者预注册命名空间、逻辑 ARN、库名、单模型、受信端点与服务端凭据引用。Lambda、Athena SDK 指向自托管管理兼容端点，禁止回退 AWS。创建与重扫生产者和 SDM Worker 使用相同的 SOURCE_SCAN_JOBS_TABLE，与 GENERIC_SOURCE_SCAN_JOBS_TABLE 隔离。启动检查表存在性与隔离，配置不一致拒绝启动。Worker 启动时一次调用 register_local_connector，原生 ScanWorker 经 discovery_handler 在进程内调用 LocalCustomConnector，再由元数据客户端访问真实 SDM。停用扩展后普通源继续工作，专用任务不得被通用 Worker 接管。
-3. **目录与审核**　入口、Worker、目录端点共用 ExtendDB 的源表、命名空间和一致的 DataZone 域与项目。AWS_ENDPOINT_URL_DYNAMODB 指向 ExtendDB，AWS_ENDPOINT_URL_DATAZONE 指向[资产兼容端点](../../../../deploy/vs-onto-engine-local/datazone_endpoint.py)。原生写入和表审核使用同一持久化资产。[Data Catalog](../../../../deploy/vs-onto-engine-local/data_catalog_endpoint.py)经 DATA_CATALOG_URL 向归纳器返回本次已审表。目录域与 SDM 逻辑库分别配置。
-4. **发布绑定**　复用现有审核流程及[清单构建器](../../../../deploy/sdm-connector/sdm_connector/ttl_release_builder.py)。以本次批准的发现快照生成或核验 SDM_BINDING_MANIFEST 中该命名空间唯一候选，匹配 sourceId、模型身份、版本、发现摘要与批准列。拒绝其他源、失效或缺失的候选，禁止直接沿用历史验收清单。目录审核本身不授予查询权限。
+3. **目录与审核**　入口、Worker、目录端点共用 ExtendDB 的源表、命名空间和一致的 DataZone 域与项目。AWS_ENDPOINT_URL_DYNAMODB 指向 ExtendDB，AWS_ENDPOINT_URL_DATAZONE 指向[资产兼容端点](../../../../deploy/macos/vs-onto-engine-local/datazone_endpoint.py)。原生写入和表审核使用同一持久化资产。[Data Catalog](../../../../deploy/macos/vs-onto-engine-local/data_catalog_endpoint.py)经 DATA_CATALOG_URL 向归纳器返回本次已审表。目录域与 SDM 逻辑库分别配置。
+4. **发布绑定**　复用现有审核流程及[清单构建器](../../../../deploy/shared/sdm-connector/sdm_connector/ttl_release_builder.py)。以本次批准的发现快照生成或核验 SDM_BINDING_MANIFEST 中该命名空间唯一候选，匹配 sourceId、模型身份、版本、发现摘要与批准列。拒绝其他源、失效或缺失的候选，禁止直接沿用历史验收清单。目录审核本身不授予查询权限。
 
 #### 控制台扫描分派序列
 
-启用 [SDM_DISPATCH](../../../../deploy/sdm-connector/sdm_connector/dispatch.py) 后，浏览器仍只访问一个 API 入口。图中专用入口和 Worker 是不同进程，任务表隔离决定谁能认领扫描。
+启用 [SDM_DISPATCH](../../../../deploy/shared/sdm-connector/sdm_connector/dispatch.py) 后，浏览器仍只访问一个 API 入口。图中专用入口和 Worker 是不同进程，任务表隔离决定谁能认领扫描。
 
 ```mermaid
 sequenceDiagram
@@ -64,7 +64,7 @@ Mac 关闭 Fuseki。真实用户通过 Scan → Sources → Connect source → D
 | --- | --- | --- |
 | P0 | [start_deployment](../../../../packages/ontology-engine/src/coa_ontology/versions/deploy.py#L468) 在启动 worker 前限定后端并检查图绑定。仅替换 worker 仍会访问图服务 | 在装配时选择一次部署策略，预检与后台执行使用同一实例。预检保留类绑定冲突拒绝 |
 | P0 | [原生 ACTIVE](../../../../packages/ontology-engine/src/coa_ontology/versions/registry.py) 与 [TTL 文件](../../../../libs/model-runtime/src/coa_model_runtime/ttl.py) 分开切换时，崩溃可使控制台显示 v2 而查询仍使用 v1 | ACTIVE 是唯一活动版本来源，清单按部署 ID 不可变存放，两个读端解析同一条记录 |
-| P1 | [原生快照](../../../../packages/ontology-engine/src/coa_ontology/versions/publish.py#L647) 使用 mappings.r2rml，[现有构建器](../../../../deploy/sdm-connector/sdm_connector/ttl_manifest.py#L28) 使用 r2rml-mappings.ttl。[SQL 绑定](../../../../deploy/sdm-connector/sdm_connector/ttl_context.py#L50) 还要求 release 与审核指纹一致 | 在构建器边界适配文件名，复用映射校验。区分本体版本、部署 ID 和 SDM 审核版本，禁止用 v2 覆盖 SDM release |
+| P1 | [原生快照](../../../../packages/ontology-engine/src/coa_ontology/versions/publish.py#L647) 使用 mappings.r2rml，[现有构建器](../../../../deploy/shared/sdm-connector/sdm_connector/ttl_manifest.py#L28) 使用 r2rml-mappings.ttl。[SQL 绑定](../../../../deploy/shared/sdm-connector/sdm_connector/ttl_context.py#L50) 还要求 release 与审核指纹一致 | 在构建器边界适配文件名，复用映射校验。区分本体版本、部署 ID 和 SDM 审核版本，禁止用 v2 覆盖 SDM release |
 | P1 | [publish_version](../../../../packages/ontology-engine/src/coa_ontology/versions/publish.py#L158) 对历史未版本化图有引导读取。[提案](../../../../packages/ontology-engine/src/coa_ontology/proposals.py#L1617)还会清理草稿图 | 先核对完整调用链。保留已存在的候选 TTL 和快照生成，按实际图调用点适配。已有未迁移图的域拒绝启用 TTL，禁止当作空域 |
 
 ### 一个部署扩展点

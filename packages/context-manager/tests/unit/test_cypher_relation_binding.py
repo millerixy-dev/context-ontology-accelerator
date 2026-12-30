@@ -13,7 +13,7 @@ from coa_serve.tier2.cypher.terms import BoundClass, TermBindingError
 
 from .test_cypher_relation_declarations import TERM, lexicon
 
-ROOT = Path(__file__).resolve().parents[4] / "deploy/vs01/s2"
+ROOT = Path(__file__).resolve().parents[4] / "deploy/macos/vs01/s2"
 SOURCE = BoundClass(word="客户", iri=TERM["domain"], graph=TERM["graph"], label="Customer")
 TARGET = BoundClass(word="订单", iri=TERM["range"], graph="https://coa.local/retail/sales", label="SalesOrder")
 

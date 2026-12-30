@@ -30,7 +30,7 @@ import pytest
 
 # isort: off
 
-# The harnesses put deploy/sdm-connector on sys.path before sdm_connector imports.
+# The harnesses put deploy/shared/sdm-connector on sys.path before sdm_connector imports.
 from vs_sdm_04_harness import (
     DETAIL_COLUMNS,
     DETAIL_SQL,

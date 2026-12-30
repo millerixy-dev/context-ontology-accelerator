@@ -164,7 +164,7 @@ class TestEffectiveModel:
         assert model.graph_source == SOURCE
         assert model.generation == GENERATION
         # The unit fixture's reader account; the deployment sample configures
-        # the independent query account (see deploy/vs02a examples).
+        # the independent query account (see deploy/macos/vs02a examples).
         assert model.target.username == "vs01_reader"
 
     def test_expired_binding_terminates_before_any_order_read(self, tmp_path: Path) -> None:

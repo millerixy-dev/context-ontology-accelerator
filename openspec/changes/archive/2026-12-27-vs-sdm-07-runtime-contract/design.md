@@ -2,7 +2,7 @@
 
 ## Context
 
-[发现清单](../../../../deploy/sdm-connector/sdm_connector/metadata_connector.py#L189)分别保存 viewId、code、table 和 queryProtocol。[Serve 装配](../../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L950)使用 code 请求控制台协议，并只向查询客户端传入 Bearer。[查询客户端](../../../../deploy/sdm-connector/sdm_connector/query_client.py#L62)已支持两种互斥认证方式。现有回环页使用 batch 回显，不能推定所有真实接口均支持。
+[发现清单](../../../../deploy/shared/sdm-connector/sdm_connector/metadata_connector.py#L189)分别保存 viewId、code、table 和 queryProtocol。[Serve 装配](../../../../deploy/shared/sdm-connector/sdm_connector/sql_serve.py#L950)使用 code 请求控制台协议，并只向查询客户端传入 Bearer。[查询客户端](../../../../deploy/shared/sdm-connector/sdm_connector/query_client.py#L62)已支持两种互斥认证方式。现有回环页使用 batch 回显，不能推定所有真实接口均支持。
 
 ### 实施依赖
 
@@ -15,7 +15,7 @@
 ## Decisions
 
 1. **EP7.1 组合快照解析器**　在 build_sql_serve_runtime 注入 RuntimeContractResolver，替代主表和伴随模型的两处即时拼接。按域、源和 code 定位候选引用的不可变快照，控制台路径只使用受信 viewId。以 S00017H 为例，发布编码为 item_material_requirement，逻辑表按审核映射绑定。清单没有 viewId 或摘要时拒绝猜测。
-2. **EP7.2 校验后冻结**　复用 [SingleModelPolicy](../../../../deploy/sdm-connector/sdm_connector/query_executor.py#L411) 的实时身份检查。按批准的端点、版本、checksum、查询路径、排序、页大小和结束语义比对，计划只引用已核准路径。拒绝外部地址、重定向和同版本声明漂移。按实际声明适配版本与行集信封，缺少可证实的快照或页末条件时拒绝全量读取。
+2. **EP7.2 校验后冻结**　复用 [SingleModelPolicy](../../../../deploy/shared/sdm-connector/sdm_connector/query_executor.py#L411) 的实时身份检查。按批准的端点、版本、checksum、查询路径、排序、页大小和结束语义比对，计划只引用已核准路径。拒绝外部地址、重定向和同版本声明漂移。按实际声明适配版本与行集信封，缺少可证实的快照或页末条件时拒绝全量读取。
 3. **EP7.3 增加查询认证实现**　通过请求级客户端工厂注入 QueryCredentialProvider。复用 SdmCredentialResolver.resolve 和 SdmQueryClient，显式选择 bearer 或 api_key。原有 query_bearer 依赖保留已配置 Bearer 的兼容入口，新增 API Key 由工厂按引用解析，不能经 Bearer 字段传递。元数据身份独立。与 08 的交接只包含凭据引用、版本及适用模型，不传密钥。
 
 4. **EP7.4 增加能力契约**　将发布取行与 SQL 提交分开记录。以源、viewId、code、发布版本、契约摘要和凭据引用定位端点。记录只读能力、参数编码、函数与 JOIN 子集、快照保证、授权方式、列类型、结果上限、截断证据和取消语义。仅记录已验证的 SQL 子集、依据和有效期，供下推校验使用，不参与后端选择。07 验证契约，08 验证授权，12 才提交业务 SQL。

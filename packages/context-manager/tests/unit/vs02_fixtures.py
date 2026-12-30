@@ -5,7 +5,7 @@
 release B carries the S2 schema, mapping and the zh-CN query lexicon through
 ``release_files``, deployed and bound by a verification report.
 
-The lexicon is read from the real delivered artifact under ``deploy/vs01/s2``,
+The lexicon is read from the real delivered artifact under ``deploy/macos/vs01/s2``,
 not re-typed here, so the tests verify the bytes a deployment would ship.
 """
 
@@ -48,7 +48,7 @@ from coa_serve.tier2.cypher.model_reader import (
 )
 
 REPO = Path(__file__).resolve().parents[4]
-S2_DIR = REPO / "deploy" / "vs01" / "s2"
+S2_DIR = REPO / "deploy" / "macos" / "vs01" / "s2"
 FIXTURES_PATH = REPO / "packages" / "ontology-engine" / "tests" / "unit" / "vs01_fixtures.py"
 
 NAMESPACE_ID = "7d3c5b10-6b94-4a3d-8b6f-1b6be970d2b1"

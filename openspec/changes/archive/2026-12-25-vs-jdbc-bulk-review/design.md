@@ -13,8 +13,8 @@
 
 | 组件 | 类型 | 职责 |
 | --- | --- | --- |
-| `deploy/vs-onto-engine-local/sqs_endpoint.py` | 新增协议兼容服务 | 回环 HTTP 服务，实现 SQS Query 协议 `SendMessage` / `ReceiveMessage` / `DeleteMessage` / `GetQueueAttributes` / `GetQueueUrl`；内存队列 + 可见性超时，Stdlib only |
-| `deploy/vs-onto-engine-local/bulk_review_worker.py` | 新增外围适配器 | 轮询兼容端点，取到消息后以 SQS 事件形状调用**未修改**的原生 `worker.handler`，成功后 `DeleteMessage`；异常时保留消息等待可见性超时重投 |
+| `deploy/macos/vs-onto-engine-local/sqs_endpoint.py` | 新增协议兼容服务 | 回环 HTTP 服务，实现 SQS Query 协议 `SendMessage` / `ReceiveMessage` / `DeleteMessage` / `GetQueueAttributes` / `GetQueueUrl`；内存队列 + 可见性超时，Stdlib only |
+| `deploy/macos/vs-onto-engine-local/bulk_review_worker.py` | 新增外围适配器 | 轮询兼容端点，取到消息后以 SQS 事件形状调用**未修改**的原生 `worker.handler`，成功后 `DeleteMessage`；异常时保留消息等待可见性超时重投 |
 | `scripts/vs-onto-engine-local.sh` | 装配点 | 新增 `SQS_PORT=8342`、`sqs` 与 `bulk-review-worker` 命令；`VS_ONTO_ENGINE_BULK_REVIEW=1` 时向 `cmd_entry` 注入 `REVIEW_QUEUE_URL` + `AWS_ENDPOINT_URL_SQS`，向 worker 注入原生模块级环境变量（`SOURCES_TABLE`、`SOURCE_SCAN_JOBS_TABLE`、`NAMESPACES_TABLE`、`SMUS_DOMAIN_ID`、`BUCKET_NAME`、`REVIEW_QUEUE_URL`、`AWS_ENDPOINT_URL_SQS`） |
 
 依赖方向：`sqs_endpoint` 无外部依赖；`bulk_review_worker` → 兼容端点（HTTP）+ 原生 `coa_sources.database.bulk_review.worker`；原生模块不感知自托管组件。

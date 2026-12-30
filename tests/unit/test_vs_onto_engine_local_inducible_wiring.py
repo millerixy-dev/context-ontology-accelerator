@@ -31,12 +31,15 @@ from moto import mock_aws
 pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_DEPLOY_DIR = _REPO_ROOT / "deploy" / "vs-onto-engine-local"
+_DEPLOY_DIR = _REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local"
 _ENTRY = _DEPLOY_DIR / "api_entry.py"
 _DATAZONE = _DEPLOY_DIR / "datazone_endpoint.py"
 
 if not _ENTRY.exists() or not _DATAZONE.exists():
-    pytest.skip("deploy/vs-onto-engine-local/ is absent from this checkout (public mirror)", allow_module_level=True)
+    pytest.skip(
+        "deploy/macos/vs-onto-engine-local/ is absent from this checkout (public mirror)",
+        allow_module_level=True,
+    )
 
 # api_entry imports the native authorizer/proxy at module scope; give them the
 # minimal import-time environment before loading.
@@ -104,6 +107,15 @@ def _dispatch(routes: Any) -> tuple[int, bytes]:
         {"namespaceId": NS},
     )
     return status, resp
+
+
+def test_relocated_entry_loads_generated_preflight_contracts() -> None:
+    """Canonical Mac layout must still expose the generated browser CORS routes."""
+    assert _entry._OPENAPI_DIR == _REPO_ROOT / "smithy-generated" / "openapi" / "openapi"
+    preflight = _entry._load_mock_preflight()
+    methods, headers = preflight["/namespaces/{namespaceId}/sources"]
+    assert "POST" in methods
+    assert "Authorization" in headers
 
 
 @pytest.fixture()

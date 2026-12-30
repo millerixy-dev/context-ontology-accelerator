@@ -20,7 +20,7 @@
 ## 实际接口与路由样例
 
 - 唯一扩展点：[backend_dispatch.py](../../../packages/mcp-server/src/coa_mcp/backend_dispatch.py) 的 `BackendSelector.register_discovery_route / register_query_route`。路由条目提供可信来源（authorize）、工具（discovery/query）、域（`namespaces`，`None` 为共享）、显式策略（`match_strategy`）、参数约束（`QueryConstraints(mode, tier_override, require_execution)`）与客户端工厂；解析器返回默认路径、唯一匹配的请求依赖或受控拒绝。路由只选择依赖，不执行查询、不构造工具结果。
-- 装配入口：`local_native.install`（旧 `SCL_LOCAL_*`，语义不变，迁移到同一选择器）、`backend_extension.install`（新 `SCL_MCPX_*`，显式注入授权端点资源与 SQL 客户端工厂）。启动与回退说明见 [deploy/native-mcp-local/README.md](../../../deploy/native-mcp-local/README.md)。
+- 装配入口：`local_native.install`（旧 `SCL_LOCAL_*`，语义不变，迁移到同一选择器）、`backend_extension.install`（新 `SCL_MCPX_*`，显式注入授权端点资源与 SQL 客户端工厂）。启动与回退说明见 [deploy/macos/native-mcp-local/README.md](../../../../deploy/macos/native-mcp-local/README.md)。
 - 路由样例（扩展装配）：
 
 ```python

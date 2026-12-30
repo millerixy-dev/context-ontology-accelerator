@@ -103,7 +103,7 @@ Agent → MCP query → execute_query → Context Manager
   └── 图代次、快照、批次、封存摘要 → 指定 Neo4j 数据库
 ```
 
-1. **构建发布**。复用 [LocalArtifacts.write_release](../../../../packages/ontology-engine/src/coa_ontology/local/artifacts.py) 的 `release_files`，将 [Schema](../../../../deploy/vs01/s2/lpg-schema.json)、[映射](../../../../deploy/vs01/s2/lpg-mapping.json) 和拟新增的中文词表一起写入。清单 `releaseArtifacts` 保存相对路径、长度和 SHA-256。已有发布缺项时创建新发布并重新核验绑定。只有全新临时环境才重建示例 B，不修改既有 B。
+1. **构建发布**。复用 [LocalArtifacts.write_release](../../../../packages/ontology-engine/src/coa_ontology/local/artifacts.py) 的 `release_files`，将 [Schema](../../../../deploy/macos/vs01/s2/lpg-schema.json)、[映射](../../../../deploy/macos/vs01/s2/lpg-mapping.json) 和拟新增的中文词表一起写入。清单 `releaseArtifacts` 保存相对路径、长度和 SHA-256。已有发布缺项时创建新发布并重新核验绑定。只有全新临时环境才重建示例 B，不修改既有 B。
 2. **建立生效绑定**。按 VS01 部署流程在隔离 Fuseki 逐图执行[读回同构校验](../../../../packages/ontology-engine/src/coa_ontology/local/deploy.py)，确认实际读端点后切换 SQLite。执行 `validate_mapping` 核对本地 Turtle、声明图、修订、类型、定义域和值域。核验并绑定同一发布下的 S2 图。测试装配要让临时控制库、制品、Fuseki 与只读 Neo4j 存活至 MCP 联调结束，不能仅模拟激活指针。
 3. **解析查询目标**。沿用 `LocalControl.resolve_namespace` 及 `graph_binding.resolve(database, domain, source)` 的域与源匹配规则。服务端为每个域明确指定唯一查询源，缺失或冲突时停止。对照当前部署序号、发布、清单摘要及核验报告，按清单限定路径读取制品。按 `verify_release` 的规则校验同一份字节再解析，Schema 和映射摘要还必须与核验报告相符。按 [GraphRegistry.resolve](../../../../packages/ontology-engine/src/coa_ontology/local/graph_source.py) 限定目标代次。
 4. **请求时验证**。本地清单与修订决定术语归属，Fuseki 用于确认线上声明。通过 [Jena 适配器](../../../../packages/ontology-engine/src/coa_ontology/local/jena.py) 检查发布所列命名图存在，并在对应图内核对订单类、属性种类、定义域和值域的完整 IRI。保留图 IRI 与 RDF 类型，不能仅比较 `get_namespace_schema` 合并后的标签。缺图、冲突或读端点不可用时终止，不使用草稿或旧版补答。

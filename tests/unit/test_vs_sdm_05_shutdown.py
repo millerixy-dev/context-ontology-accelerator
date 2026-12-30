@@ -24,7 +24,7 @@ from coa_mcp.config import MCPConfig
 
 # isort: off
 
-# The harness puts deploy/sdm-connector and tests/unit on sys.path first.
+# The harness puts deploy/shared/sdm-connector and tests/unit on sys.path first.
 from vs_sdm_05_harness import (
     CODE,
     NS,

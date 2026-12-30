@@ -4,7 +4,7 @@
 
 自托管装配的 EP-1~EP-6（见归档设计 `2026-12-25-vs-jdbc-source-local/design.md`）已经让原生控制台登记 JDBC 数据源、由本机 `scan_worker.py` 调用未修改的 `discovery_handler` 与 `enrichment_handler` 完成发现，并把表级评审结果经 `data_catalog_endpoint.py` 的 `GET /api/v1/catalogs/{datasourceId}` 交给引擎。原生控制台 `packages/web-app/src/pages/OntologyPage.tsx` 的 Induce Ontology 弹窗从 `GET /namespaces/{namespaceId}/sources?sourceType=DATABASE` 读取候选，仅接受 `status` 为 `APPROVED` 或 `COMPLETED` 的项；而本机扫描终态按决策 4 停在 `PENDING_REVIEW`，故真实数据源不出现在下拉中（E2E 脚本 `scripts/vs-native-jdbc-source/verify_ui_jdbc_source.py` 已记录该边界并绕过弹窗调用 `POST /induce`）。
 
-`deploy/vs-onto-engine-local/api_entry.py` 的 `SourceRoutes` 通过 `RouteGroup` 协议把原生 OpenAPI 的 `/namespaces/{namespaceId}/sources…` 全部绑定到未修改的 `coa_sources.api.sources_handler.handler`，并在 `dispatch` 中经过同一个原生授权器。`dispatch` 已存在响应后处理接缝（`CredentialAliasResolver.collapse_response`），为 EP-7 提供了不改原生代码的扩展位置。
+`deploy/macos/vs-onto-engine-local/api_entry.py` 的 `SourceRoutes` 通过 `RouteGroup` 协议把原生 OpenAPI 的 `/namespaces/{namespaceId}/sources…` 全部绑定到未修改的 `coa_sources.api.sources_handler.handler`，并在 `dispatch` 中经过同一个原生授权器。`dispatch` 已存在响应后处理接缝（`CredentialAliasResolver.collapse_response`），为 EP-7 提供了不改原生代码的扩展位置。
 
 ## Goals / Non-Goals
 

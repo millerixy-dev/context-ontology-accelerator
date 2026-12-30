@@ -29,13 +29,14 @@ from moto import mock_aws
 pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SDM_DIR = _REPO_ROOT / "deploy" / "sdm-connector"
-_DEPLOY_DIR = _REPO_ROOT / "deploy" / "vs-onto-engine-local"
+_SDM_DIR = _REPO_ROOT / "deploy" / "shared" / "sdm-connector"
+_DEPLOY_DIR = _REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local"
 _ENTRY_SCRIPT = _DEPLOY_DIR / "api_entry.py"
 
 if not _ENTRY_SCRIPT.exists() or not (_SDM_DIR / "sdm_connector").exists():
     pytest.skip(
-        "deploy/vs-onto-engine-local/ or deploy/sdm-connector/ is absent from this checkout", allow_module_level=True
+        "deploy/macos/vs-onto-engine-local/ or deploy/shared/sdm-connector/ is absent from this checkout",
+        allow_module_level=True,
     )
 
 os.environ.setdefault("ONTOLOGY_ENGINE_ENDPOINT", "http://127.0.0.1:8336")

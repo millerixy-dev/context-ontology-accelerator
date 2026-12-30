@@ -15,13 +15,13 @@ from pathlib import Path
 from typing import Any
 
 _TESTS_DIR = Path(__file__).resolve().parent
-_SDM_DIR = (_TESTS_DIR / "../../deploy/sdm-connector").resolve()
+_SDM_DIR = (_TESTS_DIR / "../../deploy/shared/sdm-connector").resolve()
 if str(_SDM_DIR) not in sys.path:
     sys.path.insert(0, str(_SDM_DIR))
 
 # isort: off
 
-# The 04 harness puts deploy/sdm-connector on sys.path before sdm_connector imports.
+# The 04 harness puts deploy/shared/sdm-connector on sys.path before sdm_connector imports.
 from vs_sdm_04_harness import DATABASE, DETAIL_SQL, NS, QUERY_BEARER, SRC, TABLE, make_context  # noqa: E402
 from sdm_connector.execution_backend import BackendResult, CompiledTarget  # noqa: E402
 from sdm_connector.query_executor import TrustedQueryContext  # noqa: E402

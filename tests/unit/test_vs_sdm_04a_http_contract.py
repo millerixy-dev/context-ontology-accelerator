@@ -11,7 +11,7 @@ import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _PROTOCOL_BYTES = (
-    _REPO_ROOT / "deploy" / "sdm-connector" / "fixtures" / "s00017h_v3" / "api_protocol.json"
+    _REPO_ROOT / "deploy" / "shared" / "sdm-connector" / "fixtures" / "s00017h_v3" / "api_protocol.json"
 ).read_bytes()
 
 # The harness adds the deployment package to sys.path.

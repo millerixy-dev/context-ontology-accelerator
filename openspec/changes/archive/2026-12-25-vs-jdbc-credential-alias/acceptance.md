@@ -4,8 +4,8 @@
 
 只做 JDBC 凭据引用输入体验的自托管适配，不改 Smithy 合约、生成代码、原生 sources 处理器、扫描工作进程、Secrets Manager / STS 兼容端点或凭据文件格式。
 
-- 新增 `deploy/vs-onto-engine-local/credential_alias.py`：复用 `secrets_endpoint.load_credential_file`（模式 600 校验），实现空值按 Namespace 选第一条绑定凭据、短名 ↔ 完整 ARN 映射、请求展开与详情折回，错误只带引用标识。
-- `deploy/vs-onto-engine-local/api_entry.py`：`SourceRoutes` 增加可关闭的 `CREDENTIAL_ALIAS` 开关（默认关），在 `_dispatch_authorized` 前展开 `databaseSource.jdbcConfiguration.credentialSecretArn`、后折回 `databaseDetails.jdbcConfiguration.credentialSecretArn`；授权与原生 handler 不变。
+- 新增 `deploy/macos/vs-onto-engine-local/credential_alias.py`：复用 `secrets_endpoint.load_credential_file`（模式 600 校验），实现空值按 Namespace 选第一条绑定凭据、短名 ↔ 完整 ARN 映射、请求展开与详情折回，错误只带引用标识。
+- `deploy/macos/vs-onto-engine-local/api_entry.py`：`SourceRoutes` 增加可关闭的 `CREDENTIAL_ALIAS` 开关（默认关），在 `_dispatch_authorized` 前展开 `databaseSource.jdbcConfiguration.credentialSecretArn`、后折回 `databaseDetails.jdbcConfiguration.credentialSecretArn`；授权与原生 handler 不变。
 - `scripts/vs-onto-engine-local.sh`：按 `VS_ONTO_ENGINE_CREDENTIAL_ALIAS=1` 注入 `CREDENTIAL_ALIAS=1`。
 - `packages/web-app/src/pages/ConnectSource.tsx`：仅移除 JDBC 分支对 `dbSecretArn` 的必填校验；标签、占位符、描述与 i18n 未动。
 - 新增单测 `tests/unit/test_vs_onto_engine_local_credential_alias.py`、API 验收 `scripts/vs-onto-engine-local/case_credential_alias.py`、浏览器验收 `scripts/vs-native-jdbc-source/verify_credential_alias.py`。

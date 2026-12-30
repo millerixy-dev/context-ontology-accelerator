@@ -2,7 +2,7 @@
 
 ## Context
 
-06 阶段的 [SqlServeApp](../../../deploy/sdm-connector/sdm_connector/sql_serve.py#L639) 在生成计划前与交付前遍历全部配置模型。[FederatedPlanPolicy](../../../deploy/sdm-connector/sdm_connector/federation.py#L218) 当时将单表委派给主模型策略。未参与的 B 模型失效曾可能阻断 A。10 已有隔离回归，需在 014 后重验。06 已验证合成 JOIN，真实关系证据仍待补充。
+06 阶段的 [SqlServeApp](../../../deploy/shared/sdm-connector/sdm_connector/sql_serve.py#L639) 在生成计划前与交付前遍历全部配置模型。[FederatedPlanPolicy](../../../deploy/shared/sdm-connector/sdm_connector/federation.py#L218) 当时将单表委派给主模型策略。未参与的 B 模型失效曾可能阻断 A。10 已有隔离回归，需在 014 后重验。06 已验证合成 JOIN，真实关系证据仍待补充。
 
 ### 实施依赖
 
@@ -15,7 +15,7 @@
 ## Decisions
 
 1. **EP10.1 延迟解析参与集合**　入口仅进行请求鉴权、受信域和源检查，提供已获准的目录候选范围。把伴随模型的可用性核验从启动和全量请求循环移到按需解析器。启动仍拒绝非法部署配置与冲突路由，合法配置中的暂时不可用模型不能阻断其他计划。经 SQLFirewall 后以规范化语法树识别表和别名，对目标转换结果再比对。未知表、范围不清或引用被扩大时拒绝。
-2. **EP10.2 组合 PlanPolicy**　通过 ParticipantResolver 选取实际需要的策略与记录。沿用单表审批、[JoinValidator](../../../deploy/sdm-connector/sdm_connector/federation.py#L73) 和 ApprovedPlan.read_specs。对每个模型执行 07 和 08 的独立校验，凭据和行列范围按模型绑定，禁止用列名并集证明权限。核对已审批关系方向、基数、键列、各自版本、共同批次及 09 类型的放行依据。所有参与者都通过后才允许首次业务调用。
+2. **EP10.2 组合 PlanPolicy**　通过 ParticipantResolver 选取实际需要的策略与记录。沿用单表审批、[JoinValidator](../../../deploy/shared/sdm-connector/sdm_connector/federation.py#L73) 和 ApprovedPlan.read_specs。对每个模型执行 07 和 08 的独立校验，凭据和行列范围按模型绑定，禁止用列名并集证明权限。核对已审批关系方向、基数、键列、各自版本、共同批次及 09 类型的放行依据。所有参与者都通过后才允许首次业务调用。
 3. **EP10.3 执行与交付**　冻结参与集合，在提交和交付前复核。新计划须重新核准。关联与聚合由一条 SDM SQL 在共享预算内执行。失败不拆分、不重放。单表无需联邦证据，联合查询须另经关系验收。任一参与方失效即取消整次交付。
 
 ### UML 类图 · 扩展点与依赖方向

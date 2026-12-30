@@ -238,7 +238,7 @@ export async function getInductionJob(
 
 /** The confirmed induce-prefix binding of one namespace, as served by the
  *  self-hosted assembly's ontology-prefix routes
- *  (deploy/vs-onto-engine-local/ontology_prefix_routes.py). Both the namespace
+ *  (deploy/macos/vs-onto-engine-local/ontology_prefix_routes.py). Both the namespace
  *  settings read and the Induce dialog's read return this shape:
  *  ``unconfigured`` until a platform administrator confirms a value. */
 export interface PrefixBindingView {

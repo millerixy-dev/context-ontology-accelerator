@@ -34,13 +34,13 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SDM_DIR = _REPO_ROOT / "deploy" / "sdm-connector"
+_SDM_DIR = _REPO_ROOT / "deploy" / "shared" / "sdm-connector"
 _NAMED_FIXTURE_DIR = _SDM_DIR / "fixtures" / "s00017h_v3_published_code"
 
 if str(_SDM_DIR) not in sys.path:
     sys.path.insert(0, str(_SDM_DIR))
 
-# The 04 harness puts deploy/sdm-connector on sys.path and carries the shared
+# The 04 harness puts deploy/shared/sdm-connector on sys.path and carries the shared
 # same-name fixture builders this module reuses.
 from sdm_connector.version_manifest import VersionManifest, contract_digest  # noqa: E402
 from vs_sdm_04_harness import (  # noqa: E402

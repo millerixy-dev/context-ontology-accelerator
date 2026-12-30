@@ -53,7 +53,7 @@ def storage_env(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
 
 
 def _deploy_password() -> str:
-    env_file = __import__("pathlib").Path(__file__).resolve().parents[3] / "deploy/vs-onto01/.env"
+    env_file = __import__("pathlib").Path(__file__).resolve().parents[3] / "deploy/macos/vs-onto01/.env"
     for line in env_file.read_text().splitlines():
         if line.startswith("COA_DEPLOY_PASSWORD="):
             return line.split("=", 1)[1]
