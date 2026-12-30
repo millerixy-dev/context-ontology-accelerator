@@ -4,21 +4,21 @@
 
 适配方案首期为一个受管 Namespace 建立一条显式 Cypher 查询路径。原生 Ontology Engine 管理业务语义的审核、发布和部署。外围适配器读取已发布的本体，为已生效版本组装自托管发布，并将其与通过核验的 Neo4j 图代次一起交给现有 Serve。首期采用维护窗口切换，允许 Neo4j 查询短时不可用。原生版本、扩展制品和图代次各有独立身份。
 
-[原生阶段交割](./coa-native-scan-model-serve-contracts.md) · [原生版本 Smithy 契约](../../models/src/main/smithy/ontology-graph.smithy) · [VS02A 自托管部署](../../deploy/vs02a/README.md)
+[原生阶段交割](./coa-native-scan-model-serve-contracts.md) · [原生版本 Smithy 契约](../../models/src/main/smithy/ontology-graph.smithy) · [VS02A 自托管部署](../../deploy/macos/vs02a/README.md)
 
 ## 1. 自托管 Neo4j 现有交割：模型发布 + 图交付 → Cypher
 
 ### 1.1 Scan → Model 的实际边界
 
-当前已验证的 S2 路径使用显式准备的合成源快照、图 Schema、本体和映射。**尚无证据表明这条验收链已实现自托管 Scan 目录到 Neo4j 模型的通用自动交割**。不要把原生 DataZone 扫描流程或设计中的 OpenMetadata 接入直接视作 S2 已验收能力。[S2 图源说明](../../deploy/vs01/s2/README.md) · [v0.7 设计中的验收计划](./v0.7/coa-oss-system-design.md)
+当前已验证的 S2 路径使用显式准备的合成源快照、图 Schema、本体和映射。**尚无证据表明这条验收链已实现自托管 Scan 目录到 Neo4j 模型的通用自动交割**。不要把原生 DataZone 扫描流程或设计中的 OpenMetadata 接入直接视作 S2 已验收能力。[S2 图源说明](../../deploy/macos/vs01/s2/README.md) · [v0.7 设计中的验收计划](./v0.7/coa-oss-system-design.md)
 
 | 现有输入 / 产物 | 维护方及用途 | 当前状态 |
 |---|---|---|
 | [S2 合成源快照](../../packages/ontology-engine/tests/unit/vs01_s2_source.json) | 提供导入和图数据核验所需的样例事实 | 测试样本，不是通用 Scan 目录输出格式 |
-| [LPG Schema](../../deploy/vs01/s2/lpg-schema.json) | 图 Schema 维护方定义节点标签、属性、类型、业务键、关系方向和约束 | 显式准备并审核。作为映射校验和查询输入 |
-| [导入映射](../../deploy/vs01/s2/import-mapping.json) | 导入器维护方定义源列到图属性的转换 | 显式准备。供导入和核验使用，不是本体语义映射 |
-| [本体到 LPG 映射](../../deploy/vs01/s2/lpg-mapping.json) | 本体维护方定义本体 IRI、图修订与物理节点、字段等的绑定 | 显式准备并针对 Schema 校验。随查询发布管理 |
-| [查询词表](../../deploy/vs01/s2/query-lexicon.json) | 为发布版本准备问句词语到概念的绑定 | S2 显式准备。并非由 Scan 或本体元数据通用自动生成 |
+| [LPG Schema](../../deploy/macos/vs01/s2/lpg-schema.json) | 图 Schema 维护方定义节点标签、属性、类型、业务键、关系方向和约束 | 显式准备并审核。作为映射校验和查询输入 |
+| [导入映射](../../deploy/macos/vs01/s2/import-mapping.json) | 导入器维护方定义源列到图属性的转换 | 显式准备。供导入和核验使用，不是本体语义映射 |
+| [本体到 LPG 映射](../../deploy/macos/vs01/s2/lpg-mapping.json) | 本体维护方定义本体 IRI、图修订与物理节点、字段等的绑定 | 显式准备并针对 Schema 校验。随查询发布管理 |
+| [查询词表](../../deploy/macos/vs01/s2/query-lexicon.json) | 为发布版本准备问句词语到概念的绑定 | S2 显式准备。并非由 Scan 或本体元数据通用自动生成 |
 
 **交割要求。** 源列变化只影响导入规则时，维护导入映射版本。标签、业务键、类型、金额单位、日期约定或关系方向变化，则须重新审核图 Schema 与语义映射。业务实例装载和语义建模可由不同方执行，但必须在激活时核对同一图源、代次和相关摘要。
 
@@ -34,7 +34,7 @@
 | `import_mapping_version`、`import_mapping_sha256` | 导入映射版本与摘要 |
 | `seal_ref` | 候选代次的封存证据索引 |
 
-核验还使用本体语义映射、受控图源登记以及独立只读账号证明。`verify-graph` 生成报告，`activate-graph` 使用通过报告建立生效绑定。测试环境的临时绑定和数据库只读设置不能替代正式激活要求的独立只读账号证明。字段、操作和限制以 [S2 交接及激活说明](../../deploy/vs01/s2/README.md#交接字段)为准。
+核验还使用本体语义映射、受控图源登记以及独立只读账号证明。`verify-graph` 生成报告，`activate-graph` 使用通过报告建立生效绑定。测试环境的临时绑定和数据库只读设置不能替代正式激活要求的独立只读账号证明。字段、操作和限制以 [S2 交接及激活说明](../../deploy/macos/vs01/s2/README.md#交接字段)为准。
 
 ### 1.3 Model → Serve
 
@@ -112,7 +112,7 @@
 
 原生 `latest/` 是 VKG 用的可变副本。适配器从不可变版本下载本体，原生 R2RML 和 VKG 专用文件继续由原生路径使用。若接收 `ontology.deployed`，将其作为唤醒信号并重新读取状态。原生代码在标记任务 `DEPLOYED` 前提交事件，事件可能早到、重复或迟到，定期对账也能补齐漏报。比较 `servingDeployment` 和活动版本，能保留一次切换前失败之后仍有效的旧部署。
 
-[原生清单构造](../../packages/ontology-engine/src/coa_ontology/versions/snapshot.py) · [VKG 文件同步](../../packages/ontology-engine/src/coa_ontology/versions/storage.py) · [原生部署顺序](../../packages/ontology-engine/src/coa_ontology/versions/deploy.py) · [图交接字段](../../deploy/vs01/s2/README.md#交接字段)
+[原生清单构造](../../packages/ontology-engine/src/coa_ontology/versions/snapshot.py) · [VKG 文件同步](../../packages/ontology-engine/src/coa_ontology/versions/storage.py) · [原生部署顺序](../../packages/ontology-engine/src/coa_ontology/versions/deploy.py) · [图交接字段](../../deploy/macos/vs01/s2/README.md#交接字段)
 
 ### 3.1 持久化身份与幂等
 
@@ -176,7 +176,7 @@ sequenceDiagram
 4. **读回与开放。** 写入候选图登记、核验证明和查询证明配置，重启独立 Serve。通过受控探测核对模型、在线 RDF 声明、激活报告和查询账号，运行获准业务查询与越权拒绝对照。复核原生活动状态及自托管完整绑定后，持久化提交完整生效组合并开放受管入口。业务探测限于维护操作员与测试身份。
 5. **查询期间对账。** 首期在外围入口对每个受管请求做一次原生状态准入检查，在交付响应前再次检查，超时计入请求预算。转发前比对原生活动版本和服务部署 ID。交付前再次比对二者，并确认入口仍开放且生效组合仍等于本次准入记录。原生部署进行中、部分完成、版本退役或读状态失败时停止受管查询。自托管的绑定复核由现有读端负责。两个系统间没有分布式事务，外部原生切换可能发生在准入之后，交付复核负责丢弃已察觉变更期间的结果。计划内原生切换须先关闭受管入口并排空，以阻止这个窗口内的新业务读取。
 
-[自托管 RDF 指针条件更新](../../libs/model-runtime/src/coa_model_runtime/control.py) · [图绑定条件更新与解析](../../libs/model-runtime/src/coa_model_runtime/graph_binding.py) · [LPG 映射校验](../../libs/model-runtime/src/coa_model_runtime/lpg.py) · [当前 Serve 换代操作](../../deploy/vs02a/README.md#换代发布--核验--激活)
+[自托管 RDF 指针条件更新](../../libs/model-runtime/src/coa_model_runtime/control.py) · [图绑定条件更新与解析](../../libs/model-runtime/src/coa_model_runtime/graph_binding.py) · [LPG 映射校验](../../libs/model-runtime/src/coa_model_runtime/lpg.py) · [当前 Serve 换代操作](../../deploy/macos/vs02a/README.md#换代发布--核验--激活)
 
 | 事件 | 处理与恢复条件 |
 |---|---|

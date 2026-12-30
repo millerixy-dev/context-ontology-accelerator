@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coa-sdm-web
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: coa-sdm-web }
+  template:
+    metadata:
+      labels: { app: coa-sdm-web }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: web
+          image: coa-sdm-web:local
+          ports: [{ name: http, containerPort: 8080 }]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          readinessProbe:
+            httpGet: { path: /runtime-config.json, port: http }
+          volumeMounts:
+            - { name: runtime, mountPath: /usr/share/nginx/html/runtime-config.json, subPath: runtime-config.json, readOnly: true }
+      volumes:
+        - name: runtime
+          configMap: { name: coa-sdm-web-runtime }

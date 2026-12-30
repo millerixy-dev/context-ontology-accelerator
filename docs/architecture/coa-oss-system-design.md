@@ -116,7 +116,7 @@ flowchart LR
 | Athena / 联邦查询 | Ontop → Spice 目标方案 | 真实跨源执行、授权与独立复算待验；Neo4j 路径见第 5 节 |
 | 日志、凭据与监控 | 显式配置、最小权限和脱敏审计 | 演示采样有界；现场凭据、证书、审计和监控待验 |
 
-[OpenSearch 演示适配](../../deploy/vs-onto-engine-local/os_compat/sitecustomize.py)通过 `sitecustomize` 在启动时重包装客户端，源码未改但运行时行为改变，升级时须重新评审和回归。演示 OpenSearch 关闭安全插件，仅用于演示，政务现场须另行验证认证、加密和访问控制。
+[OpenSearch 演示适配](../../deploy/macos/vs-onto-engine-local/os_compat/sitecustomize.py)通过 `sitecustomize` 在启动时重包装客户端，源码未改但运行时行为改变，升级时须重新评审和回归。演示 OpenSearch 关闭安全插件，仅用于演示，政务现场须另行验证认证、加密和访问控制。
 
 **替换的最小单位是职责。** 例如，只把图端点改为 Fuseki，指标读取仍可能访问 Neptune。只挂载本机文件制品，导入时解析 S3 桶仍可能触发 AWS 调用。每次替换都要验证启动、读取、写入、失败回退和关闭五个环节。
 
@@ -276,7 +276,7 @@ flowchart LR
 | 既有修订、Release 和活动状态 | `coa-local-api` 既有存储及部署 | 与 Engine 的自托管装配使用独立 Namespace、表、桶、图和身份，互不作为权威状态 |
 | 指标目录和业务源 | 指标候选目录及获准业务源 | 持久化与跨存储一致性是独立设计，不替代本体状态 |
 
-Neptune 适配器处理 SPARQL/GSP 路径和请求语义；演示针对实际缺口重写 `MOVE` 并处理 GSP 前缀。报告记录的并发读结果仅适用于该配置和用例，不能推断其他版本或拓扑的原子性。现场须验证候选隔离、完整图可见、失败和重试。图读取端与部署端分别授权；业务明细留在源端。 [装配及操作范围](../../deploy/vs-onto-engine-local/README.md)
+Neptune 适配器处理 SPARQL/GSP 路径和请求语义；演示针对实际缺口重写 `MOVE` 并处理 GSP 前缀。报告记录的并发读结果仅适用于该配置和用例，不能推断其他版本或拓扑的原子性。现场须验证候选隔离、完整图可见、失败和重试。图读取端与部署端分别授权；业务明细留在源端。 [装配及操作范围](../../deploy/macos/vs-onto-engine-local/README.md)
 
  SDK 通过显式端点和凭据访问兼容服务。现有无 AWS 端点证据为入口和 Engine 并发流量的 20 秒采样；客户现场须针对实际身份、网络、失败和恢复流程复验，检查 AWS 托管端点、STS 和实例元数据访问。
 

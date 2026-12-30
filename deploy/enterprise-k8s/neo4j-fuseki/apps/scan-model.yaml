@@ -1,0 +1,142 @@
+# All compatibility endpoints except the authenticated API bind to loopback.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coa-scan-model
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: coa-scan-model }
+  template:
+    metadata:
+      labels: { app: coa-scan-model }
+    spec:
+      serviceAccountName: coa-self-hosted
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 1000
+      # The credentials reader checks owner-only permissions. Projected Secrets
+      # are root-owned and fsGroup grants group access, so copy as appuser.
+      initContainers:
+        - name: prepare-jdbc
+          image: coa-scan-model
+          command: [sh, -ec, "umask 077 && cp /input/jdbc-credentials.json /private/jdbc-credentials.json && chmod 600 /private/jdbc-credentials.json"]
+          volumeMounts:
+            - { name: jdbc-source, mountPath: /input, readOnly: true }
+            - { name: jdbc-private, mountPath: /private }
+      containers:
+        - name: api
+          image: coa-scan-model
+          command: [python, api_entry.py]
+          ports: [{ name: api, containerPort: 8337 }]
+          envFrom: &runtime
+            - configMapRef: { name: coa-scan-model-config }
+            - secretRef: { name: coa-storage }
+          env:
+            - { name: API_ENTRY_HOST, value: "0.0.0.0" }
+            - { name: API_ENTRY_PORT, value: "8337" }
+            - { name: CONTROL_PLANE_ROUTES, value: "1" }
+            - { name: SOURCES_ROUTES, value: "1" }
+            - { name: INDUCIBLE_PROJECTION, value: "1" }
+            - { name: ROLES_CACHE_TTL_SECONDS, value: "1" }
+            - { name: VS_ONTO_ENGINE_LOCAL_DDB_KEY, value: "$(AWS_ACCESS_KEY_ID)" }
+            - { name: VS_ONTO_ENGINE_LOCAL_DDB_SECRET, value: "$(AWS_SECRET_ACCESS_KEY)" }
+          livenessProbe:
+            httpGet: { path: /ping, port: api }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: { path: /ping, port: api }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 150m, memory: 256Mi }
+        - name: credentials
+          image: coa-scan-model
+          command: [python, secrets_endpoint.py]
+          envFrom: &config
+            - configMapRef: { name: coa-scan-model-config }
+          env:
+            - { name: JDBC_CREDENTIALS_FILE, value: /private/jdbc-credentials.json }
+          volumeMounts:
+            - { name: jdbc-private, mountPath: /private, readOnly: true }
+        - name: assets
+          image: coa-scan-model
+          command: [python, datazone_endpoint.py]
+          envFrom: *runtime
+          env: &assetKeys
+            - { name: VS_ONTO_ENGINE_LOCAL_DDB_KEY, value: "$(AWS_ACCESS_KEY_ID)" }
+            - { name: VS_ONTO_ENGINE_LOCAL_DDB_SECRET, value: "$(AWS_SECRET_ACCESS_KEY)" }
+        - name: catalog
+          image: coa-scan-model
+          command: [python, data_catalog_endpoint.py]
+          envFrom: *runtime
+          env: *assetKeys
+        - name: review-queue
+          image: coa-scan-model
+          command: [python, sqs_endpoint.py]
+        - name: review-worker
+          image: coa-scan-model
+          command: [python, bulk_review_worker.py]
+          envFrom: *runtime
+        - name: scan-worker
+          image: coa-scan-model
+          command: [python, scan_worker.py]
+          envFrom: *runtime
+        - name: rdf-adapter
+          image: coa-scan-model
+          command: [python, neptune_adapter.py]
+          envFrom: *config
+          env:
+            - name: FUSEKI_DEPLOY_PASSWORD
+              valueFrom: { secretKeyRef: { name: coa-model-writer, key: FUSEKI_DEPLOY_PASSWORD } }
+        - name: events
+          image: coa-scan-model
+          command: [python, eventbridge_endpoint.py]
+          envFrom: *config
+          env:
+            - { name: EVENTBRIDGE_HOST, value: "127.0.0.1" }
+        - name: ontology
+          image: coa-scan-model
+          workingDir: /app
+          command: [uvicorn, "coa_ontology.main:app", --host, "127.0.0.1", --port, "8001"]
+          envFrom: *runtime
+          env:
+            - { name: INDUCE_OUTPUT_DIR, value: /app/output }
+            - { name: PYTHONPATH, value: "/app/deploy/macos/vs-onto-engine-local/os_compat:/app/src" }
+          # Probe the actual loopback listeners without exposing the engine.
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - |
+                  import socket, urllib.request
+                  for port in (8338, 8339, 8340, 8341, 8342, 8182, 8334):
+                      socket.create_connection(("127.0.0.1", port), 1).close()
+                  urllib.request.urlopen("http://127.0.0.1:8001/health", timeout=2).close()
+            periodSeconds: 10
+            timeoutSeconds: 6
+          livenessProbe:
+            exec:
+              command: [python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2).close()"]
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+      volumes:
+        - name: jdbc-source
+          secret:
+            secretName: coa-jdbc
+            items: [{ key: jdbc-credentials.json, path: jdbc-credentials.json }]
+        - name: jdbc-private
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coa-scan-model
+spec:
+  selector: { app: coa-scan-model }
+  ports: [{ name: api, port: 8337, targetPort: api }]

@@ -16,7 +16,7 @@
 #
 # Two things this script exists to handle:
 #
-#   1. shiro.ini in deploy/vs01/fuseki is a TEMPLATE with ${COA_READER_PASSWORD} and
+#   1. shiro.ini in deploy/macos/vs01/fuseki is a TEMPLATE with ${COA_READER_PASSWORD} and
 #      ${COA_DEPLOY_PASSWORD}. Passwords never enter the repo, so the rendered file
 #      goes into the state directory and is mounted from there.
 #
@@ -26,12 +26,12 @@
 #      other slot keeps serving. The slot is briefly unavailable while it restarts,
 #      which is why a slot is only sealed when it is NOT the one serving traffic.
 #
-# Credentials come from deploy/vs01/.env (gitignored). Never pass them on the
+# Credentials come from deploy/macos/vs01/.env (gitignored). Never pass them on the
 # command line: they would land in shell history and in `docker inspect` output.
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEPLOY_DIR="$REPO_ROOT/deploy/vs01"
+DEPLOY_DIR="$REPO_ROOT/deploy/macos/vs01"
 COMPOSE_FILE="$DEPLOY_DIR/compose.yaml"
 TEMPLATE="$DEPLOY_DIR/fuseki/shiro.ini"
 ENV_FILE="$DEPLOY_DIR/.env"

@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: opensearch
+spec:
+  selector: { app: opensearch }
+  ports: [{ name: tcp, port: 9200, targetPort: 9200 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: opensearch
+spec:
+  serviceName: opensearch
+  replicas: 1
+  selector:
+    matchLabels: { app: opensearch }
+  template:
+    metadata:
+      labels: { app: opensearch, coa-layer: middleware }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { fsGroup: 1000 }
+      containers:
+        - name: opensearch
+          image: opensearchproject/opensearch:2.19.1@sha256:72fe2fc84be8295906b8efca020b46c58ed45c8da60cd9b8b49e1991e38e89a4
+          ports: [{ containerPort: 9200 }]
+          # Isolated demo only. Restrict inbound traffic with network.yaml.
+          env:
+            - { name: discovery.type, value: single-node }
+            - { name: DISABLE_INSTALL_DEMO_CONFIG, value: "true" }
+            - { name: DISABLE_SECURITY_PLUGIN, value: "true" }
+            - { name: OPENSEARCH_JAVA_OPTS, value: "-Xms512m -Xmx512m" }
+          readinessProbe:
+            httpGet: { path: /_cluster/health, port: 9200 }
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { memory: 2Gi }
+          volumeMounts: [{ name: data, mountPath: /usr/share/opensearch/data }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 10Gi } }

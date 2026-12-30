@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Task 2.2 verification: native binding verdicts against the compat endpoint.
 
-Spawns ``deploy/vs-onto-engine-local/secrets_endpoint.py`` on an ephemeral
+Spawns ``deploy/macos/vs-onto-engine-local/secrets_endpoint.py`` on an ephemeral
 loopback port with a controlled two-entry credentials file, points boto3's
 service-level endpoint env vars at it (the same variables the script exports
 for the entry and scan-worker processes), then asserts the native
@@ -34,7 +34,7 @@ from pathlib import Path
 from coa_common.secret_binding import check_secret_namespace_binding, deployment_account_id
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-ENDPOINT_SCRIPT = REPO_ROOT / "deploy" / "vs-onto-engine-local" / "secrets_endpoint.py"
+ENDPOINT_SCRIPT = REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local" / "secrets_endpoint.py"
 EVIDENCE_DIR = Path.home() / ".coa-vs-onto-engine-local" / "evidence"
 HOST_KEY = "SECRETS_ENDPOINT_HOST"
 PORT_KEY = "SECRETS_ENDPOINT_PORT"

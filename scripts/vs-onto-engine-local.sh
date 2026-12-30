@@ -20,7 +20,7 @@
 #                      the PrincipalIndex GSI read-back
 #   authz-env          print the entry-side environment (native authorizer +
 #                      native API proxy + idempotency + grants table)
-#   jdbc-credentials   generate deploy/vs-onto-engine-local/jdbc-credentials.json
+#   jdbc-credentials   generate deploy/macos/vs-onto-engine-local/jdbc-credentials.json
 #                      (gitignored, mode 600) whose entries carry the
 #                      coa:namespace binding tag for the acceptance namespace
 #                      (vs-jdbc-source-local task 1.3)
@@ -63,7 +63,7 @@
 #   (vs-ontology-012).
 # 3031-3034 and 18080 belong to vs-onto01 / vs-console01 and are untouched.
 #
-# Credentials live in deploy/vs-onto-engine-local/.env (gitignored, generated
+# Credentials live in deploy/macos/vs-onto-engine-local/.env (gitignored, generated
 # on first run). Object-store credentials are demo-only (SeaweedFS ships with
 # auth disabled locally). The Engine and the entry authenticate to ExtendDB
 # with the shared AKIAIOSFODNN7EXAMPLE fixture pair, which SeaweedFS accepts
@@ -71,7 +71,7 @@
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEPLOY_DIR="$REPO_ROOT/deploy/vs-onto-engine-local"
+DEPLOY_DIR="$REPO_ROOT/deploy/macos/vs-onto-engine-local"
 COMPOSE_FILE="$DEPLOY_DIR/compose.yaml"
 TEMPLATE="$DEPLOY_DIR/fuseki/shiro.ini"
 ENV_FILE="$DEPLOY_DIR/.env"
@@ -990,7 +990,7 @@ cmd_vector_cases() {
   # task 2.4: native OpenSearchVectorStore + BedrockEmbeddingClient contracts.
   # The os_compat sitecustomize adapts the AOSS client transport to the plain-
   # HTTP self-hosted OpenSearch (native sources stay untouched).
-  PYTHONPATH="$REPO_ROOT/deploy/vs-onto-engine-local/os_compat${PYTHONPATH:+:$PYTHONPATH}" \
+  PYTHONPATH="$REPO_ROOT/deploy/macos/vs-onto-engine-local/os_compat${PYTHONPATH:+:$PYTHONPATH}" \
   OSS_INSECURE=true \
   NO_PROXY='127.0.0.1,localhost' no_proxy='127.0.0.1,localhost' \
   HTTP_PROXY= HTTPS_PROXY= http_proxy= https_proxy= \
@@ -1018,6 +1018,16 @@ cmd_sources_ddb_cases() {
 }
 
 case "${1:-}" in
+  prepare)
+    # Used by the macOS supervisor: prepare files without starting containers.
+    [ -f "$DEPLOY_DIR/jdbc-credentials.json" ] || cmd_jdbc_credentials
+    note "private development configuration ready"
+    ;;
+  bootstrap)
+    # Storage-only initialization; does not seed or re-grant authorization.
+    create_bucket
+    wait_postgres
+    ;;
   up) shift; cmd_up "$@" ;;
   down) cmd_down ;;
   native-vkg-cases) uv run python "$REPO_ROOT/scripts/vs-onto-engine-local/case_native_vkg.py" "${@:2}" ;;

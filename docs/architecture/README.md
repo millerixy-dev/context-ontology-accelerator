@@ -2,7 +2,11 @@
 
 按评审版本阅读同一行中的材料。文档发布号与上游 COA 软件版本分别管理。代码基线为 COA v0.4.0，提交 `9318d98a`。
 
-**自托管架构**　[AWS 服务替换与开闭原则](./coa-self-hosted-extensions.md) · [架构图](./diagrams/coa-self-hosted-extensions.svg) · 以本体发布与部署为例，区分 COA 原生复用、新增扩展和自托管服务。
+**当前查询主线**　通过 [MCP](coa-sdm-core-mcp.md) 查询已发布的 SDM 语义模型。先看[自托管连接器](coa-sdm-self-hosted-connector.md)的模型绑定、授权与 SQL 执行，再看 [S00017G 真实验收记录](../../openspec/changes/archive/2026-12-29-vs-sdm-09-real-model-acceptance/acceptance.md)。Neo4j 接入暂缓，相关设计保留供查阅。
+
+**自托管架构**　[Scan、Model、Serve 与 AWS 服务替换](coa-self-hosted-extensions.md) · [三阶段总图](diagrams/coa-self-hosted-extensions.svg) · [扩展设计模式](coa-self-hosted-extensions.md#patterns) · [本体发布与部署详图](diagrams/coa-self-hosted-model-detail.svg)。
+
+**架构演进**　[分布式单体到按需独立服务的路线图](coa-architecture-evolution-roadmap.md) · 当前耦合、Scan/Model/Query 状态所有权、四阶段门槛与 Query 独立部署；首阶段衔接[企业 ARM64 统一打包部署方案](coa-enterprise-arm-sdm-rdflib-packaging.md)。
 
 **原生查询机制**　[COA v0.4.0 的本体驱动查询](./coa-native-ontology-query.md) · 六个典型场景、MCP 参数与调用路径、三种 Tier 2 策略及 NLU 源码入口。
 
@@ -14,9 +18,13 @@
 
 **原生推理机制**　[Tier 3 推理引擎](./coa-native-tier3-reasoning.md) · 多步规划、内部工具、证据综合与 Neo4j 扩展建议。
 
-**本体发布**　[单实例 Jena Fuseki 上的本体发布](./coa-jena-publication.md) · 原生 Neptune 暂存图、TDB2 事务边界与 VS01 多图版本切换。
+**政务只读本体**　[Mac 路线 B 本机部署图](coa-macos-route-b-local-deployment.md) · [ARM 无容器首选方案 · RDFLib + TTL + 瀚高](coa-arm-native-highgo-domestic-rdf-deployment.md) · [Mac 验证与后续规划](../vertical-slices/rdflib-ttl-readonly.md)
 
-**集群部署**　[Kubernetes 部署结构](../../deploy/k8s/README.md) · 应用入口、集群内服务和存储边界。
+**本体发布**　[Model 与 Serve 统一原生发布规划](../vertical-slices/model-serve-native-release.md) · [单 JVM 双 TDB2 槽位提案（停止开发）](coa-jena-publication.md)
+
+**部署环境**　[统一入口](../../deploy/README.md) · [Mac 本机开发与验收](../../deploy/macos/README.md) · [企业内部 K8s（允许开源）](../../deploy/enterprise-k8s/README.md) · [政务云目录栈与操作系统直接部署](../../deploy/government-cloud/README.md)。
+
+**企业 K8s 拓扑**　[SDM + RDFLib、SDM + Fuseki、Neo4j + Fuseki 三路线](./coa-enterprise-k8s-topologies.md) · 应用 Pod、语义读取与业务执行边界、目录迁移和待实施工作。
 
 **原生 Scan 与 Model**　[资产发现、语义建模与发布](./coa-native-scan-model.md) · Scan 发现技术结构，Model 形成经审核并发布的业务语义。
 
@@ -26,7 +34,7 @@
 
 **本地授权**　[权限体系文档目录](./authorization/README.md) · [原生 COA 权限体系](authorization/core/coa-native-authorization.md) · [方案 C 与切片规划](authorization/core/coa-oss-authorization-plan.md)。
 
-**第一阶段开发排期**　[Neo4j 接入 Tier 2 的八个垂直切片](./coa-oss-query-slices.md) · [VS02 首次执行图查询](./coa-oss-query-slices.md#vs02)，[VS05 完成纯图聚合](./coa-oss-query-slices.md#vs05)，[VS08 验证自动路由](./coa-oss-query-slices.md#vs08)。
+**Neo4j 历史规划（暂缓）**　[Neo4j 接入 Tier 2 的八个垂直切片](./coa-oss-query-slices.md) · [VS02 首次执行图查询](./coa-oss-query-slices.md#vs02)，[VS05 完成纯图聚合](./coa-oss-query-slices.md#vs05)，[VS08 验证自动路由](./coa-oss-query-slices.md#vs08)。
 
 | 发布版本 | 架构评审 | 系统设计 | 状态 |
 |---|---|---|---|

@@ -1,0 +1,56 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: jdbc-postgres
+spec:
+  selector: { app: jdbc-postgres }
+  ports: [{ name: tcp, port: 5432, targetPort: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: jdbc-postgres
+spec:
+  serviceName: jdbc-postgres
+  replicas: 1
+  selector:
+    matchLabels: { app: jdbc-postgres }
+  template:
+    metadata:
+      labels: { app: jdbc-postgres, coa-layer: middleware }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { fsGroup: 999 }
+      containers:
+        - name: postgres
+          image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+          ports: [{ containerPort: 5432 }]
+          readinessProbe:
+            exec: { command: [pg_isready, -h, 127.0.0.1, -U, postgres] }
+          resources: { requests: { cpu: 100m, memory: 256Mi } }
+          env:
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            - { name: POSTGRES_DB, value: pc_insurance }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: coa-postgres, key: password } }
+            - name: READER_PASSWORD
+              valueFrom: { secretKeyRef: { name: coa-postgres, key: reader } }
+          command: [sh, -ec]
+          args:
+            - |
+              umask 077
+              openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=jdbc-postgres -keyout /tmp/pg.key -out /tmp/pg.crt
+              chown postgres:postgres /tmp/pg.key /tmp/pg.crt
+              exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/pg.crt -c ssl_key_file=/tmp/pg.key
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: schema, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+      volumes:
+        - name: schema
+          configMap: { name: coa-jdbc-schema }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 5Gi } }

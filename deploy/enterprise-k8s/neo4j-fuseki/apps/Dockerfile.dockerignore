@@ -1,0 +1,8 @@
+*
+!packages/control-plane/src/
+!packages/sources/src/
+!smithy-generated/openapi/openapi/*.openapi.json
+!deploy/macos/vs-onto-engine-local/*.py
+!deploy/macos/vs-onto-engine-local/os_compat/sitecustomize.py
+**/__pycache__
+**/*.pyc

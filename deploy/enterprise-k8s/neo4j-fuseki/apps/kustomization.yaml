@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: coa
+resources:
+  - runtime.yaml
+  - scan-model.yaml
+  - serve-cypher.yaml
+configMapGenerator:
+  - name: coa-scan-model-config
+    envs: [scan-model.env]
+  - name: coa-cypher-config
+    envs: [serve-cypher.env]
+images:
+  - name: coa-scan-model
+    newName: registry-3rd.xhszjs.com/szcx_yypt/coa-scan-model
+    newTag: IMAGE_TAG
+  - name: coa-serve
+    newName: registry-3rd.xhszjs.com/szcx_yypt/coa-serve
+    newTag: IMAGE_TAG

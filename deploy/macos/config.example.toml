@@ -1,0 +1,128 @@
+# Copy with ./deploy/macos/dev.sh init; config.local.toml is private and ignored.
+# ${REPO}, ${HOME}, ${STATE}, ${PYTHON} are expanded by the manager, without a shell.
+tools = ["uv", "pnpm", "node", "java", "docker", "make"]
+stop_timeout = 20
+env_files = []
+
+[env]
+VS_ONTO_ENGINE_CP_ROUTES = "1"
+VS_ONTO_ENGINE_SOURCES_ROUTES = "1"
+VS_ONTO_ENGINE_INDUCIBLE_PROJECTION = "1"
+VS_ONTO_ENGINE_DATA_CATALOG = "1"
+VS_ONTO_ENGINE_PREFIX_BINDING = "1"
+VS_ONTO_ENGINE_BULK_REVIEW = "1"
+VS_ONTO_ENGINE_TTL_DEPLOY = "1"
+# Keep the existing data/published artifacts; this is separate from supervisor PID/log state.
+COA_VS_ONTO_ENGINE_STATE = "${HOME}/.coa-vs-onto-engine-local"
+# Set these to the reviewed, persistent SDM artifacts before enabling its services.
+# VS_ONTO_ENGINE_SDM_MANIFEST = "${HOME}/.coa-vs-onto-engine-local/sdm-versions.json"
+# VS_ONTO_ENGINE_SDM_BINDING_MANIFEST = "${HOME}/.coa-vs-onto-engine-local/sdm-binding-manifest.json"
+# SDM_API_KEYS_FILE = "${HOME}/.config/coa/regression/sdm/api-keys.json"
+
+# Shared instances are checked, never stopped or reinitialized by dev.sh.
+[[external]]
+name = "keycloak"
+port = 8081
+# Optional: start an already-created container when stopped (no realm reset).
+# container = "coa-vs-auth02-keycloak"
+# start_existing = true
+[[external]]
+name = "extenddb"
+port = 18080
+# container = "vs-console01-extenddb"
+# start_existing = true
+
+[infrastructure]
+enabled = true
+project = "coa-vs-onto-engine-local"
+file = "${REPO}/deploy/macos/vs-onto-engine-local/compose.yaml"
+env_file = "${REPO}/deploy/macos/vs-onto-engine-local/.env"
+# TTL-only Model does not require Fuseki, Neo4j, Ontop or OpenSearch.
+services = ["seaweedfs", "embed-server", "jdbc-postgres"]
+after_up = [["${REPO}/scripts/vs-onto-engine-local.sh", "bootstrap"]]
+
+[[build.steps]]
+name = "contracts"
+command = ["make", "generate"]
+inputs = ["models/**/*.smithy", "models/*.json", "models/*.kts", "scripts/smithy-generate.sh", ".mise.toml"]
+outputs = ["smithy-generated/openapi/openapi/ControlPlaneService.openapi.json", "smithy-generated/openapi/openapi/DataLayerService.openapi.json", "smithy-generated/control-plane-typescript-client/package.json", "smithy-generated/data-layer-typescript-client/package.json"]
+[[build.steps]]
+name = "python"
+command = ["uv", "sync", "--all-packages", "--frozen"]
+inputs = ["uv.lock", "pyproject.toml", "packages/*/pyproject.toml", "libs/*/pyproject.toml", "smithy-generated/*/pyproject.toml"]
+outputs = [".venv/bin/python"]
+[[build.steps]]
+name = "node"
+command = ["pnpm", "install", "--frozen-lockfile"]
+inputs = ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", "packages/*/package.json", "libs/*/package.json", "smithy-generated/*/package.json"]
+outputs = ["node_modules/.modules.yaml"]
+
+# Services start in dependency order; commands must stay in the foreground.
+[services.credentials]
+command = ["${REPO}/scripts/vs-onto-engine-local.sh", "secrets"]
+ports = [8339]
+timeout = 30
+[services.assets]
+command = ["${REPO}/scripts/vs-onto-engine-local.sh", "datazone"]
+ports = [8340]
+[services.catalog]
+command = ["${REPO}/scripts/vs-onto-engine-local.sh", "data-catalog"]
+ports = [8341]
+depends_on = ["assets"]
+[services.review-queue]
+command = ["${REPO}/scripts/vs-onto-engine-local.sh", "sqs"]
+ports = [8342]
+[services.engine]
+command = ["${REPO}/scripts/vs-onto-engine-local.sh", "engine"]
+ports = [8001]
+depends_on = ["catalog"]
+timeout = 90
+[services.sdm-entry]
+enabled = false
+command = ["${REPO}/scripts/vs-onto-engine-local.sh", "sdm-entry"]
+ports = [8345, 8343]
+depends_on = ["engine"]
+# Enable after preparing a real registry and dedicated task/catalog tables.
+required_files = ["${HOME}/.config/coa/macos/sdm-registry.json"]
+env = { VS_ONTO_ENGINE_SDM_REGISTRY = "${HOME}/.config/coa/macos/sdm-registry.json" }
+[services.entry]
+command = ["${REPO}/scripts/vs-onto-engine-local.sh", "entry"]
+ports = [8337, 8338]
+depends_on = ["engine", "credentials", "review-queue"]
+# To dispatch SDM: enable sdm-entry/worker, add sdm-entry to depends_on,
+# and set env = { VS_ONTO_ENGINE_SDM_DISPATCH = "1" } here.
+[services.scan-worker]
+command = ["${REPO}/scripts/vs-onto-engine-local.sh", "scan-worker"]
+depends_on = ["entry"]
+startup_grace = 2
+[services.review-worker]
+command = ["${REPO}/scripts/vs-onto-engine-local.sh", "bulk-review-worker"]
+depends_on = ["entry"]
+startup_grace = 2
+[services.sdm-worker]
+enabled = false
+command = ["${REPO}/scripts/vs-onto-engine-local.sh", "sdm-worker"]
+depends_on = ["sdm-entry"]
+startup_grace = 2
+required_files = ["${HOME}/.config/coa/macos/sdm-registry.json", "${HOME}/.config/coa/regression/sdm/credentials.env"]
+env = { VS_ONTO_ENGINE_SDM_REGISTRY = "${HOME}/.config/coa/macos/sdm-registry.json" }
+[services.sql]
+enabled = false
+command = ["${PYTHON}", "-m", "sdm_connector.sql_serve", "--config", "${HOME}/.config/coa/macos/sql-serve.json", "--port", "18892", "--oidc-config", "${HOME}/.config/coa/macos/oidc.json", "--trust-config", "${HOME}/.config/coa/macos/trust.json", "--allowed-client", "coa-local-mcp"]
+ports = [18892]
+depends_on = ["engine"]
+env_files = ["${HOME}/.config/coa/macos/query.env"]
+required_files = ["${HOME}/.config/coa/macos/sql-serve.json", "${HOME}/.config/coa/macos/oidc.json", "${HOME}/.config/coa/macos/trust.json"]
+env = { PYTHONPATH = "${REPO}/deploy/shared/sdm-connector" }
+[services.mcp]
+enabled = false
+command = ["${PYTHON}", "-m", "coa_mcp"]
+ports = [8000]
+depends_on = ["sql"]
+env_files = ["${HOME}/.config/coa/macos/query.env"]
+env = { PYTHONPATH = "${REPO}/deploy/shared/sdm-connector" }
+[services.web]
+command = ["pnpm", "--filter", "coa-web-app", "exec", "vite", "--host", "127.0.0.1", "--port", "5173", "--strictPort"]
+ports = [5173]
+depends_on = ["entry"]
+timeout = 60

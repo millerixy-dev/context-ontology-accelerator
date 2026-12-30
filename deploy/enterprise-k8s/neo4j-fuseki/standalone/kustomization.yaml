@@ -1,0 +1,55 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: coa-standalone
+resources:
+  - ../apps
+  - namespace.yaml
+  - storage.yaml
+  - identity.yaml
+  - jdbc.yaml
+  - rdf.yaml
+  - graph.yaml
+  - search.yaml
+  - adapters.yaml
+  - bootstrap.yaml
+  - network.yaml
+configMapGenerator:
+  - name: coa-initialize
+    files: [bootstrap.py]
+patches:
+  - target: { kind: ConfigMap, name: coa-scan-model-config }
+    patch: |-
+      - op: replace
+        path: /data/OSS_ENDPOINT
+        value: http://opensearch:9200
+      - op: add
+        path: /data/OSS_INSECURE
+        value: "true"
+  # A blank S2 volume is not an activated model. Enable after graph verification.
+  - target: { kind: Deployment, name: coa-mcp-cypher }
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 0
+  - target: { kind: Deployment, name: coa-scan-model }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/initContainers/-
+        value:
+          name: wait-for-storage
+          image: coa-scan-model
+          command: [python, /init/bootstrap.py, --check]
+          envFrom:
+            - configMapRef: { name: coa-scan-model-config }
+            - secretRef: { name: coa-storage }
+          volumeMounts:
+            - { name: initialize, mountPath: /init, readOnly: true }
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: initialize
+          configMap: { name: coa-initialize }
+images:
+  - name: coa-scan-model
+    newName: registry-3rd.xhszjs.com/szcx_yypt/coa-scan-model
+    newTag: IMAGE_TAG

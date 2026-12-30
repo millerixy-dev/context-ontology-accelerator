@@ -18,7 +18,7 @@
 - ExtendDB：`extenddb/extenddb-dev@sha256:fb4222ea53466328c3ddb0557ad09fad8501d60a07702a7061294c20b5fd6074`（1.2.0，容器内固定 18080）
 - SeaweedFS：4.58，tarball md5 `d6a0d30786a6425c0cd1c6a30b57041c`，二进制 build `de24ffb097c85e6db7facb198439db38c8952b3a`
 - Keycloak：`quay.io/keycloak/keycloak:26.4.7`
-- Fuseki 候选槽：`openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2`（与 VS01 槽同一固定摘要；卷 `coa-vs-onto01_tdb-a/b`，配置 `deploy/vs-onto01/fuseki/`，双配置 `coa-deploy.ttl`（候选写入）/`coa-online.ttl`（在线只读））
+- Fuseki 候选槽：`openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2`（与 VS01 槽同一固定摘要；卷 `coa-vs-onto01_tdb-a/b`，配置 `deploy/macos/vs-onto01/fuseki/`，双配置 `coa-deploy.ttl`（候选写入）/`coa-online.ttl`（在线只读））
 - 基线提交：`24b3c73`（实施起点）；0.4.0 行为基线 `9318d98a`
 
 ## 2. 表名与凭据来源
@@ -46,7 +46,7 @@
 2. **S3 暂存**：`scripts/vs-ontology-01/s3_env.py up <RUN>`（ weed server + 建桶 + CORS；`browser_fixtures.py` 生成浏览器测试签名）。
 3. **控制面**：`coa-local-api` Profile 模式或加 `--enable-namespace-management --control-state-dir <已存在目录>`；端点环境先装（`COA_AUTH_ENDPOINT` 等指向 18090），失败路径见 `test_cli_gate.py`。
 4. **Web / MCP**：沿用 VS-CONSOLE-02 既有入口（Keycloak 8081、本地控制面 8912+）。
-5. **Fuseki 候选槽**：`./scripts/vs-onto01-slots.sh up`（首次运行自动生成 `deploy/vs-onto01/.env` 随机口令并渲染 shiro.ini；槽位与 VS01 的 fuseki-a/b 完全隔离，端口 3033/3034，命名卷 `coa-vs-onto01_tdb-a/b`）。`deploy a|b` 切候选写配置，`seal a|b` 封存回只读，`down` 停容器**保留卷**，绝不用 `docker compose down -v`。
+5. **Fuseki 候选槽**：`./scripts/vs-onto01-slots.sh up`（首次运行自动生成 `deploy/macos/vs-onto01/.env` 随机口令并渲染 shiro.ini；槽位与 VS01 的 fuseki-a/b 完全隔离，端口 3033/3034，命名卷 `coa-vs-onto01_tdb-a/b`）。`deploy a|b` 切候选写配置，`seal a|b` 封存回只读，`down` 停容器**保留卷**，绝不用 `docker compose down -v`。
 
 ## 5. 回退步骤
 

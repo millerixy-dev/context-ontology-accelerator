@@ -2,6 +2,21 @@
 
 适用于整个仓库。以下命令均在包含 `Makefile` 的仓库根目录执行。
 
+部署材料从 [deploy/README.md](deploy/README.md) 进入，分为 `deploy/macos/`（本机开发验收）、`deploy/enterprise-k8s/`（企业内部 K8s，允许开源组件）、`deploy/government-cloud/`（政务云目录内服务与软硬件栈，操作系统直接部署、无资源虚拟化层）。`deploy/shared/sdm-connector/` 为共用运行代码。企业 K8s 按 [三路线拓扑](docs/architecture/coa-enterprise-k8s-topologies.md)组织为 `sdm-rdflib/`、`sdm-fuseki/` 和 `neo4j-fuseki/`，原生入口参考位于 `reference/native-entrypoints/`；新增材料须标明规划、可渲染与已验收状态。顶层旧路径及兼容符号链接已移除，所有引用使用新路径；环境专属内容进入对应环境目录，共用组件进入 `deploy/shared/`。
+
+Mac 日常管理统一使用 `deploy/macos/dev.sh`（init、doctor、build、up、down、restart、status、logs）。`scripts/vs-onto-engine-local.sh` 是下层装配与专项验收入口；不要绕过统一入口新增长期后台进程，也不要接管未记录归属的既有进程或共享容器。
+
+## 部署拓扑的概念与当前归类
+
+用两个独立维度描述架构：**模块边界**看接口、数据与变更是否能相对独立，**部署单元**看应用是否拆成多个进程或工作负载。代码按目录或包分模块，不等于运行时松耦合；多个进程也不自动构成微服务。
+
+| 模块边界 / 部署单元 | 单部署单元 | 多部署单元 |
+| --- | --- | --- |
+| 紧耦合 | 单体（Monolith） | 分布式单体（Distributed Monolith） |
+| 松耦合 | 模块化单体（Modular Monolith） | 微服务（Microservices） |
+
+**当前项目整体按部署拓扑归为分布式单体。** Scan、Model、Serve 等职责在代码中分层，API、Engine、Worker、MCP、SQL Serve 等可运行在不同进程或工作负载；但核心链路仍共享配置、控制状态和 TTL 发布制品，并依赖回环通信、启动顺序与协调发布。Mac 混合开发环境由一个脚本统一管理这些进程，企业 K8s 的现有模板使用多个工作负载。这里的“分布式单体”描述当前运行单元与耦合关系，不表示完整 SDM/TTL K8s 方案或政务云方案已经部署验收；后者状态以各环境文档为准。
+
 ## 工作方式
 
 - 默认用中文沟通，代码、注释和面向上游的文档沿用所在文件的语言与风格。
@@ -17,9 +32,13 @@
 
 ### 当前交付边界
 
+- **当前主线为 SDM 语义模型查询**　自托管环境通过原生 MCP `/mcp` 调用 `query`，显式指定 `mode=standard`、`tierOverride=2`、`strategy=nl_to_sql`。仅查询当前域已审核、已绑定且就绪的 SDM 模型。发现与查询分别判权，`describe_schema` 不读取业务数据。SDM 不可用时终止查询，不回退到 Neo4j。
+- **实施与验收顺序**　先按 [VS-SDM-014](openspec/changes/vs-sdm-014-sdm-only-execution/tasks.md) 将执行入口统一到 SDM 正式 SQL API。归档后按 [VS-SDM-09](openspec/changes/archive/2026-12-29-vs-sdm-09-real-model-acceptance/tasks.md) 验收 S00017G 的明细、计数与分组结果，逐项对照独立基准。[VS-SDM-10](openspec/changes/vs-sdm-10-federation-isolation/tasks.md) 单独验收联邦查询，不阻塞单模型交付。
+- **暂缓 Neo4j**　暂停图查询专项开发、部署和验收，保留已有实现、配置及历史证据。SDM 开发和验收无需 Neo4j 服务、S2 数据卷或图账号。共享接口有改动时保留既有兼容性回归。排期见 [VS 台账](docs/vertical-slices/registry.md)。
+
 - **已归档的本地能力**　VS-AUTH-01/02 完成本地授权与 OIDC 接入，VS-CONSOLE-01/02 覆盖 Profile 和命名空间管理，VS-MCP-01 验收了 HTTP MCP 本体发现，VS-ONTOLOGY-01 已归档本体上传、修订、发布和部署。行为查 [主规格](openspec/specs/)，运行环境和实测范围查 [本地操作说明](docs/architecture/authorization/related/ontology-management/vs-ontology-01-local-ops.md)及[验收报告](docs/architecture/authorization/related/ontology-management/vs-ontology-01-acceptance-report.md)。
-- **Neo4j 已验证范围**　VS01 提供模型发现与图源核验。VS02 已用真实 Neo4j 合成图、进程内传输和固定测试主体跑通单订单查询。VS02A 的 5.1 已在正式激活的本地 S2 上通过独立只读账号的跨服务验收。参见 [M2 记录](openspec/changes/archive/2026-12-20-vs02-neo4j-order-query/m2-acceptance.md)和 [S2 词表、映射与图结构](deploy/vs01/s2/)。
-- **当前主线 VS02A**　先读[设计与 UML](openspec/changes/vs02a-authorized-first-order-query/design.md)，再对照[任务清单](openspec/changes/vs02a-authorized-first-order-query/tasks.md)、[验收记录](openspec/changes/vs02a-authorized-first-order-query/acceptance.md)和[首单验收矩阵](docs/architecture/authorization/implementation/first-order-query/vs02a-first-order.md)。A1–A4 已实施并按组提交打 tag（`vs02a-group1/2/3/4a/4b/5-2026-12-21`），18/19 项已勾选。5.1、5.2 已通过真实 OIDC 与 Neo4j 双进程验收，仅剩 1.3 专项矩阵（见 acceptance.md）。本地查询入口：MCP `--query-endpoint` + `coa-local-query-serve`，部署与回退见 [deploy/vs02a/README.md](deploy/vs02a/README.md)。A 归档后再推进 [VS02B 在途撤权](docs/architecture/authorization/implementation/first-order-query/vs02b-revocation.md)。
+- **Neo4j 已验证范围**　VS01 提供模型发现与图源核验。VS02 已用真实 Neo4j 合成图、进程内传输和固定测试主体跑通单订单查询。VS02A 的 5.1 已在正式激活的本地 S2 上通过独立只读账号的跨服务验收。参见 [M2 记录](openspec/changes/archive/2026-12-20-vs02-neo4j-order-query/m2-acceptance.md)和 [S2 词表、映射与图结构](deploy/macos/vs01/s2)。
+- **Neo4j 历史验收**　VS02A 的授权首单查询和双进程 OIDC 矩阵见[验收记录](openspec/changes/vs02a-authorized-first-order-query/acceptance.md)，部署与回退见 [VS02A 操作说明](deploy/macos/vs02a/README.md)。
 - **并行待办 VS00**　按[移除清单](openspec/changes/vs00-local-schema-patch/tasks.md)追踪临时合成 schema 补丁，真实发现验收应停用 `SCL_VS00_SCHEMA_FILE`。
 
 ### 本地开发代码地图
@@ -28,11 +47,12 @@
 | --- | --- |
 | 控制台与本地 API | [GetNamespace.tsx](packages/web-app/src/pages/GetNamespace.tsx) → `components/local-ontology/` → `services/local-ontology.ts`。后端 `coa-local-api` 从 [cli.py](packages/local-control-plane/src/coa_local_control_plane/cli.py) 进入同目录的 `app.py`，域管理看 `namespace_ops.py`、`provisioning.py`，本体生命周期看 `ontology*.py`。 |
 | 身份、域与 MCP 工具 | [coa_mcp](packages/mcp-server/src/coa_mcp/) 中 `coa-local-http-mcp` 从 `local_http/main.py` 启动，`guard.py` 认证，`server.py` 注册工具，`local_auth/` 解析主体和域授权。查询跟踪 `local_http/query.py` → `tools/execution.py` → `clients/local_serve.py`。默认本地入口只提供发现。 |
-| Serve 路由 | [coa_serve](packages/context-manager/src/coa_serve/) 中 `main.py` 是原生启动入口。显式查询沿 `orchestrator.py::_run_explicit_cypher` → `tier2/strategy.py::_resolve_pinned_cypher` → `tier2/cypher/strategy.py::CypherStrategy.resolve`。本地依赖由独立入口装配，包依赖方向为 `coa-mcp → coa-serve`。 |
+| SDM 语义模型查询 | [sql_serve.py](deploy/shared/sdm-connector/sdm_connector/sql_serve.py) 装配 SQL 服务，[readiness.py](deploy/shared/sdm-connector/sdm_connector/readiness.py) 核验模型就绪条件，[query_executor.py](deploy/shared/sdm-connector/sdm_connector/query_executor.py) 执行获准的查询计划。 |
+| Neo4j Serve 路由（暂缓） | [coa_serve](packages/context-manager/src/coa_serve/) 中 `main.py` 是原生启动入口。显式查询沿 `orchestrator.py::_run_explicit_cypher` → `tier2/strategy.py::_resolve_pinned_cypher` → `tier2/cypher/strategy.py::CypherStrategy.resolve`。本地依赖由独立入口装配，包依赖方向为 `coa-mcp → coa-serve`。 |
 | 模型从哪里来 | [coa_model_runtime](libs/model-runtime/src/coa_model_runtime/) 的 `control.py`、`artifacts.py` 管理部署指针和发布制品，`lpg.py` 核验 schema 与 mapping，`graph_binding.py` 解析图绑定。查询侧 `model_reader.py` 读取发布快照，`online_check.py` 逐请求对 Fuseki 命名图执行声明 ASK。 |
 | 从问句到订单行 | [tier2/cypher](packages/context-manager/src/coa_serve/tier2/cypher/) 中 `planner.py` 与 `terms.py` 将词表 IRI 绑定到物理字段，`authorization.py` 检查订单和字段，`compiler.py` 生成参数化语句并补入业务键。正式执行看 `verified_executor.py`，隔离演练看 `local_executor.py`，返回与终止看 `result_check.py`、`termination.py`、`audit.py`。 |
 
-**首单复核**　用获准的零售域 UUID 调用 MCP `query`，固定 `mode=standard`、`tierOverride=2`、`strategy=nl_to_cypher`。按 S2 词表提问“订单 O001 的支付状态是什么？”，期望仅一行 `order_id=O001`、`order_status=PAID`。仅授予上述两列和 O001 时，追加金额或改问 O003 应在业务读取前被拒。查看 [MCP 单测](packages/mcp-server/tests/unit/) 的 `test_local_http*.py` 和 [Serve 单测](packages/context-manager/tests/unit/) 的 `test_cypher_*.py`。涉及正式驱动的测试需要 `coa-serve` 的 `lpg-cypher` 可选依赖。
+**Neo4j 历史示例复核**　用获准的零售域 UUID 调用 MCP `query`，固定 `mode=standard`、`tierOverride=2`、`strategy=nl_to_cypher`。按 S2 词表提问“订单 O001 的支付状态是什么？”，期望仅一行 `order_id=O001`、`order_status=PAID`。仅授予上述两列和 O001 时，追加金额或改问 O003 应在业务读取前被拒。查看 [MCP 单测](packages/mcp-server/tests/unit/) 的 `test_local_http*.py` 和 [Serve 单测](packages/context-manager/tests/unit/) 的 `test_cypher_*.py`。涉及正式驱动的测试需要 `coa-serve` 的 `lpg-cypher` 可选依赖。
 
 ## 从哪里开始
 
@@ -78,7 +98,9 @@ COA 按 Scan → Model → Serve 组织业务。先读 [README.md](README.md) �
 
 按[系统设计 v0.7](docs/architecture/v0.7/coa-oss-system-design.md)划分职责。外部 Agent 负责整体业务任务规划，COA 通过 MCP 提供查询能力。调整工具调用或内部路由时，先核对 [Agent 与 COA 的职责边界](docs/architecture/v0.7/coa-oss-system-design.md#agent-routing)。
 
-第一阶段将 Neo4j 作为 Tier 2 的结构化查询后端。已有导入器按预设计的 LPG Schema 从关系库装载业务实例（ABox）。开发时对照[第 8 章](docs/architecture/v0.7/coa-oss-system-design.md#kg)的四个模块，覆盖 LPG Schema 管理、Ontology-LPG Mapping、本体驱动的 Cypher 生成和 Cypher Strategy。[现有 MCP 查询入口](docs/architecture/v0.7/coa-oss-system-design.md#mcp-neo4j)已定义显式 `nl_to_cypher` 契约，查询路径独立于 Tier 3。
+v0.7 中的 Neo4j 接入设计暂缓实施。当前查询开发参见 [SDM 自托管连接器](docs/architecture/coa-sdm-self-hosted-connector.md)。
+
+历史图查询路径使用 Neo4j 作为 Tier 2 的结构化查询后端。已有导入器按预设计的 LPG Schema 从关系库装载业务实例（ABox）。开发时对照[第 8 章](docs/architecture/v0.7/coa-oss-system-design.md#kg)的四个模块，覆盖 LPG Schema 管理、Ontology-LPG Mapping、本体驱动的 Cypher 生成和 Cypher Strategy。[现有 MCP 查询入口](docs/architecture/v0.7/coa-oss-system-design.md#mcp-neo4j)已定义显式 `nl_to_cypher` 契约，查询路径独立于 Tier 3。
 
 ## 关键约定
 
@@ -100,9 +122,50 @@ COA 按 Scan → Model → Serve 组织业务。先读 [README.md](README.md) �
 - **评审与实施**　对照实际依赖和代码差异检查扩展边界，重点排查原生入口中的本地分支、反向或循环依赖、重复实现及对既有接口的破坏。发现设计与实现不一致时，同步修订受影响的产物和验收任务。
 - **验收与归档**　关闭扩展并移除其专用配置后，验证原生启动和受影响的认证、授权及接口契约。启用扩展后，用同组请求核对共有行为的动作映射、授权结果和响应结构，并验证新增行为。涉及访问控制时，验证身份或授权依赖缺失会在业务读取前终止。归档前记录验证结果、未验证范围和例外依据，OpenSpec 严格校验仅覆盖规格检查。
 
+## OpenSpec 设计工件中的 UML 建模
+
+涉及组件结构、接口契约或运行行为的 change，其 `design.md` 默认至少包含一张 UML 类图和一张 UML 序列图，分别表达静态结构和动态交互。Agent 先明确设计问题，再选择图的范围与细节层次，按需补充其他 UML 图，无需枚举所有类和调用。
+
+- **类图**　表达关键职责、接口、依赖、扩展点及扩展方式，区分已有实现与拟议变更。模块或函数作为节点时注明其含义。
+- **序列图**　围绕关键场景表达参与者、系统边界、调用顺序及数据交接，覆盖影响设计的失败、异步或重试路径。
+- **不适用说明**　纯文档、文案或简单配置调整，如果没有相关结构或交互变化，可在 `design.md` 简述相应图型不适用的原因。
+- **伞 change**　从总体契约层面表达结构和阶段交互，引用实施 change 的细节图。
+
+| 设计问题 | 可选 UML 图 | 表达重点 |
+|---|---|---|
+| 系统如何扩展 | 组件图、类图 | 标明原生组件、扩展点、接口契约和依赖方向，展示扩展实现如何通过注册、注入或适配接入，以及在哪里装配和切换。 |
+| 复杂组件内部如何协作 | 组合结构图、类图 | 展开关键部件、各自职责、对外端口和内部连接，说明外部请求如何委派给内部部件。 |
+| 谁需要系统提供什么能力 | 用例图 | 从用户需求出发，标明参与者、业务目标、系统边界及外部系统。 |
+| 业务流程如何推进 | 活动图 | 展示主要步骤、角色分工、分支条件、并行活动和异常处理。 |
+| 一次请求如何跨组件完成 | 序列图 | 展示调用顺序、同步或异步交互、关键数据交接，以及影响结果的失败与重试路径。 |
+| 对象的状态如何变化 | 状态机图 | 明确建模对象，标出状态、触发事件、转换条件和动作，按需覆盖失败、恢复与回滚。 |
+
+每张图聚焦一个设计问题，配简短文字说明关键决策及约束。图中名称、接口和状态与正文及 `specs/` 保持一致，清楚区分已有实现与拟议变更。评审时沿关键场景核对图文，设计变化时同步更新相关图。
+
+## 垂直切片编号与 Change 管理
+
+- **标识与状态**　垂直切片（VS）是有明确交付边界和验收条件的工作单元；OpenSpec change 管理规格与实施，二者分别标识。在 [VS 登记台账](docs/vertical-slices/registry.md)维护领域、编号、VS 状态和 change 关系。VS 状态使用 `规划中`、`进行中`、`验收中`、`已完成`、`已取消`、`待确认`，分别表示尚未实施、正在实施、实施后正在验收、约定目标已验收、已决定取消、证据不足；change 的 `活动`、`已归档` 单独记录。不得由 change 归档或任务勾选推断 VS 已完成；延期和未验证范围链接到验收证据或后续跟踪。依赖关系以台账和 change 产物记载，不由编号推断。
+- **新编号**　采用 `VS-<DOMAIN>-<NNN>`，如 `VS-SDM-014`：领域使用台账登记的英文大写代码，序号为该领域内递增的至少三位十进制数。新增领域先登记代码和范围；新编号避开该领域已分配或保留的历史编号。同一领域的历史数字部分按整数判重，`VS-AUTH-01` 与 `VS-AUTH-001` 占用同一序号；带字母后缀的历史标识保留各自身份，基础数字也视为占用。无领域历史编号不自动映射到新领域。不使用字母后缀插号；拆分时为新切片分配新编号并记录来源，已有历史编号和别名保持原样。
+- **分配与并行**　创建 VS 前，从当前集成基线检查台账、活动和归档 change 及相关规划文档，按台账模板登记编号、目标、VS 状态、负责人或分配来源、关联及依赖；未知信息明确标待确认。分支上的新编号在合入集成基线前为暂定，合入后为正式分配，取消、拆分、归档后均不得复用。合并前再次核对目标分支；并行暂定编号冲突时，未合并一方重新分配并同步其未发布引用。若编号已对外使用或双方均已合入，不得静默覆盖：保留历史映射、记录冲突及影响，协调确定后续唯一标识。不得只在各自分支取最大号加一后假设不会冲突。
+- **Change 命名与关联**　新 VS 的主要 change 默认使用 `vs-<domain>-<nnn>-<topic>` 小写 kebab-case，如 `vs-sdm-014-model-validation`；一个 VS 可关联多个名称各异的 change，各自说明范围、验收和依赖。历史 VS 新增 change 可沿用历史标识，例如 `vs02a-<topic>` 或 `vs-sdm-09-<topic>`，不补零或另行分配 VS。非 VS change 使用唯一的描述性小写 kebab-case 名称。新建 change 的 `proposal.md` 列出全部已知关联 VS、各自关系类型及台账链接；无关联写“无”，未确定写“待确认”。台账记录反向关联；多 change 分别验收归档，VS 整体验收状态单独记录。
+- **关系类型**　区分实施、配套、阻塞修复、前置、总体覆盖等关系，并说明各自交付和验收边界；一个 change 可关联多个 VS。总体设计、横切修复及文档等可以独立建 change，不强制分配 VS；总体 change 涉及多个 VS 时记录覆盖与依赖，不暗示它是每个 VS 的实施 change。
+- **VS 规划与 change 双向索引**　有独立规划文件的 VS，建立或更新关联时须同时维护两端的相对 Markdown 链接。change 的 `proposal.md` 直接链接到规划文件中对应的 VS 章节，规划文件在该章节列出关联 change 的完整名称、关系类型及指向 `proposal.md` 的链接。多对多关系逐项列出，不能仅靠台账中转或只写编号。尚未创建的 change 不预填路径。
+- **章节锚点与对话链接**　仓库内 Markdown 的 VS 规划与 change 双向索引保留章节锚点，确保链接定位到对应章节。在 Codex 对话中引用本地文件时，使用不带 `#...` 锚点的绝对路径链接。需要定位章节时，另附章节名称或行号。
+- **实施前与变更后核对**　实施 agent 须从 `proposal.md` 回读 VS 规划，确认总体目标、前置依赖、交付边界和验收条件。新建、拆分、重命名、移动或归档时，同步更新规划、提案和台账，逐一验证双向链接的文件与章节锚点。归档后使用实际归档路径，并复核提案返回规划的相对路径。
+- **历史与追溯**　台账保留历史编号、change 原名及归档路径，不因治理批量重命名目录、提交或 tag。历史同号不同语境不得自动合并；证据不足标待确认。涉及 change 重命名或归档时同步更新台账及有效链接。已有变更延续原名，新增编号按本规则执行。
+
+## OpenSpec 任务划分原则
+
+按用户目标划分 VS，按可独立验收的阶段成果划分任务组（Group），按可验证的行为划分任务（Task），按可独立构建、验证和回滚的变更划分 commit。
+
+- **任务写法**　每项任务聚焦一个目标，写明必要前提、预期结果和验证方式，让执行者能凭测试结果、命令输出或交付物判断是否完成。
+- **何时拆分**　如果一部分已能验收，另一部分可能因不同依赖单独受阻，就分开跟踪。例如，模型发现与行键审核可以分别验收。
+- **何时合并**　同一行为的实现和配套测试放在一起。分页、缺页、重复身份等场景写入 `specs/` 和对应测试，无需逐项建任务，也无需按文件、类或方法拆分。
+- **数量与职责**　根据交付范围和验收需要确定任务组与任务数量，不设固定配额。总体 change（伞 change）跟踪跨阶段契约和验收证据，具体任务由实施 change 维护，避免重复列项。
+
 ## OpenSpec 垂直切片归档
 
-- 每个垂直切片完成实现、约定范围的验收和规格一致性检查后，及时归档对应 Change，并同步长期有效的能力到 `openspec/specs/`。在依赖它的下一个切片开始实施前完成归档，后续变更以主规格为基线。
+- 每个 Change 完成实现、约定范围的验收和规格一致性检查后，及时归档并同步长期有效的能力到 `openspec/specs/`；一个 VS 关联多个 Change 时分别归档并更新台账。下游切片开始实施前，归档其明确依赖的前置实施 change，并以相应主规格为基线；若依赖整个 VS 的整体验收，须在下游提案与台账明确这一条件并先满足。总体 change 可在所覆盖切片完成后归档，不因其仍活动而阻塞已满足前置条件的下游切片。
 - 归档前逐项核对任务、实际行为、回归结果与验收记录，运行 `pnpm exec openspec validate <name> --strict`。任务勾选完毕不能替代验收。已同意延期的工作要注明未验证范围和后续跟踪位置，未实现的行为不得写成已交付能力。
 - 使用仓库锁定的 `pnpm exec openspec archive <name>` 归档。归档后复核主规格、历史记录和文档链接，运行 `pnpm exec openspec validate --all --strict`。引用现行行为时链接到主规格，追溯设计和验收证据时链接到归档目录。
 - VS00 等明确约定移除的临时补丁按各自的移除清单收尾，不将临时能力同步为长期主规格。
@@ -110,9 +173,9 @@ COA 按 Scan → Model → Serve 组织业务。先读 [README.md](README.md) �
 ## 垂直切片的提交与标记
 
 - **提交粒度**按可独立构建、可独立验证的逻辑单元划分，一个 commit 覆盖一个或多个相邻 task，不把 OpenSpec task 清单逐条映射为 commit。task 是验收清单项，commit 是可回滚的原子变更，两者粒度不同。
-- **commit message** 标注覆盖的 task 编号区间并说明变更内容，例如 `feat(vs02): 2.1-2.3 extract coa-model-runtime and add model reader`。逐项追溯通过 message 中的编号实现，不依赖一 task 一提交。
+- **commit message** 标注覆盖的 task 编号区间并说明变更内容，例如 `feat(vs-sdm-014): 2.1-2.3 add model validation`；多个 change 共用 VS 时，在提交正文写 `Change: vs-sdm-014-model-validation` 等完整 change 名称。逐项追溯通过 message 中的编号实现，不依赖一 task 一提交。
 - **任务勾选**随对应实现 commit 一起提交，或单独用 `docs(<change>): check off tasks ...` 提交。勾选必须对应已实际验证的行为，不能代替验收记录。
-- **tag** 在每组完成约定范围的验收后打 `vsXX-groupN-YYYY-MM-DD`（沿用 VS01 的 `vs01-group1-2026-12-17` 命名），切片整体完成并归档后再打里程碑 tag。tag 标记验收通过的组，不标记半成品。
+- **tag** 在每组完成约定范围的验收后新切片打 `vs-<domain>-<nnn>-groupN-YYYY-MM-DD`（多 change 时在 group 前增加唯一且稳定的 change 主题后缀，例如 `vs-sdm-014-model-validation-group1-2026-12-28`，在台账记录主题与 change 的对应关系）；历史 tag 沿用原名，切片整体完成并归档后再打里程碑 tag。tag 标记验收通过的组，不标记半成品。
 - **禁止拆分的情形**：五处契约/枚举同步（Smithy、Serve、common、MCP、Web）必须同批提交，否则平价测试立即失败；存在依赖链的 task（如共享库提取→依赖声明与镜像→模型读取）不得拆成无法独立构建的中间 commit。
 - 42 项级别的切片不强制 42 个 commit；以每个 commit 能独立通过相关单测和静态检查为准。
 

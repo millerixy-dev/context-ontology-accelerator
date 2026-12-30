@@ -1,0 +1,126 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coa-sdm-ttl
+spec:
+  template:
+    spec:
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: api
+          image: coa-sdm-ttl-engine:local
+          command: [python, -m, api_entry]
+          securityContext: &security
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          envFrom: &api-config
+            - configMapRef: { name: coa-sdm-ttl-common }
+            - configMapRef: { name: coa-sdm-scan-config }
+            - secretRef: { name: coa-sdm-scan-storage }
+          env:
+            - &ontology { name: ONTOLOGY_ENGINE_ENDPOINT, value: "http://127.0.0.1:8001" }
+            - &registry-path { name: SDM_CONNECTOR_REGISTRY, value: /etc/coa/registry/registry.json }
+            - &datazone { name: AWS_ENDPOINT_URL_DATAZONE, value: "http://127.0.0.1:8340" }
+            - { name: API_ENTRY_HOST, value: "0.0.0.0" }
+            - { name: API_ENTRY_PORT, value: "8337" }
+            - { name: CONTROL_PLANE_ROUTES, value: "1" }
+            - { name: SOURCES_ROUTES, value: "1" }
+            - { name: INDUCIBLE_PROJECTION, value: "1" }
+            - { name: ONTOLOGY_PREFIX_ROUTES, value: "1" }
+            - { name: SDM_DISPATCH, value: "1" }
+            - { name: SDM_DISPATCH_ENTRY, value: "http://127.0.0.1:8345" }
+            - { name: AWS_ENDPOINT_URL_SSM, value: "http://127.0.0.1:8338" }
+            - &adapter-key { name: VS_ONTO_ENGINE_LOCAL_DDB_KEY, value: "$(AWS_ACCESS_KEY_ID)" }
+            - &adapter-secret { name: VS_ONTO_ENGINE_LOCAL_DDB_SECRET, value: "$(AWS_SECRET_ACCESS_KEY)" }
+          ports: [{ name: api, containerPort: 8337 }]
+          volumeMounts:
+            - &registry { name: scan-registry, mountPath: /etc/coa/registry, readOnly: true }
+            - &tools { name: full-tools, mountPath: /opt/coa/full, readOnly: true }
+          readinessProbe:
+            exec: { command: [python, /opt/coa/full/scan-readiness.py, api] }
+            timeoutSeconds: 8
+        - name: sdm-entry
+          image: coa-sdm-ttl-engine:local
+          command: [python, -m, sdm_connector.entry]
+          securityContext: *security
+          envFrom: *api-config
+          env:
+            - *ontology
+            - *registry-path
+            - *datazone
+            - { name: API_ENTRY_HOST, value: "127.0.0.1" }
+            - { name: API_ENTRY_PORT, value: "8345" }
+            - { name: SDM_MANAGEMENT_HOST, value: "127.0.0.1" }
+            - { name: SDM_MANAGEMENT_PORT, value: "8343" }
+            - &task-table
+              name: SOURCE_SCAN_JOBS_TABLE
+              valueFrom: { configMapKeyRef: { name: coa-sdm-scan-config, key: SDM_SCAN_JOBS_TABLE } }
+            - &lambda { name: AWS_ENDPOINT_URL_LAMBDA, value: "http://127.0.0.1:8343" }
+            - &athena { name: AWS_ENDPOINT_URL_ATHENA, value: "http://127.0.0.1:8343" }
+          volumeMounts: [*registry, *tools]
+          readinessProbe:
+            exec: { command: [python, /opt/coa/full/scan-readiness.py, entry] }
+            timeoutSeconds: 8
+        - name: sdm-worker
+          image: coa-sdm-ttl-engine:local
+          command: [python, -m, sdm_connector.worker_entry]
+          securityContext: *security
+          envFrom: *api-config
+          env:
+            - *task-table
+            - *registry-path
+            - *datazone
+            - name: GENERIC_SOURCE_SCAN_JOBS_TABLE
+              valueFrom: { configMapKeyRef: { name: coa-sdm-scan-config, key: SOURCE_SCAN_JOBS_TABLE } }
+            - *lambda
+            - *athena
+            - { name: SDM_VERSION_MANIFEST, value: /var/lib/coa/sdm/versions.json }
+            - { name: SDM_API_KEYS_FILE, value: /run/secrets/coa-scan/sdm-api-keys.json }
+          volumeMounts:
+            - *registry
+            - *tools
+            - { name: sdm-state, mountPath: /var/lib/coa/sdm }
+            - { name: scan-credentials, mountPath: /run/secrets/coa-scan, readOnly: true }
+          readinessProbe:
+            exec: { command: [python, /opt/coa/full/scan-readiness.py, worker] }
+            timeoutSeconds: 8
+        - name: assets
+          image: coa-sdm-ttl-engine:local
+          command: [python, -m, datazone_endpoint]
+          securityContext: *security
+          envFrom: *api-config
+          env:
+            - *adapter-key
+            - *adapter-secret
+        - name: catalog
+          image: coa-sdm-ttl-engine:local
+          command: [python, -m, data_catalog_endpoint]
+          securityContext: *security
+          envFrom: *api-config
+          env:
+            - *adapter-key
+            - *adapter-secret
+            - *datazone
+        - name: review-worker
+          image: coa-sdm-ttl-engine:local
+          command: [python, -m, bulk_review_worker]
+          securityContext: *security
+          envFrom: *api-config
+          env: [*datazone]
+        - name: sql
+          command: [python, /opt/coa/full/wait-for-scan.py]
+          volumeMounts:
+            - *tools
+        - name: engine
+          env:
+            - { name: DATA_CATALOG_URL, value: "http://127.0.0.1:8341" }
+            - *datazone
+      volumes:
+        - name: full-tools
+          configMap: { name: coa-sdm-full-tools }
+        - name: scan-registry
+          configMap: { name: coa-sdm-scan-registry }
+        - name: scan-credentials
+          secret: { secretName: coa-sdm-scan-credentials, defaultMode: 288 }
+        - name: sdm-state
+          persistentVolumeClaim: { claimName: coa-sdm-ttl-state, readOnly: false }

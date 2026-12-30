@@ -148,7 +148,7 @@ RETURN o, r, x
 
 ### 2.2 本体与图的绑定（bind）
 
-这里的“绑定”是把一个已发布的本体版本、它的 LPG Schema 与映射文件，和一代已经核验过的 Neo4j 图数据固定关联起来。不是每个问句临时挑一张图，也不是只凭“retail”这个名字推断目标。准备绑定时，运维侧先登记唯一的图目标（业务域、图源、Neo4j 数据库和数据代次），再用同一批次的来源快照、导入映射、Schema、语义映射及只读证明执行核验。核验通过后生成不可变报告，报告记录版本与文件摘要、图数据代次、批次及核验结果；激活操作会再次确认报告仍有效，并且它对应当前部署的本体版本，然后将报告设为该图源当前生效的绑定。操作步骤见 [S2 图源核验与激活说明](../../deploy/vs01/s2/README.md#核验与激活)和[本体部署操作说明](authorization/related/ontology-management/vs-ontology-01-local-ops.md)。
+这里的“绑定”是把一个已发布的本体版本、它的 LPG Schema 与映射文件，和一代已经核验过的 Neo4j 图数据固定关联起来。不是每个问句临时挑一张图，也不是只凭“retail”这个名字推断目标。准备绑定时，运维侧先登记唯一的图目标（业务域、图源、Neo4j 数据库和数据代次），再用同一批次的来源快照、导入映射、Schema、语义映射及只读证明执行核验。核验通过后生成不可变报告，报告记录版本与文件摘要、图数据代次、批次及核验结果；激活操作会再次确认报告仍有效，并且它对应当前部署的本体版本，然后将报告设为该图源当前生效的绑定。操作步骤见 [S2 图源核验与激活说明](../../deploy/macos/vs01/s2/README.md#核验与激活)和[本体部署操作说明](authorization/related/ontology-management/vs-ontology-01-local-ops.md)。
 
 本例中，发布版本 `B` 携带 `lpg-schema.json`、`lpg-mapping.json` 和查询词表；图源登记将 `retail`、`s2-neo4j`、数据库 `neo4j` 与代次 `s2-batch-001` 对应起来。代次标识指明本次核验针对 Neo4j 中哪一批实例数据。绑定报告同时固定了版本 `B` 的部署序号和制品摘要，以及该图代次的核验报告摘要。若重新部署本体或替换图数据，旧报告就不再匹配当前部署或图源代次，必须重新核验并激活。
 
@@ -160,11 +160,11 @@ RETURN o, r, x
 4. 按报告里的图代次从受控图源登记中解析 Neo4j 目标，并确认本体服务端点上的相关声明仍与已发布模型一致。
 5. 把核验通过的域、版本、图代次、Schema、映射、词表和 Neo4j 目标组成这次请求的有效模型快照。后续解析词语、生成 Cypher 和执行查询都使用同一份快照；即使查询期间切换了部署，也不会在同一请求中混用新旧映射。
 
-因此，本例的 `bind` 步骤记录 `domain=retail / release=B / generation=s2-batch-001`。它表示本次查询使用的是当前激活且核验通过的 B 版模型，并且只能读取登记为 `s2-batch-001` 的图数据。运行时解析细节见 [ModelReader](../../packages/context-manager/src/coa_serve/tier2/cypher/model_reader.py)，图目标登记示例见 [graph-registry.example.json](../../deploy/vs01/s2/graph-registry.example.json)。
+因此，本例的 `bind` 步骤记录 `domain=retail / release=B / generation=s2-batch-001`。它表示本次查询使用的是当前激活且核验通过的 B 版模型，并且只能读取登记为 `s2-batch-001` 的图数据。运行时解析细节见 [ModelReader](../../packages/context-manager/src/coa_serve/tier2/cypher/model_reader.py)，图目标登记示例见 [graph-registry.example.json](../../deploy/macos/vs01/s2/graph-registry.example.json)。
 
 ### 2.3 受控词表
 
-自然语言解析使用发布制品 [`query-lexicon.json`](../../deploy/vs01/s2/query-lexicon.json)，不是在解析器代码里维护中文词语。原生 Scan 与 Model 提供可复用的业务同义词、术语和本体标签来源；本查询路径将审核后的词汇元数据整理为版本内可精确查找的制品。S2 目前的 JSON 是显式准备的发布制品，自动从 Scan / Model 元数据生成它的通用流程尚未实现。
+自然语言解析使用发布制品 [`query-lexicon.json`](../../deploy/macos/vs01/s2/query-lexicon.json)，不是在解析器代码里维护中文词语。原生 Scan 与 Model 提供可复用的业务同义词、术语和本体标签来源；本查询路径将审核后的词汇元数据整理为版本内可精确查找的制品。S2 目前的 JSON 是显式准备的发布制品，自动从 Scan / Model 元数据生成它的通用流程尚未实现。
 
 词表按业务域、发布版本和语言限定；当前 `terms` 中每个词语对应一个本体概念：类词条写 `kind=class`，属性词条写 `kind=property`，并填写完整本体 IRI 和声明所在图。属性还需填写 `domain` 与 `range`。例如“支付状态”指向订单状态属性的 IRI；它不直接填写 Neo4j 的 `order_status` 字段。建议业务负责人审核实际说法及来源，本体维护者审核词语与概念的对应关系，查询维护者用真实问句确认词语能唯一绑定到预期 IRI；发布检查再核对本体、LPG 映射和 Schema，并运行正例、未收录词及歧义问句。详细的原生元数据来源和建议发布流程见[本体元数据管理中的查询词表设计](v0.7/coa-oss-system-design.md#query-lexicon)。
 
@@ -471,8 +471,8 @@ RDF 是一种用主体、关系和客体描述数据的标准；下表记录相�
 - [CypherStrategy](../../packages/context-manager/src/coa_serve/tier2/cypher/strategy.py)
   当前直接调用单订单规划器和编译器；[策略分发器](../../packages/context-manager/src/coa_serve/tier2/strategy.py)
   要求恰好注册一个 `nl_to_cypher` 策略。因此不能简单地再注册一个同名策略。
-- 当前[受控词表](../../deploy/vs01/s2/query-lexicon.json)仅包含订单类和部分订单属性；
-  [图映射](../../deploy/vs01/s2/lpg-mapping.json)及[图结构](../../deploy/vs01/s2/lpg-schema.json)
+- 当前[受控词表](../../deploy/macos/vs01/s2/query-lexicon.json)仅包含订单类和部分订单属性；
+  [图映射](../../deploy/macos/vs01/s2/lpg-mapping.json)及[图结构](../../deploy/macos/vs01/s2/lpg-schema.json)
   已包含阶段二所需的实体、关系和方向，但仍需核对发布制品与在线声明。
 - 现有[访问规则](../../packages/context-manager/src/coa_serve/tier2/cypher/authorization.py)
   和[结果校验](../../packages/context-manager/src/coa_serve/tier2/cypher/result_check.py)

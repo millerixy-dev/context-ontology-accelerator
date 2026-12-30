@@ -217,20 +217,20 @@ VS01 只新增一个可选依赖：Neo4j Python Driver 6.4.1（仅通过 Bolt �
 
 ### 数据库凭据配置
 
-凭据只在 `deploy/vs01/.env`（gitignored，权限 600），**不进入仓库、镜像、示例命令和验收报告**。
+凭据只在 `deploy/macos/vs01/.env`（gitignored，权限 600），**不进入仓库、镜像、示例命令和验收报告**。
 
 ```bash
-cp deploy/vs01/.env.example deploy/vs01/.env
+cp deploy/macos/vs01/.env.example deploy/macos/vs01/.env
 python3 - <<'PY'
 import pathlib, secrets
-p = pathlib.Path("deploy/vs01/.env")
+p = pathlib.Path("deploy/macos/vs01/.env")
 t = p.read_text(encoding="utf-8")
 t = t.replace("COA_READER_PASSWORD=", f"COA_READER_PASSWORD={secrets.token_urlsafe(24)}", 1)
 t = t.replace("COA_DEPLOY_PASSWORD=", f"COA_DEPLOY_PASSWORD={secrets.token_urlsafe(24)}", 1)
 t = t.replace("NEO4J_AUTH=", f"NEO4J_AUTH=neo4j/{secrets.token_urlsafe(20)}", 1)
 p.write_text(t, encoding="utf-8")
 PY
-chmod 600 deploy/vs01/.env
+chmod 600 deploy/macos/vs01/.env
 ```
 
 三个身份必须分开：
@@ -251,7 +251,7 @@ chmod 600 deploy/vs01/.env
 ./scripts/vs01-verify-clean-dir.sh
 ```
 
-脚本把 `deploy/vs01` 与相关脚本复制到临时目录，用**独立项目名 `coa-vs01-clean`、独立端口 3041/3042、独立状态目录**启动，验证后连同卷一起清理，不触碰正在运行的 `coa-vs01-retail` 槽位。它显式剥离所有云凭据变量（`AWS_*`、`COGNITO_*`、`OIDC_*` 等），因此依赖登录或云端授权的路径会在这里失败。
+脚本把 `deploy/macos/vs01` 与相关脚本复制到临时目录，用**独立项目名 `coa-vs01-clean`、独立端口 3041/3042、独立状态目录**启动，验证后连同卷一起清理，不触碰正在运行的 `coa-vs01-retail` 槽位。它显式剥离所有云凭据变量（`AWS_*`、`COGNITO_*`、`OIDC_*` 等），因此依赖登录或云端授权的路径会在这里失败。
 
 实测 14 项通过、0 失败：
 
@@ -286,7 +286,7 @@ chmod 600 deploy/vs01/.env
 ```bash
 export COA_VS01_STATE="$HOME/.coa-vs01"
 export COA_VS01_OPERATOR=vs01-local
-set -a && . deploy/vs01/.env && set +a
+set -a && . deploy/macos/vs01/.env && set +a
 export COA_VS01_DEPLOY_USER=coa-deploy COA_VS01_DEPLOY_PASSWORD="$COA_DEPLOY_PASSWORD"
 ```
 
@@ -416,7 +416,7 @@ S2 来源表保存在 [vs01_s2_source.json](../../packages/ontology-engine/tests
 
 ## LPG 制品与候选核验
 
-S2 的 Schema、语义映射、导入映射及本地验证命令见 [S2 图源验收](../../deploy/vs01/s2/README.md)。关闭图模块时，原生发现和本地 stdio 均可继续运行。核验结果只包含规则、脱敏定位键和摘要，字段级、关系级及实例级用户授权留给查询切片验收。
+S2 的 Schema、语义映射、导入映射及本地验证命令见 [S2 图源验收](../../deploy/macos/vs01/s2/README.md)。关闭图模块时，原生发现和本地 stdio 均可继续运行。核验结果只包含规则、脱敏定位键和摘要，字段级、关系级及实例级用户授权留给查询切片验收。
 
 | 验收范围 | 已验证的结果 |
 |---|---|
@@ -426,7 +426,7 @@ S2 的 Schema、语义映射、导入映射及本地验证命令见 [S2 图源�
 | Neo4j 候选核验 | 使用固定 S2 测试数据验证 19 个节点和 20 条边，覆盖字段错误、端点错误、重复键、截断和绑定冲突 |
 | 原生回归 | 定向检查原生 MCP 权限、SQL 策略和 SPARQL 策略 |
 
-本地 S2 合成样本通过 `.venv/bin/python scripts/vs01-load-s2.py` 实际装载到隔离的 Neo4j 5.26.35 Community，保留临时卷切换到数据库级只读后读回 19 个节点、20 条边，五笔订单金额、日期与状态均匹配。交接字段及操作方法见 [S2 图源验收](../../deploy/vs01/s2/README.md)。正式激活仍需已获准的隔离 Neo4j 和独立验收账号只读证明。
+本地 S2 合成样本通过 `.venv/bin/python scripts/vs01-load-s2.py` 实际装载到隔离的 Neo4j 5.26.35 Community，保留临时卷切换到数据库级只读后读回 19 个节点、20 条边，五笔订单金额、日期与状态均匹配。交接字段及操作方法见 [S2 图源验收](../../deploy/macos/vs01/s2/README.md)。正式激活仍需已获准的隔离 Neo4j 和独立验收账号只读证明。
 
 ### 7.2 和 7.3 本地验收记录
 

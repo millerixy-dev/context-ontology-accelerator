@@ -1,0 +1,95 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak-db
+spec:
+  selector: { app: keycloak-db }
+  ports: [{ name: tcp, port: 5432, targetPort: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: keycloak-db
+spec:
+  serviceName: keycloak-db
+  replicas: 1
+  selector:
+    matchLabels: { app: keycloak-db }
+  template:
+    metadata:
+      labels: { app: keycloak-db, coa-layer: middleware }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { fsGroup: 999 }
+      containers:
+        - name: postgres
+          image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+          ports: [{ containerPort: 5432 }]
+          readinessProbe:
+            exec: { command: [pg_isready, -h, 127.0.0.1, -U, keycloak] }
+          resources: { requests: { cpu: 100m, memory: 256Mi } }
+          env:
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            - { name: POSTGRES_DB, value: keycloak }
+            - { name: POSTGRES_USER, value: keycloak }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: coa-keycloak-db, key: password } }
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 5Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+spec:
+  selector: { app: keycloak }
+  ports: [{ name: tcp, port: 8081, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: keycloak }
+  template:
+    metadata:
+      labels: { app: keycloak, coa-layer: middleware }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.4.7@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007
+          args: [start-dev, --import-realm]
+          ports: [{ containerPort: 8080 }]
+          env:
+            - { name: JAVA_OPTS_KC_HEAP, value: "-Xms128m -Xmx512m" }
+            - { name: KC_DB, value: postgres }
+            - { name: KC_DB_URL, value: "jdbc:postgresql://keycloak-db:5432/keycloak" }
+            - { name: KC_DB_USERNAME, value: keycloak }
+            - name: KC_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: coa-keycloak-db, key: password } }
+            - { name: KC_HOSTNAME, value: "http://127.0.0.1:8081" }
+            - { name: KC_BOOTSTRAP_ADMIN_USERNAME, value: kc-admin }
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: coa-keycloak-admin, key: password } }
+          volumeMounts:
+            - name: realm
+              mountPath: /opt/keycloak/data/import/coa-local-test-realm.json
+              subPath: coa-local-test-realm.json
+              readOnly: true
+          readinessProbe:
+            httpGet: { path: /realms/coa-local-test/.well-known/openid-configuration, port: 8080 }
+            timeoutSeconds: 5
+          resources: { requests: { cpu: 250m, memory: 768Mi }, limits: { memory: 1536Mi } }
+      volumes:
+        - name: realm
+          secret: { secretName: coa-keycloak-realm }

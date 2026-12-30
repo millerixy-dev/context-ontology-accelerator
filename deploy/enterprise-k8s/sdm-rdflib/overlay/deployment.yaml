@@ -1,0 +1,128 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coa-sdm-ttl
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: coa-sdm-ttl
+  template:
+    metadata:
+      labels:
+        app: coa-sdm-ttl
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: engine
+          image: coa-sdm-ttl-engine:local
+          command: [uvicorn, "coa_ontology.main:app", --host, "127.0.0.1", --port, "8001"]
+          securityContext: &security
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          envFrom:
+            - configMapRef: { name: coa-sdm-ttl-common }
+            - secretRef: { name: coa-sdm-ttl-engine-storage }
+          env:
+            - &release-root { name: COA_TTL_RELEASE_ROOT, value: /var/lib/coa/ttl-releases }
+            - { name: WORKBENCH_BACKEND, value: ttl_release_only }
+            - { name: ONTOLOGY_DEPLOY_BACKEND, value: ttl }
+            - { name: COA_TTL_MANIFEST_BUILDER, value: "sdm_connector.ttl_release_builder:build_engine_release" }
+            - { name: SDM_BINDING_MANIFEST, value: /var/lib/coa/sdm/bindings.json }
+            - { name: INDUCE_OUTPUT_DIR, value: /var/lib/coa/output }
+            - { name: COA_TTL_READER_VERIFY_URLS, value: "http://127.0.0.1:18892,http://127.0.0.1:8000" }
+          volumeMounts:
+            - &probe { name: probe, mountPath: /opt/coa/probe, readOnly: true }
+            - { name: releases, mountPath: /var/lib/coa/ttl-releases }
+            - { name: revisions, mountPath: /var/lib/coa/output }
+            - &sdm { name: sdm-state, mountPath: /var/lib/coa/sdm, readOnly: true }
+          readinessProbe:
+            exec: { command: [python, /opt/coa/probe/readiness.py, engine] }
+            timeoutSeconds: 15
+            periodSeconds: 15
+        - name: mcp
+          image: coa-sdm-ttl-query:local
+          command: [python, -m, coa_mcp]
+          securityContext: *security
+          envFrom: &query-env
+            - configMapRef: { name: coa-sdm-ttl-common }
+            - configMapRef: { name: coa-sdm-ttl-query }
+            - secretRef: { name: coa-sdm-ttl-reader-storage }
+            - secretRef: { name: coa-sdm-ttl-auth }
+          env:
+            - *release-root
+            - { name: SCL_MCP_HOST, value: "127.0.0.1" }
+            - { name: SCL_MCP_PORT, value: "8000" }
+            - { name: SCL_AUTH_ENABLED, value: "true" }
+            - { name: COA_AUTH_ENDPOINT, value: "http://127.0.0.1:18080" }
+            - { name: COA_AUTH_ENDPOINT_PORT, value: "18080" }
+            - { name: SCL_MCPX_OIDC_CONFIG, value: /etc/coa/identity/oidc.json }
+            - { name: SCL_MCPX_TRUST_CONFIG, value: /etc/coa/identity/trust.json }
+            - { name: SCL_MCPX_SQL_ENDPOINT, value: "http://127.0.0.1:18892/invoke" }
+          volumeMounts:
+            - *probe
+            - &releases-read { name: releases, mountPath: /var/lib/coa/ttl-releases, readOnly: true }
+            - &identity { name: identity, mountPath: /etc/coa/identity, readOnly: true }
+          readinessProbe:
+            exec: { command: [python, /opt/coa/probe/readiness.py, mcp] }
+            timeoutSeconds: 15
+            periodSeconds: 15
+        - name: sql
+          image: coa-sdm-ttl-query:local
+          command: [python, -m, sdm_connector.sql_serve]
+          args: [--host, "127.0.0.1", --port, "18892", --config, /etc/coa/sql/sql-serve.json,
+                 --oidc-config, /etc/coa/identity/oidc.json, --trust-config, /etc/coa/identity/trust.json,
+                 --allowed-client, coa-local-mcp]
+          securityContext: *security
+          envFrom: *query-env
+          env:
+            - *release-root
+            - { name: SDM_SQL_LLM_FACTORY, value: "coa_serve.clients.openai_compatible:create_client" }
+            - { name: COA_LLM_CONFIG_FILE, value: /etc/coa/sql/llm.toml }
+            - { name: SDM_API_KEYS_FILE, value: /run/secrets/coa/sdm-api-keys.json }
+            - { name: COA_AUTH_ENDPOINT, value: "http://127.0.0.1:18080" }
+            - { name: COA_AUTH_ENDPOINT_PORT, value: "18080" }
+          volumeMounts:
+            - *probe
+            - *releases-read
+            - *identity
+            - *sdm
+            - { name: sql, mountPath: /etc/coa/sql, readOnly: true }
+            - { name: sql-credentials, mountPath: /run/secrets/coa, readOnly: true }
+          readinessProbe:
+            exec: { command: [python, /opt/coa/probe/readiness.py, sql] }
+            timeoutSeconds: 15
+            periodSeconds: 15
+        - name: auth-db
+          image: &socat alpine/socat@sha256:9377a8c05fe81402d2f68885eb417d485c02c1456b9ca6b8b60ce09064252908
+          securityContext: *security
+          envFrom: &targets
+            - configMapRef: { name: coa-sdm-ttl-query }
+          args: ["TCP-LISTEN:18080,bind=127.0.0.1,reuseaddr,fork", "TCP:$(AUTH_BACKEND)"]
+        - name: oidc
+          image: *socat
+          securityContext: *security
+          envFrom: *targets
+          args: ["TCP-LISTEN:8081,bind=127.0.0.1,reuseaddr,fork", "TCP:$(OIDC_BACKEND)"]
+      volumes:
+        - name: probe
+          configMap: { name: coa-sdm-ttl-probe }
+        - name: releases
+          persistentVolumeClaim: { claimName: coa-sdm-ttl-releases }
+        - name: revisions
+          persistentVolumeClaim: { claimName: coa-sdm-ttl-revisions }
+        - name: sdm-state
+          persistentVolumeClaim: { claimName: coa-sdm-ttl-state, readOnly: true }
+        - name: identity
+          configMap: { name: coa-sdm-ttl-identity }
+        - name: sql
+          configMap: { name: coa-sdm-ttl-sql }
+        - name: sql-credentials
+          secret: { secretName: coa-sdm-ttl-sql-credentials, defaultMode: 288 }

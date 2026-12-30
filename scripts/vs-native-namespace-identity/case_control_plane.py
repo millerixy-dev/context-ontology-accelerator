@@ -65,7 +65,7 @@ def _resolve_password() -> str:
     password = os.environ.get("COA_NNI_TEST_PASSWORD") or os.environ.get("COA_ONTO_LOCAL_TEST_PASSWORD") or ""
     if password:
         return password
-    env_file = REPO / "deploy" / "vs-onto-engine-local" / ".env"
+    env_file = REPO / "deploy" / "macos" / "vs-onto-engine-local" / ".env"
     if env_file.exists():
         for line in env_file.read_text().splitlines():
             if line.startswith("COA_ONTO_LOCAL_TEST_PASSWORD="):
@@ -75,7 +75,9 @@ def _resolve_password() -> str:
 
 PASSWORD = _resolve_password()
 if not PASSWORD:
-    raise SystemExit("no fixture password: set COA_NNI_TEST_PASSWORD or the deploy/vs-onto-engine-local/.env entry")
+    raise SystemExit(
+        "no fixture password: set COA_NNI_TEST_PASSWORD or the deploy/macos/vs-onto-engine-local/.env entry"
+    )
 
 EVIDENCE = Path.home() / ".coa-vs-native-namespace-identity" / "evidence"
 EVIDENCE.mkdir(parents=True, exist_ok=True)

@@ -41,7 +41,7 @@ from neo4j import Driver, GraphDatabase, ManagedTransaction
 from neo4j.exceptions import DriverError, Neo4jError
 
 _ROOT = Path(__file__).resolve().parents[1]
-_CONFIG = _ROOT / "deploy/vs01/s2"
+_CONFIG = _ROOT / "deploy/macos/vs01/s2"
 _SNAPSHOT = _ROOT / "packages/ontology-engine/tests/unit/vs01_s2_source.json"
 _IMAGE = "sha256:11840c0d05d796e092205eea604aec64d447e3f259fb7bde105d0adc14c8dd4f"
 _FIXTURE = _SNAPSHOT.with_name("vs01_fixtures.py")

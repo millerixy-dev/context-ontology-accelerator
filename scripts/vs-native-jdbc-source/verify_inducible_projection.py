@@ -28,7 +28,7 @@ switch), the console dev server and the data catalog must already be running.
 
 Run (from the repo root):
 
-    set -a; source deploy/vs-onto-engine-local/.env; set +a
+    set -a; source deploy/macos/vs-onto-engine-local/.env; set +a
     uv run --no-sync --with "playwright==1.61.0" python \\
         scripts/vs-native-jdbc-source/verify_inducible_projection.py
 

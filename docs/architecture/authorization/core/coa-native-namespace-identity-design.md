@@ -68,14 +68,14 @@ flowchart TB
 |---|---|
 | 原生复用 | 控制台、生成客户端、Smithy、原生授权器、Namespace 创建/列表/详情、Roles/Grants handlers、NamespaceService、DynamoDB DAO、Ontology Engine |
 | 部署配置 | 原生 Web runtime-config、Keycloak OIDC、ExtendDB、表名及索引、SDK 端点、原生角色缓存 TTL。无新增类 |
-| 扩展现有外围入口 | 在已有 `deploy/vs-onto-engine-local/api_entry.py` 增加方法与路径到原生控制面 handler 的绑定。沿用 REQUEST authorizer、Lambda proxy 事件和响应转换；无须新增独立网关服务或授权器 |
+| 扩展现有外围入口 | 在已有 `deploy/macos/vs-onto-engine-local/api_entry.py` 增加方法与路径到原生控制面 handler 的绑定。沿用 REQUEST authorizer、Lambda proxy 事件和响应转换；无须新增独立网关服务或授权器 |
 | 按需协议适配 | 一期合并为一个 Namespace 创建兼容入口，优先与现有自托管入口同进程装配，通过独立私有监听地址接收原生 SDK 调用。只有实测存在协议缺口才实现相应操作；无需为 DataZone、SSM 分别新增类或部署服务 |
 
 原生 Web 使用其原有 `authority`、`clientId`、`scope`、`region`、`apiEndpoint` 接入 Keycloak 和 HTTP 入口。当前工作树中的 `localProfile` / `localNamespaceManagement` 属于另一条已实施扩展，该方案选择原生分支行为（例如登录邮箱自动作为 Owner）。首项验证使用原生 Web 构建和实际浏览器发出的 ID token，经原生 `CLIENT_ID`、`JWKS_ISSUER`、`JWKS_URI`、`GROUP_CLAIM_NAME` 校验。禁用旧扩展开关，无需新增 UI 或认证逻辑。若实际浏览器存在协议缺口，记录请求、响应及原生处理器边界后单独评审。
 
 ## 3. 接入原生控制面 API
 
-当前本体入口只分派原生 Ontology API，Namespace、Sources、Metrics 等 CRUD 在范围之外（见 [api_entry.py](../../../../deploy/vs-onto-engine-local/api_entry.py)）。一期增加下列允许的方法和路由，依据原生 Smithy 和 CDK 装配绑定真实 handler。每次调用先执行原生 Cedar 判权。浏览器传入的身份头不得覆盖受信授权上下文。
+当前本体入口只分派原生 Ontology API，Namespace、Sources、Metrics 等 CRUD 在范围之外（见 [api_entry.py](../../../../deploy/macos/vs-onto-engine-local/api_entry.py)）。一期增加下列允许的方法和路由，依据原生 Smithy 和 CDK 装配绑定真实 handler。每次调用先执行原生 Cedar 判权。浏览器传入的身份头不得覆盖受信授权上下文。
 
 | 原生 UI | API（路径相对于原生 API 根地址） | 原生处理器职责 |
 |---|---|---|

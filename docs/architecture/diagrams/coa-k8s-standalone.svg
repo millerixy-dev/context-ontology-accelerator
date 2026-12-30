@@ -1,0 +1,232 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="1540" viewBox="0 0 1560 1540" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+<title id="title">COA 自托管 Kubernetes 编排拓扑</title>
+<desc id="desc">左侧是 Scan 和 Model 共用的应用 Pod、一次性初始化 Job 与激活后启用的 Serve Pod。右侧列出各自访问的 ClusterIP 服务、工作负载和持久卷。两个应用共用 Keycloak 和 ExtendDB。写端与查询端拥有各自独立的 Fuseki 实例。</desc>
+<defs>
+  <marker id="tip" refX="9" refY="5" markerWidth="11" markerHeight="10" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1L9 5 1 9" fill="none" stroke="#4f7089" stroke-width="2" stroke-linecap="round"/></marker>
+  <g id="disk" fill="#ecf3f8" stroke="#60839b" stroke-width="1.6">
+    <path d="M0 5v21c0 7 30 7 30 0V5Z"/><ellipse cx="15" cy="5" rx="15" ry="5"/>
+    <path d="M0 15c0 7 30 7 30 0" fill="none"/>
+  </g>
+  <g id="pod" stroke="#315a77" stroke-width="2" fill="none" stroke-linejoin="round">
+    <path d="M0 9 16 0 32 9V27L16 36 0 27ZM0 9 16 18 32 9M16 18V36"/>
+  </g>
+  <style>
+    text{font:20px Arial,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#17364f}
+    .heading{font-size:26px;font-weight:700}.name{font-size:22px;font-weight:700}.note{font-size:19px;fill:#45647b}
+    .mid{text-anchor:middle}.end{text-anchor:end}.banner{font-size:35px;font-weight:700;fill:#fff}.key{fill:#e2eef9}
+    .plain{fill:white;stroke:#9eb5c7;stroke-width:1.6}.inner{fill:#eef4f9}
+    .blue{fill:#eaf3ff;stroke:#86acd9}.blueText{fill:#144c8f}
+    .green{fill:#e2f6f1;stroke:#59ac99}.greenText{fill:#076354}
+    .orange{fill:#fff2dc;stroke:#e0a752}.orangeText{fill:#84440b}
+    .edge{fill:none;stroke:#4f7089;stroke-width:2.4;stroke-linejoin:round;marker-end:url(#tip)}
+    .wait{stroke-dasharray:7 5}.guide{fill:none;stroke:#b1c6d6;stroke-width:1.5}
+  </style>
+</defs>
+<rect width="1560" height="1540" fill="white"/>
+<rect width="1560" height="98" fill="#102c45"/>
+  <text x="40" y="45" class="banner">COA 自托管 Kubernetes 编排拓扑</text>
+  <text x="42" y="78" class="key">Namespace  /  coa-standalone</text>
+  <rect x="862" y="40" width="26" height="20" rx="4" fill="#95c6ff"/>
+  <text x="901" y="58" class="key">COA 原生复用</text>
+  <rect x="1111" y="40" width="26" height="20" rx="4" fill="#ffbd65"/>
+  <text x="1150" y="58" class="key">新增扩展</text>
+  <rect x="1310" y="40" width="26" height="20" rx="4" fill="#70dbc2"/>
+  <text x="1349" y="58" class="key">自托管服务</text>
+  <rect x="0" y="98" width="1560" height="66" rx="0" class="inner"/>
+  <text x="42" y="139" class="name">集群外   /   kubectl port-forward</text>
+  <text x="447" y="139" class="">Web 登录 → svc/keycloak:8081</text>
+  <text x="834" y="139" class="">控制台 → svc/coa-scan-model:8337</text>
+  <text x="1257" y="139" class="">MCP → 查询 Pod :8000</text>
+  <text x="42" y="206" class="heading">应用 Pod 内部</text>
+  <text x="632" y="205" class="note end">同一 Pod 内通过回环地址通信</text>
+  <text x="788" y="206" class="heading">Service 名与端口 → 同名工作负载</text>
+  <text x="1518" y="205" class="note end">独立 PVC</text>
+  <!-- Scan and Model share one Pod. -->
+  <rect x="40" y="228" width="595" height="504" rx="12" class="plain"/>
+  <use href="#pod" x="62" y="246"/>
+  <text x="108" y="272" class="heading">coa-scan-model</text>
+  <text x="611" y="271" class="note end">Deployment  × 1</text>
+  <text x="62" y="308" class="note">Scan + Model     /     2 个初始化容器，10 个常驻容器</text>
+  <rect x="61" y="323" width="553" height="53" rx="8" class="inner"/>
+  <text x="337" y="357" class="name mid">prepare-jdbc    →    wait-for-storage</text>
+  <rect x="61" y="391" width="264" height="58" rx="8" class="orange"/>
+  <text x="193" y="415" class="name mid orangeText">api :8337</text>
+  <text x="193" y="438" class="note mid">HTTP 入口与原生授权</text>
+  <rect x="350" y="391" width="264" height="58" rx="8" class="orange"/>
+  <text x="482" y="415" class="name mid orangeText">scan-worker</text>
+  <text x="482" y="438" class="note mid">调用原生 JDBC 扫描</text>
+  <rect x="61" y="456" width="264" height="58" rx="8" class="orange"/>
+  <text x="193" y="480" class="name mid orangeText">credentials :8339</text>
+  <text x="193" y="503" class="note mid">凭据接口</text>
+  <rect x="350" y="456" width="264" height="58" rx="8" class="orange"/>
+  <text x="482" y="480" class="name mid orangeText">assets :8340</text>
+  <text x="482" y="503" class="note mid">资产接口</text>
+  <rect x="61" y="521" width="264" height="58" rx="8" class="orange"/>
+  <text x="193" y="545" class="name mid orangeText">review-queue :8342</text>
+  <text x="193" y="568" class="note mid">内存评审队列</text>
+  <rect x="350" y="521" width="264" height="58" rx="8" class="orange"/>
+  <text x="482" y="545" class="name mid orangeText">review-worker</text>
+  <text x="482" y="568" class="note mid">执行批量评审</text>
+  <rect x="61" y="586" width="264" height="58" rx="8" class="orange"/>
+  <text x="193" y="610" class="name mid orangeText">catalog :8341</text>
+  <text x="193" y="633" class="note mid">目录接口</text>
+  <rect x="350" y="586" width="264" height="58" rx="8" class="blue"/>
+  <text x="482" y="610" class="name mid blueText">ontology :8001</text>
+  <text x="482" y="633" class="note mid">原生本体引擎</text>
+  <rect x="61" y="651" width="264" height="58" rx="8" class="orange"/>
+  <text x="193" y="675" class="name mid orangeText">rdf-adapter :8182</text>
+  <text x="193" y="698" class="note mid">图协议转换</text>
+  <rect x="350" y="651" width="264" height="58" rx="8" class="orange"/>
+  <text x="482" y="675" class="name mid orangeText">events :8334</text>
+  <text x="482" y="698" class="note mid">部署事件转发</text>
+  <rect x="788" y="228" width="554" height="68" rx="10" class="green"/>
+  <text x="808" y="257" class="name greenText">jdbc-postgres:5432</text>
+  <text x="808" y="282" class="note">Scan 读取 PostgreSQL 样例库</text>
+  <text x="1324" y="257" class="note end">StatefulSet</text>
+  <path class="guide" d="M1342 262h36"/>
+  <use href="#disk" x="1380" y="246"/>
+  <text x="1426" y="269" class="name">5 Gi</text>
+  <rect x="788" y="310" width="554" height="68" rx="10" class="green"/>
+  <text x="808" y="339" class="name greenText">fuseki-model:3030</text>
+  <text x="808" y="364" class="note">Model 写入本体图</text>
+  <text x="1324" y="339" class="note end">StatefulSet</text>
+  <path class="guide" d="M1342 344h36"/>
+  <use href="#disk" x="1380" y="328"/>
+  <text x="1426" y="351" class="name">10 Gi</text>
+  <rect x="788" y="392" width="554" height="68" rx="10" class="green"/>
+  <text x="808" y="421" class="name greenText">opensearch:9200</text>
+  <text x="808" y="446" class="note">本体向量索引与检索</text>
+  <text x="1324" y="421" class="note end">StatefulSet</text>
+  <path class="guide" d="M1342 426h36"/>
+  <use href="#disk" x="1380" y="410"/>
+  <text x="1426" y="433" class="name">10 Gi</text>
+  <rect x="788" y="474" width="732" height="68" rx="10" class="orange"/>
+  <text x="808" y="503" class="name orangeText">embedding:8183</text>
+  <text x="808" y="528" class="note">确定性向量，供联调使用</text>
+  <text x="1502" y="503" class="note end">Deployment</text>
+  <rect x="788" y="557" width="305" height="76" rx="10" class="orange"/>
+  <text x="940" y="587" class="name mid orangeText">vkg-consumer:8335</text>
+  <text x="940" y="614" class="note mid">Deployment · 事件消费</text>
+  <path d="M1100 596H1181" class="edge "/>
+  <text x="1140" y="583" class="note mid">重载</text>
+  <rect x="1190" y="557" width="330" height="76" rx="10" class="orange"/>
+  <text x="1355" y="587" class="name mid orangeText">vkg-demo:8336</text>
+  <text x="1355" y="614" class="note mid">Deployment · 版本读回</text>
+  <path d="M644 262H779" class="edge "/>
+  <text x="711.5" y="250" class="note mid">JDBC</text>
+  <path d="M644 344H779" class="edge "/>
+  <text x="711.5" y="332" class="note mid">读写图</text>
+  <path d="M644 426H779" class="edge "/>
+  <text x="711.5" y="414" class="note mid">向量检索</text>
+  <path d="M644 508H779" class="edge "/>
+  <text x="711.5" y="496" class="note mid">嵌入</text>
+  <path d="M644 595H779" class="edge "/>
+  <text x="711.5" y="583" class="note mid">部署事件</text>
+  <text x="790" y="670" class="note">应用与 VKG 消费者都访问 ExtendDB 和 SeaweedFS。</text>
+  <text x="790" y="701" class="note">vkg-demo 从 SeaweedFS 读取制品。</text>
+  <!-- Shared dependencies and the initial one-shot job. -->
+  <rect x="40" y="763" width="595" height="260" rx="12" class="plain"/>
+  <text x="62" y="807" class="heading">coa-initialize</text>
+  <text x="611" y="806" class="note end">Job  /  首次初始化</text>
+  <rect x="61" y="824" width="553" height="67" rx="8" class="orange"/>
+  <text x="337" y="852" class="name mid orangeText">bootstrap</text>
+  <text x="337" y="877" class="note mid">9 张表、索引、TTL、初始授权与制品桶</text>
+  <text x="62" y="932" class="name">应用启动条件</text>
+  <text x="62" y="965" class="note">wait-for-storage 确认完成标记与制品桶就绪，</text>
+  <text x="62" y="993" class="note">随后启动 Scan 和 Model 的常驻容器。</text>
+  <path d="M337 758V738" class="edge wait"/>
+  <rect x="774" y="749" width="765" height="278" rx="16" class="inner"/>
+  <rect x="788" y="764" width="305" height="76" rx="10" class="green"/>
+  <text x="940" y="794" class="name mid greenText">keycloak:8081 → 8080</text>
+  <text x="940" y="821" class="note mid">Deployment · OIDC</text>
+  <path d="M1100 803H1181" class="edge "/>
+  <text x="1140" y="790" class="note mid">SQL</text>
+  <rect x="1190" y="764" width="330" height="76" rx="10" class="green"/>
+  <text x="1355" y="794" class="name mid greenText">keycloak-db:5432</text>
+  <text x="1206" y="821" class="note">StatefulSet</text>
+  <use href="#disk" x="1395" y="799"/>
+  <text x="1441" y="822" class="name">5 Gi</text>
+  <rect x="788" y="856" width="554" height="68" rx="10" class="green"/>
+  <text x="808" y="885" class="name greenText">extenddb:8000 → 18080</text>
+  <text x="808" y="910" class="note">共享授权、目录与版本元数据</text>
+  <text x="1324" y="885" class="note end">StatefulSet</text>
+  <path class="guide" d="M1342 890h36"/>
+  <use href="#disk" x="1380" y="874"/>
+  <text x="1426" y="897" class="name">5 Gi</text>
+  <rect x="788" y="940" width="554" height="68" rx="10" class="green"/>
+  <text x="808" y="969" class="name greenText">seaweedfs:8333</text>
+  <text x="808" y="994" class="note">S3 制品、历史版本与 latest/</text>
+  <text x="1324" y="969" class="note end">StatefulSet</text>
+  <path class="guide" d="M1342 974h36"/>
+  <use href="#disk" x="1380" y="958"/>
+  <text x="1426" y="981" class="name">12 Gi</text>
+  <path d="M644 668H669V797H779" class="edge "/>
+  <text x="686" y="753" class="note">取公钥</text>
+  <path d="M644 906H779" class="edge "/>
+  <text x="711.5" y="894" class="note mid">建表</text>
+  <path d="M644 972H779" class="edge "/>
+  <text x="711.5" y="960" class="note mid">建桶</text>
+  <!-- Independently activated S2 read path. -->
+  <rect x="40" y="1060" width="595" height="355" rx="12" class="plain"/>
+  <use href="#pod" x="62" y="1078"/>
+  <text x="108" y="1104" class="heading">coa-mcp-cypher</text>
+  <text x="611" y="1103" class="note end">Deployment  0 → 1</text>
+  <text x="62" y="1136" class="note">Serve    /    激活后 6 个容器，无独立 Service</text>
+  <rect x="61" y="1155" width="241" height="71" rx="9" class="blue"/>
+  <text x="181" y="1184" class="name mid blueText">mcp :8000</text>
+  <text x="181" y="1211" class="note mid">原生 MCP 入口</text>
+  <path d="M310 1191H364" class="edge "/>
+  <rect x="372" y="1155" width="242" height="71" rx="9" class="orange"/>
+  <text x="493" y="1184" class="name mid orangeText">query :8906</text>
+  <text x="493" y="1211" class="note mid">Cypher 查询</text>
+  <text x="62" y="1262" class="note">4 个转发容器    /    127.0.0.1</text>
+  <rect x="61" y="1278" width="264" height="58" rx="8" class="orange"/>
+  <text x="193" y="1302" class="name mid orangeText">oidc :8081</text>
+  <text x="193" y="1325" class="note mid">→ keycloak</text>
+  <rect x="350" y="1278" width="264" height="58" rx="8" class="orange"/>
+  <text x="482" y="1302" class="name mid orangeText">auth-db :18080</text>
+  <text x="482" y="1325" class="note mid">→ extenddb</text>
+  <rect x="61" y="1345" width="264" height="58" rx="8" class="orange"/>
+  <text x="193" y="1369" class="name mid orangeText">slot-a :3031</text>
+  <text x="193" y="1392" class="note mid">→ fuseki-a</text>
+  <rect x="350" y="1345" width="264" height="58" rx="8" class="orange"/>
+  <text x="482" y="1369" class="name mid orangeText">slot-b :3032</text>
+  <text x="482" y="1392" class="note mid">→ fuseki-b</text>
+  <rect x="788" y="1060" width="554" height="68" rx="10" class="green"/>
+  <text x="808" y="1089" class="name greenText">fuseki-a:3030</text>
+  <text x="808" y="1114" class="note">独立的 S2 槽 A</text>
+  <text x="1324" y="1089" class="note end">StatefulSet</text>
+  <path class="guide" d="M1342 1094h36"/>
+  <use href="#disk" x="1380" y="1078"/>
+  <text x="1426" y="1101" class="name">10 Gi</text>
+  <rect x="788" y="1143" width="554" height="68" rx="10" class="green"/>
+  <text x="808" y="1172" class="name greenText">fuseki-b:3030</text>
+  <text x="808" y="1197" class="note">独立的 S2 槽 B</text>
+  <text x="1324" y="1172" class="note end">StatefulSet</text>
+  <path class="guide" d="M1342 1177h36"/>
+  <use href="#disk" x="1380" y="1161"/>
+  <text x="1426" y="1184" class="name">10 Gi</text>
+  <rect x="788" y="1226" width="554" height="68" rx="10" class="green"/>
+  <text x="808" y="1255" class="name greenText">neo4j:7687</text>
+  <text x="808" y="1280" class="note">业务图，查询目标与只读证明须一致</text>
+  <text x="1324" y="1255" class="note end">StatefulSet</text>
+  <path class="guide" d="M1342 1260h36"/>
+  <use href="#disk" x="1380" y="1244"/>
+  <text x="1426" y="1267" class="name">10 Gi</text>
+  <rect x="788" y="1312" width="732" height="92" rx="12" class="inner"/>
+  <text x="808" y="1348" class="name">coa-s2-state</text>
+  <text x="808" y="1380" class="note">直接挂载激活记录与发布文件，不经过 Service</text>
+  <use href="#disk" x="1380" y="1340"/>
+  <text x="1426" y="1363" class="name">5 Gi</text>
+  <path d="M644 1094H779" class="edge "/>
+  <text x="711.5" y="1082" class="note mid">槽 A</text>
+  <path d="M644 1177H779" class="edge "/>
+  <text x="711.5" y="1165" class="note mid">槽 B</text>
+  <path d="M644 1260H779" class="edge "/>
+  <text x="711.5" y="1248" class="note mid">Bolt</text>
+  <path d="M644 1356H779" class="edge "/>
+  <text x="711.5" y="1344" class="note mid">只读挂载</text>
+  <rect x="0" y="1440" width="1560" height="100" rx="0" class="inner"/>
+  <text x="42" y="1479" class="name">单副本联调  /  6 个 Deployment  ·  9 个 StatefulSet  ·  14 个 ClusterIP Service  ·  10 个 PVC 共 82 GiB</text>
+  <text x="42" y="1515" class="note">首次安装时 Serve 为 0 副本。业务图、S2 激活状态、独立只读账号与证明齐备后，切换到 standalone-activated。</text>
+</svg>

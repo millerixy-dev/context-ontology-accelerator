@@ -21,12 +21,12 @@
 #   2. Switching a slot's config means recreating that one container; the dataset
 #      directory on the volume is untouched and the other slot keeps serving.
 #
-# Credentials come from deploy/vs-onto01/.env (gitignored), generated on first
+# Credentials come from deploy/macos/vs-onto01/.env (gitignored), generated on first
 # run. Never pass them on the command line.
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEPLOY_DIR="$REPO_ROOT/deploy/vs-onto01"
+DEPLOY_DIR="$REPO_ROOT/deploy/macos/vs-onto01"
 COMPOSE_FILE="$DEPLOY_DIR/compose.yaml"
 TEMPLATE="$DEPLOY_DIR/fuseki/shiro.ini"
 ENV_FILE="$DEPLOY_DIR/.env"

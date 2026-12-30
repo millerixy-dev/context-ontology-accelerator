@@ -52,7 +52,7 @@ import boto3
 from botocore.config import Config
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_ENV_FILE = REPO_ROOT / "deploy" / "vs-onto-engine-local" / ".env"
+_ENV_FILE = REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local" / ".env"
 
 
 def _load_env_file() -> None:
@@ -696,7 +696,7 @@ def cmd_rebuild() -> int:
                 "--project-name",
                 "coa-vs-onto-engine-local",
                 "--file",
-                "/Users/liji/workspace/semanticFabric/context-ontology-accelerator/deploy/vs-onto-engine-local/compose.yaml",
+                "/Users/liji/workspace/semanticFabric/context-ontology-accelerator/deploy/macos/vs-onto-engine-local/compose.yaml",
                 "down",
             ],
             check=True,
@@ -710,7 +710,7 @@ def cmd_rebuild() -> int:
                 "--project-name",
                 "coa-vs-onto-engine-local",
                 "--file",
-                "/Users/liji/workspace/semanticFabric/context-ontology-accelerator/deploy/vs-onto-engine-local/compose.yaml",
+                "/Users/liji/workspace/semanticFabric/context-ontology-accelerator/deploy/macos/vs-onto-engine-local/compose.yaml",
                 "--profile",
                 "vector",
                 "up",

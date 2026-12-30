@@ -11,7 +11,7 @@ and the source detail displays the short credential name (no AWS ARN prefix).
 Run with the full self-hosted assembly up, including
 ``VS_ONTO_ENGINE_CREDENTIAL_ALIAS=1`` on the entry:
 
-    set -a; source deploy/vs-onto-engine-local/.env; set +a
+    set -a; source deploy/macos/vs-onto-engine-local/.env; set +a
     uv run --no-sync --with "playwright==1.61.0" python \\
         scripts/vs-native-jdbc-source/verify_credential_alias.py
 """

@@ -38,7 +38,7 @@ COMPOSE = [
     "--project-name",
     "coa-vs-onto-engine-local",
     "--file",
-    str(Path(__file__).resolve().parents[2] / "deploy" / "vs-onto-engine-local" / "compose.yaml"),
+    str(Path(__file__).resolve().parents[2] / "deploy" / "macos" / "vs-onto-engine-local" / "compose.yaml"),
 ]
 CONSUMER_LOG = "http://127.0.0.1:8335/log"
 VKG_HEALTH = "http://127.0.0.1:8336/health"

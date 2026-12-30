@@ -100,8 +100,8 @@ def assemble_env() -> None:
         loopback = "127.0.0.1,localhost"
         os.environ[name] = f"{os.environ[name]},{loopback}" if os.environ.get(name) else loopback
     for path in (
-        str(REPO_ROOT / "deploy" / "vs-onto-engine-local"),
-        str(REPO_ROOT / "deploy" / "sdm-connector"),
+        str(REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local"),
+        str(REPO_ROOT / "deploy" / "shared" / "sdm-connector"),
         str(REPO_ROOT / "scripts"),
         str(REPO_ROOT / "tests" / "unit"),
     ):

@@ -13,14 +13,14 @@
 #   - the online slot rejects writes and management calls
 #   - the candidate slot accepts writes from the deploy identity only
 #
-# It reads credentials from deploy/vs01/.env and never prints them. It writes one
+# It reads credentials from deploy/macos/vs01/.env and never prints them. It writes one
 # throwaway named graph into the candidate slot and deletes it afterwards, so a slot
 # that already holds a deployed release is not disturbed: the probe graph URI is
 # unique to this script.
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEPLOY_DIR="$REPO_ROOT/deploy/vs01"
+DEPLOY_DIR="$REPO_ROOT/deploy/macos/vs01"
 PROJECT="${VS01_PROJECT:-coa-vs01-retail}"
 PORT_A="${VS01_SLOT_A_PORT:-3031}"
 PORT_B="${VS01_SLOT_B_PORT:-3032}"

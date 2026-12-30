@@ -1,0 +1,101 @@
+# SCL_LOCAL_* and SCL_MCPX_* both register discovery. This is the Cypher profile only.
+# All listeners remain on the Pod loopback. Connect with kubectl port-forward.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coa-mcp-cypher
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: coa-mcp-cypher }
+  template:
+    metadata:
+      labels: { app: coa-mcp-cypher }
+    spec:
+      serviceAccountName: coa-self-hosted
+      enableServiceLinks: false
+      containers:
+        - name: mcp
+          image: coa-serve
+          command: [python, -m, coa_mcp]
+          envFrom: &auth
+            - configMapRef: { name: coa-cypher-config }
+            - secretRef: { name: coa-query-reader }
+          env:
+            - { name: SCL_MCP_MODE, value: "true" }
+            - { name: SCL_AUTH_ENABLED, value: "true" }
+            - { name: SCL_MCP_HOST, value: "127.0.0.1" }
+            - { name: SCL_MCP_PORT, value: "8000" }
+            - { name: SCL_LOCAL_OIDC_CONFIG, value: /etc/coa/local-query/oidc.json }
+            - { name: SCL_LOCAL_TRUST_CONFIG, value: /etc/coa/local-query/trust.json }
+            - { name: SCL_LOCAL_STATE_DIR, value: /var/lib/coa/state }
+            - { name: SCL_LOCAL_QUERY_ENDPOINT, value: "http://127.0.0.1:8906/invoke" }
+          volumeMounts: &model
+            - { name: state, mountPath: /var/lib/coa/state, readOnly: true }
+            - { name: config, mountPath: /etc/coa/local-query, readOnly: true }
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - |
+                  import socket
+                  for port in (8000, 8906, 18080, 8081, 3031, 3032):
+                      socket.create_connection(("127.0.0.1", port), 1).close()
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources: &requests
+            requests: { cpu: 250m, memory: 512Mi }
+        - name: query
+          image: coa-serve
+          command: [coa-local-query-serve]
+          args:
+            - --port
+            - "8906"
+            - --config
+            - /etc/coa/local-query/local-query-config.json
+            - --oidc-config
+            - /etc/coa/local-query/oidc.json
+            - --trust-config
+            - /etc/coa/local-query/trust.json
+            - --audit-jsonl
+            - /dev/stdout
+          envFrom: *auth
+          env:
+            - name: COA_VS01_QUERY_PASSWORD
+              valueFrom: { secretKeyRef: { name: coa-graph-reader, key: COA_VS01_QUERY_PASSWORD } }
+          volumeMounts: *model
+          resources: *requests
+        # Fixed destinations only. No inbound proxy to MCP or /invoke.
+        - name: auth-db
+          image: &socat alpine/socat@sha256:9377a8c05fe81402d2f68885eb417d485c02c1456b9ca6b8b60ce09064252908
+          envFrom: &targets
+            - configMapRef: { name: coa-cypher-config }
+          args: ["TCP-LISTEN:18080,bind=127.0.0.1,reuseaddr,fork", "TCP:$(AUTH_BACKEND)"]
+        - name: oidc
+          image: *socat
+          envFrom: *targets
+          args: ["TCP-LISTEN:8081,bind=127.0.0.1,reuseaddr,fork", "TCP:$(OIDC_BACKEND)"]
+        - name: slot-a
+          image: *socat
+          envFrom: *targets
+          args: ["TCP-LISTEN:3031,bind=127.0.0.1,reuseaddr,fork", "TCP:$(FUSEKI_A_BACKEND)"]
+        - name: slot-b
+          image: *socat
+          envFrom: *targets
+          args: ["TCP-LISTEN:3032,bind=127.0.0.1,reuseaddr,fork", "TCP:$(FUSEKI_B_BACKEND)"]
+      volumes:
+        - name: state
+          persistentVolumeClaim: { claimName: coa-s2-state, readOnly: true }
+        - name: config
+          configMap:
+            name: coa-s2-query
+            items:
+              - { key: oidc.json, path: oidc.json }
+              - { key: trust.json, path: trust.json }
+              - { key: local-query-config.json, path: local-query-config.json }
+              - { key: graph-registry.json, path: graph-registry.json }
+              - { key: query-grants.json, path: query-grants.json }
+              - { key: activation-proof.json, path: activation-proof.json }
+              - { key: query-proof.json, path: query-proof.json }

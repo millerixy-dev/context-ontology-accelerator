@@ -16,7 +16,7 @@
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEPLOY_DIR="$REPO_ROOT/deploy/vs01"
+DEPLOY_DIR="$REPO_ROOT/deploy/macos/vs01"
 PROJECT="${VS01_PROJECT:-coa-vs01-retail}"
 COMPOSE_FILE="$DEPLOY_DIR/compose.yaml"
 DIGEST="sha256:11840c0d05d796e092205eea604aec64d447e3f259fb7bde105d0adc14c8dd4f"

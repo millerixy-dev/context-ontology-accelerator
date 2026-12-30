@@ -62,7 +62,7 @@ from boto3.dynamodb.conditions import Attr, Key  # type: ignore[attr-defined]
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "vs-onto-engine-local"))
 
-ENV_FILE = REPO_ROOT / "deploy" / "vs-onto-engine-local" / ".env"
+ENV_FILE = REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local" / ".env"
 
 
 def _load_env_file() -> None:
@@ -76,7 +76,7 @@ def _load_env_file() -> None:
 _load_env_file()
 
 if not os.environ.get("COA_ONTO_LOCAL_TEST_PASSWORD"):
-    raise SystemExit("COA_ONTO_LOCAL_TEST_PASSWORD is required (deploy/vs-onto-engine-local/.env)")
+    raise SystemExit("COA_ONTO_LOCAL_TEST_PASSWORD is required (deploy/macos/vs-onto-engine-local/.env)")
 
 import boto3  # noqa: E402
 from playwright.sync_api import Page, expect, sync_playwright  # noqa: E402
@@ -307,7 +307,7 @@ def restart_sdm_entry() -> None:
             name, value = line.split("=", 1)
             overrides[name] = value
     proc = subprocess.Popen(
-        ["uv", "run", "python", str(REPO_ROOT / "deploy" / "sdm-connector" / "sdm_connector" / "entry.py")],
+        ["uv", "run", "python", str(REPO_ROOT / "deploy" / "shared" / "sdm-connector" / "sdm_connector" / "entry.py")],
         cwd=REPO_ROOT,
         env={**os.environ, **overrides},
         stdout=log_path.open("wb"),
@@ -369,7 +369,7 @@ def _read_service_key() -> tuple[str, str]:
 def independent_exposed_columns() -> list[str]:
     """A fresh metadata-API fetch of the model's exposed field names."""
     endpoint, sk = _read_service_key()
-    sys.path.insert(0, str(REPO_ROOT / "deploy" / "sdm-connector"))
+    sys.path.insert(0, str(REPO_ROOT / "deploy" / "shared" / "sdm-connector"))
     for name in ("NO_PROXY", "no_proxy"):
         os.environ[name] = f"{os.environ.get(name, '')},127.0.0.1,localhost".lstrip(",")
     from sdm_connector.api_client import SdmApiClient  # noqa: PLC0415 — late import keeps the browser clean
@@ -838,7 +838,7 @@ def isolation_refusals() -> None:
     }
     shared = {**os.environ, **base}
     shared_case = subprocess.run(
-        ["uv", "run", "python", "deploy/sdm-connector/sdm_connector/worker_entry.py"],
+        ["uv", "run", "python", "deploy/shared/sdm-connector/sdm_connector/worker_entry.py"],
         cwd=REPO_ROOT,
         env=shared,
         capture_output=True,
@@ -855,7 +855,7 @@ def isolation_refusals() -> None:
 
     missing = {**os.environ, **base, "SOURCE_SCAN_JOBS_TABLE": "vs-onto-012-missing-jobs-table"}
     missing_case = subprocess.run(
-        ["uv", "run", "python", "deploy/sdm-connector/sdm_connector/worker_entry.py"],
+        ["uv", "run", "python", "deploy/shared/sdm-connector/sdm_connector/worker_entry.py"],
         cwd=REPO_ROOT,
         env=missing,
         capture_output=True,

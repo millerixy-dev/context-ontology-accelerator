@@ -13,7 +13,7 @@
 
 Engine 读取的受信主体：API 代理转发 `X-Coa-Principal` 等 header（`api_proxy_handler.py:993` 注释所述约定）；空白 principal 视为内部调用。1.3 已实测：版本/部署记录的 `createdBy`/`requestedBy` 与授权主体一致（见 `evidence/api-cases.jsonl` C12、`evidence/e2e-aba.jsonl` E04）。
 
-**1.3/1.4 实测判定（`deploy/vs-onto-engine-local/api_entry.py`，`ApiGatewayEventAdapter` 已落地）**：
+**1.3/1.4 实测判定（`deploy/macos/vs-onto-engine-local/api_entry.py`，`ApiGatewayEventAdapter` 已落地）**：
 
 | 项 | 实测结果 |
 | --- | --- |
@@ -67,7 +67,7 @@ Engine 读取的受信主体：API 代理转发 `X-Coa-Principal` 等 header（`
 
 判定：**路径重写在 Engine 进程外**（外围反代或 `NeptuneProtocolAdapter` 条件新增）。候选：轻量 HTTP 反代把 `/sparql` → `/{ds}/query|update`、`/sparql/gsp/?graph=` → `/{ds}/data?graph=`。TDB2 单数据集承载候选图与在线图（design.md Decision 3）。
 
-**实测缺口（2.3，必须由适配器补齐）**：Jena Fuseki 6.2.0 / TDB2 的原生 `MOVE GRAPH a TO GRAPH b` 在并发读下丢失数据——source 被清空而 destination 未接收（`storage-cases.jsonl` F2 系列证据；且损坏后串行重试仍失败）。Neptune 保证 MOVE 在单个 update 内原子完成，TDB2 实测不保证。`NeptuneProtocolAdapter`（本装配中的 `deploy/vs-onto-engine-local/neptune_adapter.py`）因此把每个 `MOVE` 重写为**单请求多操作**：`DROP SILENT GRAPH <dest>; INSERT DATA { GRAPH <dest> { <经 GSP 读回的 source turtle> } }; DROP SILENT GRAPH <src>`——Jena 对一个 update 请求内的全部操作按单个事务执行（实测 3 并发读者 × 160 次读零混合态、marker 正确落位），恢复 Neptune 的切换语义。MOVE 前读 source 是安全的：原生部署锁保证部署期唯一写者。
+**实测缺口（2.3，必须由适配器补齐）**：Jena Fuseki 6.2.0 / TDB2 的原生 `MOVE GRAPH a TO GRAPH b` 在并发读下丢失数据——source 被清空而 destination 未接收（`storage-cases.jsonl` F2 系列证据；且损坏后串行重试仍失败）。Neptune 保证 MOVE 在单个 update 内原子完成，TDB2 实测不保证。`NeptuneProtocolAdapter`（本装配中的 `deploy/macos/vs-onto-engine-local/neptune_adapter.py`）因此把每个 `MOVE` 重写为**单请求多操作**：`DROP SILENT GRAPH <dest>; INSERT DATA { GRAPH <dest> { <经 GSP 读回的 source turtle> } }; DROP SILENT GRAPH <src>`——Jena 对一个 update 请求内的全部操作按单个事务执行（实测 3 并发读者 × 160 次读零混合态、marker 正确落位），恢复 Neptune 的切换语义。MOVE 前读 source 是安全的：原生部署锁保证部署期唯一写者。
 
 **实测缺口补充（4.1，真实本体数据暴露）**：GSP 读回的前缀声明不能留在 `INSERT DATA` 块内。本 Fuseki 6.2.0 镜像的 GSP GET（`Accept: text/turtle`）对真实本体数据按行输出前缀声明（实测两种拼法：Turtle `@prefix x: <...> .` 与 SPARQL 风格 `PREFIX x: <...>`），SPARQL 语法只允许其作为请求最前面的 prologue——嵌入块内即解析失败（`Encountered " "prefix" "PREFIX "`）。2.3 的单三元组用例图无可前缀化的命名空间，未暴露此问题。适配器已把两种前缀行提升为请求开头 prologue（`_turtle_to_sparql_fragment`），4.1 真实部署链 swap 实测通过。
 
@@ -75,7 +75,7 @@ Engine 读取的受信主体：API 代理转发 `X-Coa-Principal` 等 header（`
 
 | 环节 | 原生实现 | 语义 | 判定 |
 | --- | --- | --- | --- |
-| OpenSearch 客户端 | `libs/common/src/coa_common/opensearch/client.py` `AossVectorClient`（`OpenSearchVectorStore` 的 `_aoss()`） | opensearch-py + `AWSV4SignerAuth`（service **aoss**）；ensure_index（Faiss/HNSW method block，过滤能力回读校验）、bulk 写、knn_search（服务端 filter）、count、delete_by_term（删后复验循环）、`delete_embeddings_for_ontology` | **实测缺口**：`_build_signed_client` 写死 `port=443`/`use_ssl=True`（AOSS 线格式），自托管 `http://host:9200` 无法经现有配置表达；且 2.19.1 的 `DISABLE_SECURITY` 仍装 TLS demo 配置（需 `DISABLE_SECURITY_PLUGIN=true` 才是纯 HTTP）。`OpenSearchProtocolAdapter` 以**启动包装**形态落地：`deploy/vs-onto-engine-local/os_compat/sitecustomize.py`（PYTHONPATH 注入，`OSS_INSECURE=true` 时重包装 `_build_signed_client` 支持 http 端点，https 路径原样）。实测 6/6（索引创建、bulk、filtered kNN、scoped delete、namespace 隔离、索引删除） |
+| OpenSearch 客户端 | `libs/common/src/coa_common/opensearch/client.py` `AossVectorClient`（`OpenSearchVectorStore` 的 `_aoss()`） | opensearch-py + `AWSV4SignerAuth`（service **aoss**）；ensure_index（Faiss/HNSW method block，过滤能力回读校验）、bulk 写、knn_search（服务端 filter）、count、delete_by_term（删后复验循环）、`delete_embeddings_for_ontology` | **实测缺口**：`_build_signed_client` 写死 `port=443`/`use_ssl=True`（AOSS 线格式），自托管 `http://host:9200` 无法经现有配置表达；且 2.19.1 的 `DISABLE_SECURITY` 仍装 TLS demo 配置（需 `DISABLE_SECURITY_PLUGIN=true` 才是纯 HTTP）。`OpenSearchProtocolAdapter` 以**启动包装**形态落地：`deploy/macos/vs-onto-engine-local/os_compat/sitecustomize.py`（PYTHONPATH 注入，`OSS_INSECURE=true` 时重包装 `_build_signed_client` 支持 http 端点，https 路径原样）。实测 6/6（索引创建、bulk、filtered kNN、scoped delete、namespace 隔离、索引删除） |
 | 嵌入生成 | `packages/ontology-engine/src/coa_ontology/bedrock_embeddings.py` `BedrockEmbeddingClient` → `coa_common.BedrockEmbedder.embed_documents` | boto3 `bedrock-runtime` `invoke_model`；默认模型 `DEFAULT_EMBED_MODEL_ID = us.cohere.embed-v4:0`（**Cohere 契约**：请求 `{"texts":[...], "input_type", "output_dimension", "embedding_types":["float"]}`，响应 `{"embeddings":{"float":[[...]]}}`；Titan 单文本契约在 `_request_body` 的非 Cohere 分支） | **实测**：端点环境变量是 `AWS_ENDPOINT_URL_BEDROCK_RUNTIME`（服务 ID "Bedrock Runtime"，`AWS_ENDPOINT_URL_BEDROCK` 不生效）。本地 invoke_model 兼容服务（`embed_server.py`，双契约 Titan+Cohere）实测通过；`BedrockRuntimeAdapter` 无需实现。嵌入维度 1024、确定性向量、搜索命中与删除验证见 `vector-cases.jsonl` |
 | 部署嵌入序列 | `deploy.py:667` `_replace_embeddings` | 先 Bedrock 计算并暂存（`_CapturingVectorStore`），再删旧向量 → `wait_for_embeddings_deleted`（仍可搜索则失败）→ `store_embeddings_batch`，确认数不足即失败 | 随 4.x 端到端复验 |
 
@@ -86,7 +86,7 @@ Engine 读取的受信主体：API 代理转发 `X-Coa-Principal` 等 header（`
 | 判定 | 说明 |
 | --- | --- |
 | 端点接入 | **实测确认**：`AWS_ENDPOINT_URL_EVENTBRIDGE` 使原生 `emit_ontology_deployed` 的 boto3 `put_events` 打到本地端点；现成组件均未实现该 REST 契约，`EventBridgePutEventsAdapter` 已落地为 compose 服务 `eventbridge_endpoint.py`（:8334，`X-Amz-Target: AmazonEventBridge.PutEvents` → 转发消费者；消费者不可达时按条返回 `FailedEntryCount`，原生 notify 步骤的重试语义实测复验）。证据 `events-cases.jsonl`（E1-E6 全过：受理、重载后 `ontologyVersion` 确认、重复/迟到丢弃不回退、入队失败与恢复、重载失败记录、`latest/` 制品缺失拒绝） |
-| 消费者 | `KubernetesVkgReloadConsumer` 已实现为 `deploy/vs-onto-engine-local/vkg_consumer.py`（本地形态）：按 boto3 直读原生表布局（`PK=NAMESPACE#{ns}`, `SK=DEPLOY#{id}` 倒序第一条，`ConsistentRead`）核对 `DEPLOYED` 且为最新部署，并 `HeadObject` 核对 `latest/` 制品（ontology.ttl/mappings.r2rml——VKG entrypoint 启动读取的正是这三个制品），再触发重载并以 `vkg_demo.py` 的 `ontologyVersion`（取自 `latest/ontology.ttl` 的 `owl:versionInfo`，对应原生 VKG 翻译响应语义）确认；幂等键 `(namespace, deploymentId)`。K8s 形态仅重载动作不同（deployment 滚动重启） |
+| 消费者 | `KubernetesVkgReloadConsumer` 已实现为 `deploy/macos/vs-onto-engine-local/vkg_consumer.py`（本地形态）：按 boto3 直读原生表布局（`PK=NAMESPACE#{ns}`, `SK=DEPLOY#{id}` 倒序第一条，`ConsistentRead`）核对 `DEPLOYED` 且为最新部署，并 `HeadObject` 核对 `latest/` 制品（ontology.ttl/mappings.r2rml——VKG entrypoint 启动读取的正是这三个制品），再触发重载并以 `vkg_demo.py` 的 `ontologyVersion`（取自 `latest/ontology.ttl` 的 `owl:versionInfo`，对应原生 VKG 翻译响应语义）确认；幂等键 `(namespace, deploymentId)`。K8s 形态仅重载动作不同（deployment 滚动重启） |
 
 ## 7. 汇总：条件新增判定
 

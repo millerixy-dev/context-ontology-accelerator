@@ -231,7 +231,7 @@ class Driver:
         """Load both domains' graphs through the deploy identity, then seal read-only."""
         import base64
 
-        config_dir = REPO_ROOT / "deploy/vs01/fuseki"
+        config_dir = REPO_ROOT / "deploy/macos/vs01/fuseki"
         rendered = self.config_dir
         rendered.mkdir(parents=True, exist_ok=True)
         for name in ("coa-deploy.ttl", "coa-online.ttl"):

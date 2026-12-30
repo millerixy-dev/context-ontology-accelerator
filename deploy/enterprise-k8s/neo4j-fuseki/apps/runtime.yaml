@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: coa-self-hosted
+automountServiceAccountToken: false
+imagePullSecrets:
+  - name: registry-3rd-pull

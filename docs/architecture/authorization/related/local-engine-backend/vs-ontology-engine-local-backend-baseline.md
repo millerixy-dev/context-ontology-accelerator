@@ -34,7 +34,7 @@ Engine 默认启动路径由同包配置模块承载，基线回归中的 `test_
 | `packages/ontology-engine/src/coa_ontology/local/` 新增及 `tests/unit/test_local_*` | VS-ONTOLOGY-01 既有自托管 `coa-local-api` 路径 | 保持不动，状态归属沿用现状（design.md Decision 2） |
 | `models/src/main/smithy/serve.smithy` +77 行 | 本地查询策略操作（LPG/Cypher），非本体生命周期契约 | 不触碰 `ontology-graph.smithy`，Smithy 本体契约零差异 |
 | `packages/web-app/src/pages/`、`components/`、`api-hooks/` 等修改 | local-ontology 页面与公共组件 | 原生 `pages/ontology/` 零差异 |
-| `packages/mcp-server/*` 修改与 `deploy/native-mcp-local/`、`deploy/local-test-accounts/`、`openspec/changes/vs-native-mcp-*` 未提交工件 | VS-MCP-01（vs-native-mcp-local-query）轮次 | 按要求保留不提交，与本切片无关 |
+| `packages/mcp-server/*` 修改与 `deploy/macos/native-mcp-local/`、`deploy/macos/local-test-accounts/`、`openspec/changes/vs-native-mcp-*` 未提交工件 | VS-MCP-01（vs-native-mcp-local-query）轮次 | 按要求保留不提交，与本切片无关 |
 
 ## 4. 默认启动及接口回归基线结果
 

@@ -50,7 +50,7 @@ from boto3.dynamodb.conditions import Key  # type: ignore[attr-defined]
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "vs-onto-engine-local"))
 
-ENV_FILE = REPO_ROOT / "deploy" / "vs-onto-engine-local" / ".env"
+ENV_FILE = REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local" / ".env"
 REQUIRED_ENV = ["COA_ONTO_LOCAL_TEST_PASSWORD"]
 
 

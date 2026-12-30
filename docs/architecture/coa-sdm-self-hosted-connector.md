@@ -50,8 +50,8 @@ flowchart TB
 | 原生依赖 | 存在的意义 | 自托管装配 |
 |---|---|---|
 | DynamoDB | 保存 Source、扫描任务、命名空间、权限和版本等状态，支持条件更新及并发控制 | ExtendDB 提供 DynamoDB 兼容接口，原生 boto3 客户端通过 `AWS_ENDPOINT_URL_DYNAMODB` 指向自托管端点 |
-| DataZone / Unified Catalog | 保存和检索扫描出的表、列、资产修订及审核状态，支持按域和项目读取 | [DataZone 兼容端点](../../deploy/vs-onto-engine-local/datazone_endpoint.py)实现当前调用所需的协议子集，资产持久化到 ExtendDB 专表 |
-| Data Catalog 读取接口 | 向归纳器提供数据源下可建模的数据库、表和列 | [自托管目录端点](../../deploy/vs-onto-engine-local/data_catalog_endpoint.py)组合 Source 记录与目录资产，输出已审核表 |
+| DataZone / Unified Catalog | 保存和检索扫描出的表、列、资产修订及审核状态，支持按域和项目读取 | [DataZone 兼容端点](../../deploy/macos/vs-onto-engine-local/datazone_endpoint.py)实现当前调用所需的协议子集，资产持久化到 ExtendDB 专表 |
+| Data Catalog 读取接口 | 向归纳器提供数据源下可建模的数据库、表和列 | [自托管目录端点](../../deploy/macos/vs-onto-engine-local/data_catalog_endpoint.py)组合 Source 记录与目录资产，输出已审核表 |
 
 ```mermaid
 flowchart LR
@@ -68,7 +68,7 @@ flowchart LR
 
 ExtendDB 承接存储协议，DataZone 兼容端点承接目录资产接口。后者并不实现完整 DataZone 产品，只覆盖当前装配调用的资产、搜索及项目操作。目录端点沿用原生资产读取解析，但本机装配以逐表审核状态决定是否向归纳交付，与原生同时检查 Source 审核状态的行为有区别。
 
-在本机装配中，`AWS_ENDPOINT_URL_DYNAMODB` 通常指向 `127.0.0.1:18080`，`AWS_ENDPOINT_URL_DATAZONE` 通常指向 `127.0.0.1:8340`，目录端点通常监听 `127.0.0.1:8341`。实际部署应统一配置 API、扫描和目录进程使用的端点、表及域，并确保兼容端点不可用时受控失败。具体启动和环境配置见[自托管运行说明](../../deploy/vs-onto-engine-local/README.md)。
+在本机装配中，`AWS_ENDPOINT_URL_DYNAMODB` 通常指向 `127.0.0.1:18080`，`AWS_ENDPOINT_URL_DATAZONE` 通常指向 `127.0.0.1:8340`，目录端点通常监听 `127.0.0.1:8341`。实际部署应统一配置 API、扫描和目录进程使用的端点、表及域，并确保兼容端点不可用时受控失败。具体启动和环境配置见[自托管运行说明](../../deploy/macos/vs-onto-engine-local/README.md)。
 
 上述兼容端点和 ExtendDB 已用于本机装配及相关测试。SDM-09 的真实 SDM 元数据扫描采用 Moto 与测试目录替身，其结果不能证明浏览器、ExtendDB 和目录端点组成的完整正式扫描链路。012 仍需在真实自托管装配中验收单模型控制台扫描；013 再扩展业务域和多模型发现。瀚高 HGDB 与 ExtendDB 的生产组合、持久化恢复及目标环境并发能力需在目标环境单独验证，见[部署设计](./coa-arm-native-highgo-domestic-rdf-deployment.md)。
 
@@ -94,9 +94,9 @@ ExtendDB 承接存储协议，DataZone 兼容端点承接目录资产接口。�
 
 | 编号 | 复用的原生或既有入口 | 扩展方式和最小改动 |
 |---|---|---|
-| EP1 | [SourceRoutes](../../deploy/vs-onto-engine-local/api_entry.py#L247)、[绑定校验](../../packages/sources/src/coa_sources/database/connector_binding.py#L142)、[目录登记](../../packages/sources/src/coa_sources/database/connectors/athena_catalog.py#L144) | 新增自托管注册表与管理协议兼容端点。沿用原生请求处理器，隔离 endpoint 配置 |
-| EP2 | [MetadataConnector](../../packages/sources/src/coa_sources/database/connectors/base.py#L33)、[无参工厂](../../packages/sources/src/coa_sources/database/connectors/__init__.py#L25)、[ScanWorker](../../deploy/vs-onto-engine-local/scan_worker.py#L235) | 保持协议，增加实现。在专用工作进程启动时注册无参分派类。复用发现、重扫、无富化及资产写入 |
-| EP3 | [已审核目录](../../deploy/vs-onto-engine-local/data_catalog_endpoint.py#L115)、[键编辑](../../models/src/main/smithy/unified-sources.smithy#L2484)、[主体模板](../../packages/ontology-engine/src/coa_ontology/inducer/strategies/base.py#L1600) | 组合已有 API，增加发布前证据校验。保留原生归纳、评审结果和版本制品 |
+| EP1 | [SourceRoutes](../../deploy/macos/vs-onto-engine-local/api_entry.py#L247)、[绑定校验](../../packages/sources/src/coa_sources/database/connector_binding.py#L142)、[目录登记](../../packages/sources/src/coa_sources/database/connectors/athena_catalog.py#L144) | 新增自托管注册表与管理协议兼容端点。沿用原生请求处理器，隔离 endpoint 配置 |
+| EP2 | [MetadataConnector](../../packages/sources/src/coa_sources/database/connectors/base.py#L33)、[无参工厂](../../packages/sources/src/coa_sources/database/connectors/__init__.py#L25)、[ScanWorker](../../deploy/macos/vs-onto-engine-local/scan_worker.py#L235) | 保持协议，增加实现。在专用工作进程启动时注册无参分派类。复用发现、重扫、无富化及资产写入 |
+| EP3 | [已审核目录](../../deploy/macos/vs-onto-engine-local/data_catalog_endpoint.py#L115)、[键编辑](../../models/src/main/smithy/unified-sources.smithy#L2484)、[主体模板](../../packages/ontology-engine/src/coa_ontology/inducer/strategies/base.py#L1600) | 组合已有 API，增加发布前证据校验。保留原生归纳、评审结果和版本制品 |
 | EP4 | [QueryExecutor 与 QueryResult](../../packages/context-manager/src/coa_serve/clients/base.py#L342) | 保留 SdmQueryExecutor 及受信上下文。在自托管工厂仅注入 SDM 下推实现 |
 | EP5 | [NLtoSQLStrategy](../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/strategy.py#L477)、[原生工具分派](../../packages/mcp-server/src/coa_mcp/server.py#L977)、[Serve 入口](../../packages/context-manager/src/coa_serve/local_query_app.py#L340) | 依赖通用分派能力，SQL 入口独立装配。独立复核身份和计划，沿用工具 Schema、SQLFirewall 与原生响应 |
 | EP6 | EP4 新增的 PlanPolicy 协议与 EP5 认证链 | 增加 FederatedPlanPolicy，按实际参与者审核，整条 SQL 下推 SDM，不新增工具或策略枚举 |
@@ -170,7 +170,7 @@ classDiagram
     FederatedPlanPolicy --> SingleModelPolicy : 单表委派
 ```
 
-虚线空心三角表示结构化满足 Python Protocol，普通箭头表示委派，实心菱形表示请求级组合。图中简写参数，原生方法签名以源码为准。类图展示 014 目标装配。`deploy/sdm-connector/` 中已有独立安装的 `sdm_connector` 包，自托管入口在启用时导入。核心包仅定义协议与领域对象，依赖方向由装配指向核心。关闭后，原生启动无需导入 DataFusion、访问 SDM 或设置兼容端点。
+虚线空心三角表示结构化满足 Python Protocol，普通箭头表示委派，实心菱形表示请求级组合。图中简写参数，原生方法签名以源码为准。类图展示 014 目标装配。`deploy/shared/sdm-connector/` 中已有独立安装的 `sdm_connector` 包，自托管入口在启用时导入。核心包仅定义协议与领域对象，依赖方向由装配指向核心。关闭后，原生启动无需导入 DataFusion、访问 SDM 或设置兼容端点。
 
 ## 3. 注册、Scan 和 Model
 
@@ -245,7 +245,7 @@ connectors:
     models: [S00017H]
 ```
 
-- **请求校验**　[ListTags](../../packages/sources/src/coa_sources/database/connector_binding.py#L103) 仅接收函数 ARN。部署侧在 [SourceRoutes 加载处理器](../../deploy/vs-onto-engine-local/api_entry.py#L312)时包装原生 handler，确保授权通过后再核对 namespace、库名、过滤范围和富化选项。加载点属于私有方法，升级时验证签名与调用顺序。普通源继续使用原有装配。CUSTOM_CONNECTOR 创建不写 Databricks 专用归属标签，兼容端点通过源记录、派生目录和处理器核验归属。
+- **请求校验**　[ListTags](../../packages/sources/src/coa_sources/database/connector_binding.py#L103) 仅接收函数 ARN。部署侧在 [SourceRoutes 加载处理器](../../deploy/macos/vs-onto-engine-local/api_entry.py#L312)时包装原生 handler，确保授权通过后再核对 namespace、库名、过滤范围和富化选项。加载点属于私有方法，升级时验证签名与调用顺序。普通源继续使用原有装配。CUSTOM_CONNECTOR 创建不写 Databricks 专用归属标签，兼容端点通过源记录、派生目录和处理器核验归属。
 - **管理面**　在隔离入口和 worker 进程内将 Lambda、Athena SDK 客户端指向自托管端点。实现 ListTags 和 Get/Create/DeleteDataCatalog 的实际请求、响应及错误语义。标签由受信 namespace 列表派生。登记核对原生派生目录、源归属和处理器 ARN。兼容端点只接受受信调用，校验绑定后读写，拒绝未实现操作。端点缺失时停止启动，禁止 SDK 退回云地址。
 - **生命周期**　创建请求复用原生幂等机制及冲突检查。目录按源唯一，重放核对已有绑定，失败补偿只作用于本次创建，删除只释放所属目录。首期单独隔离登记验收与扫描任务，02 上线前禁止通用 worker 误领并走 AWS 路径。绑定撤销即禁止新读，重扫和激活时复核，并把失效源置为不可查询。
 - **最小实现**　管理端点无需执行 Lambda Invoke 或 Athena 查询语句。完整模拟 AWS 数据面会重复实现传输、分片与结果存储。兼容层仅保留原生创建、重扫与删除实际触达的操作。
@@ -254,7 +254,7 @@ connectors:
 
 ### VS-SDM-02　SDM 元数据发现
 
-在自托管专用 worker 初始化时将 `CONNECTOR_REGISTRY[CUSTOM_CONNECTOR]` 指向无参 `LocalCustomConnector`，依据注册项委派给 `SdmMetadataConnector`。每个进程装配一次，任务间不改全局映射。[现有 worker 先认领再读取源](../../deploy/vs-onto-engine-local/scan_worker.py#L93)。在专用部署中使 SDM 创建、重扫入口和 worker 使用同一个独立任务表。普通源的生产者和消费者均不指向该表。不能确保隔离时禁止启动消费。原生 [discovery_handler](../../packages/sources/src/coa_sources/database/pipeline/discovery_handler.py#L650) 会传入 namespace、数据源、数据库、过滤和目录名。以源记录回查 ARN，核对 `DS#` 前缀和归属。沿用包含和排除过滤，拒绝把过滤器当成授权。
+在自托管专用 worker 初始化时将 `CONNECTOR_REGISTRY[CUSTOM_CONNECTOR]` 指向无参 `LocalCustomConnector`，依据注册项委派给 `SdmMetadataConnector`。每个进程装配一次，任务间不改全局映射。[现有 worker 先认领再读取源](../../deploy/macos/vs-onto-engine-local/scan_worker.py#L93)。在专用部署中使 SDM 创建、重扫入口和 worker 使用同一个独立任务表。普通源的生产者和消费者均不指向该表。不能确保隔离时禁止启动消费。原生 [discovery_handler](../../packages/sources/src/coa_sources/database/pipeline/discovery_handler.py#L650) 会传入 namespace、数据源、数据库、过滤和目录名。以源记录回查 ARN，核对 `DS#` 前缀和归属。沿用包含和排除过滤，拒绝把过滤器当成授权。
 
 | SDM API | 发现对象与规则 |
 |---|---|
@@ -312,7 +312,7 @@ flowchart TB
 
 [SDM-014 影响评审](../../openspec/changes/vs-sdm-014-sdm-only-execution/design.md) 保留原生 QueryExecutor 与连接器内的 ExecutionBackend 扩展点，仅由部署层注入 SdmPushdownEngine。按审核后的逻辑计划编译 PG 方言子集，复核源、表、字段、关系和运算。一次请求只向正式 SQL API 提交一个完整计划。缺计划、工厂、正式契约或权限时拒绝，服务异常、撤权或漂移时停止交付，无重放或补算。
 
-按[部署迁移说明](../../deploy/sdm-connector/README.md#sdm-only-migration)核准 sqlQueryPath。省略 executionBackend 或显式 sdm 均只使用 SDM。014 对旧 datafusion 配置拒绝启动，需重审后迁移。模型定义依据和业务读取范围分别核实。独立基准取数不能接入 Serve 执行链。
+按[部署迁移说明](../../deploy/shared/sdm-connector/README.md#sdm-only-migration)核准 sqlQueryPath。省略 executionBackend 或显式 sdm 均只使用 SDM。014 对旧 datafusion 配置拒绝启动，需重审后迁移。模型定义依据和业务读取范围分别核实。独立基准取数不能接入 Serve 执行链。
 
 ### UML 序列图 · 目标查询路径
 
@@ -375,7 +375,7 @@ ORDER BY material_count DESC, materials_type;
 
 ### VS-SDM-05　Tier 2 和 MCP
 
-[MCP 通用分派](../../packages/mcp-server/src/coa_mcp/backend_dispatch.py)和[自托管 SQL Serve](../../deploy/sdm-connector/sdm_connector/sql_serve.py) 已接通。该 SQL 路由仅接收启用域的 `mode=standard`、`tierOverride=2`、`strategy=nl_to_sql`、`execute=true`（省略时沿用原生默认执行语义）。复用[已归档的通用分派扩展](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/acceptance.md)与 [04A 执行绑定](../../openspec/changes/archive/2026-12-26-vs-sdm-04a-real-contract-alignment/design.md)。若缺少前置能力，目标查询关闭，禁止在原生工具中新增 SDM 分支。独立 SQL Serve 入口保留原参数和权限边界，现有 Cypher 校验不变。
+[MCP 通用分派](../../packages/mcp-server/src/coa_mcp/backend_dispatch.py)和[自托管 SQL Serve](../../deploy/shared/sdm-connector/sdm_connector/sql_serve.py) 已接通。该 SQL 路由仅接收启用域的 `mode=standard`、`tierOverride=2`、`strategy=nl_to_sql`、`execute=true`（省略时沿用原生默认执行语义）。复用[已归档的通用分派扩展](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/acceptance.md)与 [04A 执行绑定](../../openspec/changes/archive/2026-12-26-vs-sdm-04a-real-contract-alignment/design.md)。若缺少前置能力，目标查询关闭，禁止在原生工具中新增 SDM 分支。独立 SQL Serve 入口保留原参数和权限边界，现有 Cypher 校验不变。
 
 MCP 先检查身份、绑定及域授权，Serve 独立复核主体、源状态、列和执行资格。按域装配 SQLGenerator、已发布本体检索、受信模型与目录读取、SQLFirewall、NLtoSQLStrategy 和请求级执行器。已选 SDM 路径遇依赖故障时返回受控失败。普通 Tier 2 为首期范围，受治理指标路径还有 [CompositeQueryExecutor 类型检查](../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/strategy.py#L1533)，不推断 Tier 1 或指标续算天然可用。
 
@@ -395,7 +395,7 @@ MCP 先检查身份、绑定及域授权，Serve 独立复核主体、源状态�
 
 ### VS-SDM-10　参与模型按计划隔离
 
-联邦装配下，入口只核验主模型（受信域、就绪记录、验收版本、放行证据），不再为每个配置的伴随模型逐一核验。参与集合由 [ParticipantResolver](../../deploy/sdm-connector/sdm_connector/federation.py) 在计划审批时按语句引用的逻辑表解析：语句经 SQLFirewall 后，策略以规范化语法树识别表与别名，只引用主模型的单表语句原样委派单模型策略，不触碰任何伴随模型；引用了伴随表的联合计划才按需核验该伴随模型的就绪记录、验收版本、放行证据、范围证据与路径证明，然后再做 06/07/08 的逐模型校验与连接校验。每次审批都重新解析，纠错产生的新计划不沿用旧计划的核验结果。
+联邦装配下，入口只核验主模型（受信域、就绪记录、验收版本、放行证据），不再为每个配置的伴随模型逐一核验。参与集合由 [ParticipantResolver](../../deploy/shared/sdm-connector/sdm_connector/federation.py) 在计划审批时按语句引用的逻辑表解析：语句经 SQLFirewall 后，策略以规范化语法树识别表与别名，只引用主模型的单表语句原样委派单模型策略，不触碰任何伴随模型；引用了伴随表的联合计划才按需核验该伴随模型的就绪记录、验收版本、放行证据、范围证据与路径证明，然后再做 06/07/08 的逐模型校验与连接校验。每次审批都重新解析，纠错产生的新计划不沿用旧计划的核验结果。
 
 因此，合法配置中暂时不可用的伴随模型只阻断引用它的计划：主模型的单表结果与权限和停用联邦时完全一致，伴随模型的就绪记录与业务接口都不会被访问。引用不可用伴随模型的联合计划在两侧业务读取前整体拒绝（就绪失效映射为 `DataSourceUnavailableError`，版本、放行证据或范围证据失效映射为 `AccessDeniedError`），不退化成只执行主模型。启动时的静态配置校验不变：伴随模型缺少已发现契约、与主模型共用逻辑表或运行时契约不可用时仍拒绝启动。
 

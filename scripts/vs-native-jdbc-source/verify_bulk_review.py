@@ -11,7 +11,7 @@ Run with the full self-hosted assembly up, including
 ``VS_ONTO_ENGINE_BULK_REVIEW=1`` on the entry, ``sqs`` and
 ``bulk-review-worker`` running:
 
-    set -a; source deploy/vs-onto-engine-local/.env; set +a
+    set -a; source deploy/macos/vs-onto-engine-local/.env; set +a
     uv run --no-sync --with "playwright==1.61.0" python \\
         scripts/vs-native-jdbc-source/verify_bulk_review.py
 """

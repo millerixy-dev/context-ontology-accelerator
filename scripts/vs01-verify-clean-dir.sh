@@ -13,7 +13,7 @@
 #   3. The commands are reproducible: same script, same result, isolated project name,
 #      isolated ports, isolated state directory.
 #
-# It copies deploy/vs01 + scripts into a temporary directory, so nothing in the repo
+# It copies deploy/macos/vs01 + scripts into a temporary directory, so nothing in the repo
 # is modified and the running coa-vs01-retail slots are untouched.
 #
 # The second half of 1.5 (local CLI and single-domain stdio MCP start/stop commands)
@@ -35,7 +35,7 @@ bad() { printf '  FAIL %s\n' "$1"; fail=$((fail + 1)); }
 cleanup() {
   # Volumes are removed on purpose: this is a throwaway clean-directory check, not a
   # deployment. The real slots' volumes (coa-vs01-retail_*) are never touched.
-  docker compose --project-name "$PROJECT" --file "$CLEAN_ROOT/deploy/vs01/compose.yaml" \
+  docker compose --project-name "$PROJECT" --file "$CLEAN_ROOT/deploy/macos/vs01/compose.yaml" \
     down --volumes >/dev/null 2>&1
   rm -rf "$CLEAN_ROOT"
 }
@@ -45,19 +45,19 @@ echo "== 1. clean directory =="
 # Copy only what a clean checkout would carry. The repo's .env is deliberately excluded:
 # a clean directory must not inherit this machine's credentials, and reading it may be
 # blocked by the sandbox anyway.
-mkdir -p "$CLEAN_ROOT/deploy/vs01/fuseki" "$CLEAN_ROOT/scripts"
-cp "$REPO_ROOT/deploy/vs01/compose.yaml" "$CLEAN_ROOT/deploy/vs01/"
-cp "$REPO_ROOT/deploy/vs01/.env.example" "$CLEAN_ROOT/deploy/vs01/"
-cp "$REPO_ROOT/deploy/vs01/README.md" "$CLEAN_ROOT/deploy/vs01/" 2>/dev/null || true
-cp "$REPO_ROOT/deploy/vs01/fuseki/"*.ttl "$REPO_ROOT/deploy/vs01/fuseki/shiro.ini" \
-  "$CLEAN_ROOT/deploy/vs01/fuseki/"
+mkdir -p "$CLEAN_ROOT/deploy/macos/vs01/fuseki" "$CLEAN_ROOT/scripts"
+cp "$REPO_ROOT/deploy/macos/vs01/compose.yaml" "$CLEAN_ROOT/deploy/macos/vs01/"
+cp "$REPO_ROOT/deploy/macos/vs01/.env.example" "$CLEAN_ROOT/deploy/macos/vs01/"
+cp "$REPO_ROOT/deploy/macos/vs01/README.md" "$CLEAN_ROOT/deploy/macos/vs01/" 2>/dev/null || true
+cp "$REPO_ROOT/deploy/macos/vs01/fuseki/"*.ttl "$REPO_ROOT/deploy/macos/vs01/fuseki/shiro.ini" \
+  "$CLEAN_ROOT/deploy/macos/vs01/fuseki/"
 cp "$REPO_ROOT/scripts/vs01-slots.sh" "$REPO_ROOT/scripts/vs01-verify-slots.sh" "$CLEAN_ROOT/scripts/"
 for f in compose.yaml .env.example fuseki/coa-online.ttl fuseki/coa-deploy.ttl fuseki/shiro.ini; do
-  [ -f "$CLEAN_ROOT/deploy/vs01/$f" ] || bad "missing $f in the clean tree"
+  [ -f "$CLEAN_ROOT/deploy/macos/vs01/$f" ] || bad "missing $f in the clean tree"
 done
 # A clean checkout has no .env: credentials must be created by the operator, exactly as
 # the guide says. Generate throwaway ones here.
-python3 - "$CLEAN_ROOT/deploy/vs01/.env" "$PORT_A" "$PORT_B" <<'PY'
+python3 - "$CLEAN_ROOT/deploy/macos/vs01/.env" "$PORT_A" "$PORT_B" <<'PY'
 import pathlib, secrets, sys
 target = pathlib.Path(sys.argv[1])
 port_a, port_b = sys.argv[2], sys.argv[3]
@@ -68,9 +68,9 @@ t = t.replace("NEO4J_AUTH=", f"NEO4J_AUTH=neo4j/{secrets.token_urlsafe(20)}", 1)
 t += f"VS01_SLOT_A_PORT={port_a}\nVS01_SLOT_B_PORT={port_b}\n"
 target.write_text(t, encoding="utf-8")
 PY
-chmod 600 "$CLEAN_ROOT/deploy/vs01/.env"
-[ -f "$CLEAN_ROOT/deploy/vs01/.env" ] && ok "clean tree prepared at $CLEAN_ROOT" || bad "could not prepare clean tree"
-[ ! -e "$CLEAN_ROOT/deploy/vs01/.env.example.orig" ] && ok "no repo .env leaked into the clean tree" || bad "unexpected extra file"
+chmod 600 "$CLEAN_ROOT/deploy/macos/vs01/.env"
+[ -f "$CLEAN_ROOT/deploy/macos/vs01/.env" ] && ok "clean tree prepared at $CLEAN_ROOT" || bad "could not prepare clean tree"
+[ ! -e "$CLEAN_ROOT/deploy/macos/vs01/.env.example.orig" ] && ok "no repo .env leaked into the clean tree" || bad "unexpected extra file"
 
 echo
 echo "== 2. compose parses without credentials on the command line =="
@@ -85,13 +85,13 @@ run_clean() {
       "$@"
 }
 if run_clean docker compose --project-name "$PROJECT" \
-    --file "$CLEAN_ROOT/deploy/vs01/compose.yaml" config --quiet 2>&1; then
+    --file "$CLEAN_ROOT/deploy/macos/vs01/compose.yaml" config --quiet 2>&1; then
   ok "base config parses"
 else
   bad "base config failed to parse"
 fi
 services="$(run_clean docker compose --project-name "$PROJECT" \
-  --file "$CLEAN_ROOT/deploy/vs01/compose.yaml" config --services 2>/dev/null | sort | tr '\n' ' ')"
+  --file "$CLEAN_ROOT/deploy/macos/vs01/compose.yaml" config --services 2>/dev/null | sort | tr '\n' ' ')"
 [ "$services" = "fuseki-a fuseki-b " ] && ok "base services: $services" || bad "unexpected base services: $services"
 
 echo
@@ -117,7 +117,7 @@ echo "== 4. no login, no cloud authorization =="
 # Reader identity answers a query with no cloud variable in the environment.
 set -a
 # shellcheck disable=SC1091
-. "$CLEAN_ROOT/deploy/vs01/.env"
+. "$CLEAN_ROOT/deploy/macos/vs01/.env"
 set +a
 code="$(curl -s -o /dev/null -w '%{http_code}' -u "coa-reader:$COA_READER_PASSWORD" \
   "http://127.0.0.1:$PORT_A/coa/query?query=ASK%20%7B%20GRAPH%20%3Fg%20%7B%20%3Fs%20%3Fp%20%3Fo%20%7D%20%7D" 2>/dev/null)"

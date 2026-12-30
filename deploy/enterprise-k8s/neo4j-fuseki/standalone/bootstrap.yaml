@@ -1,0 +1,30 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: coa-initialize
+spec:
+  backoffLimit: 8
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels: { app: coa-initialize }
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      serviceAccountName: coa-self-hosted
+      containers:
+        - name: bootstrap
+          image: coa-scan-model
+          command: [python, /init/bootstrap.py]
+          envFrom:
+            - configMapRef: { name: coa-scan-model-config }
+            - configMapRef: { name: coa-first-run }
+            - secretRef: { name: coa-storage }
+          env:
+            - name: COA_AUTH_OIDC_BINDING_TABLE
+              valueFrom: { configMapKeyRef: { name: coa-cypher-config, key: COA_AUTH_OIDC_BINDING_TABLE } }
+          volumeMounts:
+            - { name: initialize, mountPath: /init, readOnly: true }
+      volumes:
+        - name: initialize
+          configMap: { name: coa-initialize }

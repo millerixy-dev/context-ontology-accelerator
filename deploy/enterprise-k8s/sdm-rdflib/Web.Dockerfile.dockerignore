@@ -1,0 +1,10 @@
+*
+!packages/
+!packages/web-app/
+!packages/web-app/dist/
+!packages/web-app/dist/**
+!deploy/
+!deploy/enterprise-k8s/
+!deploy/enterprise-k8s/sdm-rdflib/
+!deploy/enterprise-k8s/sdm-rdflib/web-nginx.conf
+packages/web-app/dist/runtime-config.json

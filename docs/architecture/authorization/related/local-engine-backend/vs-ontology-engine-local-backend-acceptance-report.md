@@ -2,7 +2,7 @@
 
 - **日期**：2026-12-23
 - **基线**：`9318d98a`（原生保护范围见 [基线核验](vs-ontology-engine-local-backend-baseline.md)）；全部原生代码零改动，逐路径 `git diff 9318d98a..HEAD --numstat -- <路径>` 与 `git status --porcelain -- <路径>` 复跑均为 0/空
-- **本地栈**（compose 项目 `coa-vs-onto-engine-local`，[compose.yaml](../../../../../deploy/vs-onto-engine-local/compose.yaml)，[装配说明](../../../../../deploy/vs-onto-engine-local/README.md)）：
+- **本地栈**（compose 项目 `coa-vs-onto-engine-local`，[compose.yaml](../../../../../deploy/macos/vs-onto-engine-local/compose.yaml)，[装配说明](../../../../../deploy/macos/vs-onto-engine-local/README.md)）：
   - Fuseki 6.2.0 / TDB2 单数据集 `127.0.0.1:3035`（coa-deploy/coa-reader basic auth，shiro 种子）
   - NeptuneProtocolAdapter `127.0.0.1:8182`（路径重写 + MOVE 原子重写 + 前缀提升）
   - SeaweedFS 4.59（S3 `127.0.0.1:8333`，桶 `coa-ontology-artifacts-local`）
@@ -22,12 +22,12 @@ Phase 1/2/3/4 全部完成：api-cases 14/14、dynamo 25/25、storage 21/21、ve
 
 | 适配器 | 缺口依据 | 形态 |
 | --- | --- | --- |
-| `deploy/vs-onto-engine-local/api_entry.py`（ApiGatewayEventAdapter） | API Gateway Lambda 事件（REQUEST authorizer + proxy）无托管入口 | Engine 进程外 HTTP 服务（:8337），进程内装配**原生授权器/代理零改动**，路由表直接取自 `_PATH_MAP` |
-| `deploy/vs-onto-engine-local/neptune_adapter.py`（NeptuneProtocolAdapter） | Fuseki `/{ds}/query|update|data` 路径差异；TDB2 `MOVE` 并发丢数据；GSP 读回前缀行不能嵌入 INSERT DATA | 单请求多操作重写（DROP+INSERT+DROP 单事务）、前缀提升为 prologue；实测 3 并发读者 × 160 次零混合态 |
-| `deploy/vs-onto-engine-local/os_compat/sitecustomize.py`（OpenSearchProtocolAdapter） | `AossVectorClient._build_signed_client` 写死 443/ssl | PYTHONPATH 启动包装，`OSS_INSECURE=true` 时支持 http 端点（https 路径原样） |
-| `deploy/vs-onto-engine-local/embed_server.py` | Bedrock `invoke_model` 契约（Cohere embed-v4） | 本地兼容服务（:8183），经 `AWS_ENDPOINT_URL_BEDROCK_RUNTIME` 接入，`BedrockRuntimeAdapter` 无需实现 |
-| `deploy/vs-onto-engine-local/eventbridge_endpoint.py`（EventBridgePutEventsAdapter） | PutEvents REST 契约（`X-Amz-Target`） | 本地端点（:8334），消费者不可达按条返回 `FailedEntryCount`（原生 notify 重试语义复验） |
-| `deploy/vs-onto-engine-local/vkg_consumer.py` + `vkg_demo.py`（KubernetesVkgReloadConsumer 本地形态） | VKG 重载消费者 | 表布局直读（强一致 `DEPLOY#{id}` 倒序第一条）+ `HeadObject` 核对 `latest/` 三制品 + `ontologyVersion` 确认，幂等键 `(namespace, deploymentId)` |
+| `deploy/macos/vs-onto-engine-local/api_entry.py`（ApiGatewayEventAdapter） | API Gateway Lambda 事件（REQUEST authorizer + proxy）无托管入口 | Engine 进程外 HTTP 服务（:8337），进程内装配**原生授权器/代理零改动**，路由表直接取自 `_PATH_MAP` |
+| `deploy/macos/vs-onto-engine-local/neptune_adapter.py`（NeptuneProtocolAdapter） | Fuseki `/{ds}/query|update|data` 路径差异；TDB2 `MOVE` 并发丢数据；GSP 读回前缀行不能嵌入 INSERT DATA | 单请求多操作重写（DROP+INSERT+DROP 单事务）、前缀提升为 prologue；实测 3 并发读者 × 160 次零混合态 |
+| `deploy/macos/vs-onto-engine-local/os_compat/sitecustomize.py`（OpenSearchProtocolAdapter） | `AossVectorClient._build_signed_client` 写死 443/ssl | PYTHONPATH 启动包装，`OSS_INSECURE=true` 时支持 http 端点（https 路径原样） |
+| `deploy/macos/vs-onto-engine-local/embed_server.py` | Bedrock `invoke_model` 契约（Cohere embed-v4） | 本地兼容服务（:8183），经 `AWS_ENDPOINT_URL_BEDROCK_RUNTIME` 接入，`BedrockRuntimeAdapter` 无需实现 |
+| `deploy/macos/vs-onto-engine-local/eventbridge_endpoint.py`（EventBridgePutEventsAdapter） | PutEvents REST 契约（`X-Amz-Target`） | 本地端点（:8334），消费者不可达按条返回 `FailedEntryCount`（原生 notify 重试语义复验） |
+| `deploy/macos/vs-onto-engine-local/vkg_consumer.py` + `vkg_demo.py`（KubernetesVkgReloadConsumer 本地形态） | VKG 重载消费者 | 表布局直读（强一致 `DEPLOY#{id}` 倒序第一条）+ `HeadObject` 核对 `latest/` 三制品 + `ontologyVersion` 确认，幂等键 `(namespace, deploymentId)` |
 
 DynamoDB（ExtendDB `AWS_ENDPOINT_URL_DYNAMODB`）与 S3（SeaweedFS `AWS_ENDPOINT_URL_S3`）均为 COA 已支持配置项直连，**无适配器**。
 
@@ -55,7 +55,7 @@ DynamoDB（ExtendDB `AWS_ENDPOINT_URL_DYNAMODB`）与 S3（SeaweedFS `AWS_ENDPOI
 
 ## 4. Phase 3：装配与入口回归（tasks 3.1–3.3）
 
-- **3.1** [README](../../../../../deploy/vs-onto-engine-local/README.md)（装配/运行说明）+ `audit_no_aws.py`（`aws-audit` 子命令，20 s 采样窗口覆盖入口与 Engine 进程并发流量）→ `no-aws-endpoints.jsonl` **1/1**：全部 `AWS_ENDPOINT_URL_*` 均为 loopback 兼容服务，无 amazonaws 端点、无 session token、对端连接全部 127.0.0.1
+- **3.1** [README](../../../../../deploy/macos/vs-onto-engine-local/README.md)（装配/运行说明）+ `audit_no_aws.py`（`aws-audit` 子命令，20 s 采样窗口覆盖入口与 Engine 进程并发流量）→ `no-aws-endpoints.jsonl` **1/1**：全部 `AWS_ENDPOINT_URL_*` 均为 loopback 兼容服务，无 amazonaws 端点、无 session token、对端连接全部 127.0.0.1
 - **3.2** 控制台链路 HTTP 层验证完成：原生控制台 dev server :8911（`vite.local.ts` 写死 `LOCAL_API_TARGET=127.0.0.1:8912`）→ `api_bridge.py`（8912→8337 TCP 转发，Engine 进程外）→ ApiGatewayEventAdapter；`GET http://localhost:8911/local-api/ping` → 200（入口 ping 响应）；`runtime-config.local.json`（localProfile、`/local-api`、Keycloak issuer、`coa-local-web` 公共客户端）；Keycloak 客户端幂等追加 `http://127.0.0.1:8911/authenticate/`（保留 8901 原有注册）
   - **阻断记录（环境级）**：browser_use（两次尝试，"Browser guest/viewport is not ready"）与 computer_use（list_apps/check_permissions 通道超时）均不可用，交互式登录与页面渲染验证无法在本会话完成。影响范围：仅「页面交互」环节；链路各环节（控制台构建服务、同源代理、桥接、入口路由、OIDC 客户端注册）均已在 HTTP 层验证。恢复通道后从 `http://127.0.0.1:8911/namespaces/33333333-3333-4333-8333-333333333333/ontology/versions` 一处即可补验（用户 onto-steward，coa-local-test realm）
 - **3.3** 零差异门禁全绿：versions/stores/catalog/api_proxy_handler/control-plane/ontology-graph.smithy/pages/ontology/api-stack.ts/vkg-stack.ts/cedar seed 全部 diff=0 且 worktree=0；基线回归 **656 passed**；`coa-local-api` CLI 加载 + **353 单测 passed**

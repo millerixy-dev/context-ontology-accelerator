@@ -43,7 +43,7 @@ Two deliberate boundaries, both recorded in the manifest:
 Run (from the repo root, after ``bash scripts/vs-onto-engine-local.sh up``
 plus the ``secrets`` / ``datazone`` endpoints and the ``engine`` + console):
 
-    set -a; source deploy/vs-onto-engine-local/.env; set +a
+    set -a; source deploy/macos/vs-onto-engine-local/.env; set +a
     uv run --no-sync --with "playwright==1.61.0" python \\
         scripts/vs-native-jdbc-source/verify_ui_jdbc_source.py
 
@@ -77,7 +77,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts" / "vs-onto-engine-local"))
 # Reuses the API-case helpers: Keycloak code+PKCE login, the entry spawn env
 # blocks (BASE_ENV/CP_ENV/SOURCES_ENV/SCAN_ENV) and the fixed fixture ids.
 # Importing requires COA_ONTO_LOCAL_TEST_PASSWORD (module-level constant).
-ENV_FILE = REPO_ROOT / "deploy" / "vs-onto-engine-local" / ".env"
+ENV_FILE = REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local" / ".env"
 
 
 def _load_env_file() -> None:

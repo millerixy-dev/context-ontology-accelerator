@@ -4,7 +4,7 @@
 
 同一句“供应商 X 关联哪些订单”，可以用来**查看本体关系、预览 SPARQL，或查询实际订单**。前两种操作分别回答“模型如何表达”和“系统如何理解”。只有第三种操作读取业务实例，才能给出订单号。
 
-**快速定位**　[工具选择](#tools) · [原生架构](#architecture) · [自动路由](#query-routing) · [六个场景](#cases) · [策略对照](#strategies) · [NLU 源码](#nlu) · [Neo4j 扩展边界](#extension)
+**快速定位**　[工具选择](#tools) · [原生架构](#architecture) · [LLM 配置分工](#llm-config) · [自动路由](#query-routing) · [六个场景](#cases) · [策略对照](#strategies) · [NLU 源码](#nlu) · [Neo4j 扩展边界](#extension)
 
 <a id="tools"></a>
 
@@ -31,96 +31,64 @@
 
 **TBox** 定义类、属性和类之间的关系，例如订单可以包含多行明细。**ABox** 表示具体实例及其事实，例如 O001 有两行明细。对 SQL 数据源，Ontop 按映射提供虚拟 RDF 视图，业务记录保留在关系库。对已登记的 RDF 图源，实例三元组由该源保存。
 
+**谁负责调用模型？** 外部 Agent 的模型负责理解用户任务、选择工具和解释返回结果。COA 的 Context Manager（Serve）负责把问题转成可执行查询。即使 Agent 已经读过本体，调用 `query(strategy="nl_to_sql")` 时，COA 仍需配置自己的生成模型。用脚本直接提交同样的 MCP 参数时，可以省去外部 Agent 的模型。
+
 ```mermaid
 flowchart TB
-    U["分析师自然语言问题"] --> A["外部 Agent"]
-
-    subgraph MCP["COA MCP Server"]
+    subgraph EXT["调用方 · 模型由外部应用配置"]
+        U["用户问题"] --> A["外部 Agent LLM<br/>澄清、选工具、组织回答"]
+        X["程序或验收脚本"]
+    end
+    subgraph MCP["COA MCP Server · 工具入口与鉴权"]
         D["describe_schema"]
-        Q["query"]
-        T["translate_sparql"]
         G["graph_traversal"]
+        P["translate_sparql"]
+        Q["query"]
     end
-
     A --> D
-    A --> Q
-    A --> T
     A --> G
-
-    Q --> R["Context Manager / Router"]
-
-    R --> T1["Tier 1 指标匹配"]
-    R --> T2["Tier 2 本体驱动查询"]
-    R --> T3["Tier 3 知识检索与推理"]
-
-    subgraph NLU["本体驱动的自然语言理解"]
-        E["问题向量化"]
-        V["检索相关本体类"]
-        C["组装本体语义上下文"]
-        L["LLM 理解问题并生成查询"]
-        E --> V --> C --> L
-    end
-
-    T2 --> E
-
-    OS[("OpenSearch<br/>本体向量索引")] --> V
-    NT[("Neptune RDF<br/>OWL TBox")] --> C
-
-    L --> S1["NL to SQL"]
-    L --> S2["NL to SPARQL"]
-    L --> S3["NL to SPARQL"]
-
-    S1 --> F["SQL Firewall"]
-    S2 --> O["Ontop VKG"]
-    O --> F
-    S3 --> SF["SPARQL Firewall"]
-
-    F --> DB[("Athena / 关系数据源")]
-    SF --> RDF[("Neptune RDF 实例图")]
-
-    D --> NT
-    G --> NT
-    T --> C
-
-    style T2 fill:#d5f5e3,stroke:#239b56
-    style NLU fill:#eef5ff,stroke:#5187bf
-    style NT fill:#fff2cc,stroke:#bf9000
-    style OS fill:#fff2cc,stroke:#bf9000
-```
-
-
-
-```mermaid
-flowchart TB
-    U["分析师提出业务问题"] --> A["外部 Agent 选择 MCP 工具"]
-    A --> D["describe_schema"]
-    A --> G["graph_traversal"]
-    A --> P["translate_sparql"]
-    A --> Q["query"]
-    D --> DS["读取已发布模型"]
+    A --> P
+    A --> Q
+    X --> Q
+    D --> DS["发现服务 · 读取已发布模型"]
+    DS -.->|类和属性| A
     G --> GS["按 IRI 遍历语义图"]
-    P --> PS["组装本体上下文并预览 SPARQL"]
-    Q --> CM["Context Manager 按配置路由"]
-    CM --> T1["Tier 1 · 匹配已治理指标"]
-    CM --> T2["Tier 2 · 本体驱动的结构化查询"]
-    CM --> T3["Tier 3 · 检索与推理"]
-    V[("OpenSearch 本体索引")] -.-> T2
-    T[("Neptune 中的 OWL 本体")] -.-> T2
-    T2 --> SQL["nl_to_sql · 生成 SQL"]
-    T2 --> VKG["ontop · 生成 SPARQL"]
-    T2 --> RDF["nl_to_sparql · 生成 SPARQL"]
-    VKG --> O["Ontop 按 R2RML 重写为 SQL"]
-    O --> F["SQL 防火墙与授权"]
-    SQL --> F
+
+    subgraph CM["COA Context Manager · 模型由 Serve 配置"]
+        R["Orchestrator / Router<br/>按需调用路由 LLM"]
+        T1["Tier 1 · 指标匹配<br/>可选 LLM 回退"]
+        T2["Tier 2 · 策略选择与上下文检索"]
+        T3["Tier 3 · 检索与综合<br/>按需调用规划和生成模型"]
+        S["nl_to_sql · NLtoSQLStrategy<br/>SQLGenerator 调用 LLM 生成 SQL"]
+        O["ontop · NLtoSPARQL<br/>调用 LLM 生成 SPARQL"]
+        N["nl_to_sparql · NativeNLtoSPARQL<br/>调用 LLM 生成 SPARQL"]
+        V["translate · NLtoSPARQL<br/>调用 LLM 后返回预览"]
+        R --> T1
+        R --> T2
+        R --> T3
+        T2 --> S
+        T2 --> O
+        T2 --> N
+    end
+    Q --> R
+    P --> V
+    E["COA 嵌入模型"] -.->|问题向量| T2
+    OS[("OpenSearch 本体索引")] -.-> T2
+    NT[("Neptune RDF · OWL 本体")] -.-> T2
+    O --> VKG["Ontop 按 R2RML 重写为 SQL"]
+    VKG --> F["SQL 防火墙与授权"]
+    S --> F
     F --> DB[("Athena 等执行引擎访问关系数据")]
-    RDF --> SF["SPARQL 防火墙与授权"]
-    SF --> GR[("已绑定的 Neptune RDF 实例图")]
-    style T2 fill:#dcf5ec,stroke:#238474
-    style T fill:#fff2ce,stroke:#ba9028
-    style V fill:#fff2ce,stroke:#ba9028
+    N --> SF["SPARQL 防火墙与授权"]
+    SF --> GR[("已绑定的 RDF 实例图")]
+    classDef model fill:#e7f0ff,stroke:#3464a0
+    class S,O,N,V model
+    style EXT fill:#fff5df,stroke:#bc852a
 ```
 
-图中实线表示可选的调用路径，虚线标出典型语义上下文来源。三个 Tier 是否参与取决于数据源、配置、问题和指定参数。各 Tier 2 策略按需取得自己的上下文。即使后台完成了本体检索、SPARQL 翻译和 SQL 执行，客户端也可能只发出一次 `query`。
+实线表示可选调用路径，虚线表示返回给 Agent 的本体信息或 COA 内部检索的输入。图中只展开结构化查询的执行端。各策略按需检索，生成、校验和执行可以在一次 `query` 内完成。
+
+**两处本体上下文分别构建。** Agent 可先用 `describe_schema` 做术语消歧，再把澄清后的业务问题交给 `query`。服务端独立按命名空间、数据源和权限召回元数据，不会自动把上一次工具响应拼入 SQL 提示词。`describe_schema` 需要 `viewOntology`，`query` 单独判权。有查询权的用户可以直接提问，无需先取得本体查看权。
 
 **参数的作用范围**
 
@@ -160,6 +128,27 @@ flowchart TB
 
 **当前自托管 Neo4j 扩展的边界。** v0.4 基线不包含 `nl_to_cypher`。后续 VS02A 已在指定环境验证 MCP → Serve → Neo4j 的首单及指定拒绝用例，但当前显式入口要求 `tierOverride=2`、`strategy=nl_to_cypher`，不参与上述自动选择。相关能力识别、自动路由和其他场景不能由首单结果推断已完成；该显式路径遇到授权拒绝或终止错误时不应静默切换引擎。证据见 [VS02A 验收](../../openspec/changes/vs02a-authorized-first-order-query/acceptance.md)和[显式查询入口](../../packages/mcp-server/src/coa_mcp/local_http/query.py)。
 
+<a id="llm-config"></a>
+
+### 2.2　模型由谁配置，何时调用
+
+下表覆盖原生在线查询链路。**多处调用可以复用同一个模型客户端。** 每一行描述一个调用位置，部署方可让多个位置共用模型。外部 Agent 与 COA 分别管理模型访问权限和调用额度。
+
+| 配置方 | 组件或请求 | 何时需要模型 | 配置入口 |
+|---|---|---|---|
+| 外部应用 | Agent 的对话与工具选择 | 自主理解任务、追问、选择 MCP 工具、解读结果时调用。直接按参数调用工具可省略 | Agent 框架的模型、凭据及 MCP 连接配置 |
+| COA MCP / 发现服务 | `describe_schema`、`get_metric_catalog`、按 IRI 的 `graph_traversal` | 读取或遍历本身不调用生成模型。MCP 转发 `query` 也不生成 SQL | 配置身份、授权和后端连接 |
+| COA Serve | 自动路由、任务规划 | 按需用 LLM 分类、分解问题。高置信度命中可直接路由 | `ROUTER_MODEL_ID` |
+| COA Serve | Tier 1 指标匹配 | 默认 `spacy` 匹配不调 LLM。`cascade` 在 spaCy 未匹配时可调用 LLM 提取条件。既定指标计算无需生成 SQL 的 LLM | `TIER1_MATCHER_MODE`、`TIER1_MATCHER_MODEL_ID` |
+| COA Serve | Tier 2 的 `nl_to_sql` | `SQLGenerator.generate()` 取得可用上下文后调用生成模型。需要纠错时可再次调用 | `BEDROCK_MODEL_ID` |
+| COA Serve | `translate_sparql`、Tier 2 的 `ontop` 和 `nl_to_sparql` | 自然语言翻译成 SPARQL 需要生成模型。预览止于译文。Ontop 的映射重写、语法检查和数据库执行无需 LLM | `BEDROCK_MODEL_ID` |
+| COA Serve | Tier 3 证据综合及深度推理 | 按策略调用模型拆解任务、规划步骤或综合答案。单独取回文档片段不需要生成答案 | 主生成使用 `BEDROCK_MODEL_ID`，混合查询拆分等使用 `ROUTER_MODEL_ID` |
+| COA Serve 与索引构建端 | 向量检索 | Embedding 模型把问题和索引内容编码为向量。若已有兼容的问题向量可复用。该调用不生成查询语句 | `BEDROCK_EMBED_MODEL_ID`，须与索引向量空间一致 |
+
+**原生 AWS 装配。** [Serve Stack](../../infra/lib/stacks/services/serve-stack.ts) 将部署选项注入服务环境。[Serve 配置](../../packages/context-manager/src/coa_serve/config.py)读取模型和区域，[main.py](../../packages/context-manager/src/coa_serve/main.py) 创建 [BedrockLLMClient](../../packages/context-manager/src/coa_serve/clients/bedrock.py)，注入路由器、生成器和综合器。部署时核对 `BEDROCK_REGION`（未设置时使用解析出的区域）和[专用角色](../../packages/context-manager/src/coa_serve/clients/bedrock_role.py) `COA_BEDROCK_ROLE_ARN` 对目标模型的调用权限。表中列出默认模型来源。固定 `tierOverride=2` 和 `strategy=nl_to_sql` 只能固定求解路径，生成 SQL 仍要调用模型。
+
+**自托管对照（VS-ONTOLOGY-010）。** [SDM SQL Serve](../../deploy/shared/sdm-connector/sdm_connector/sql_serve.py) 通过 `SDM_SQL_LLM_FACTORY` 加载客户端，TTL 模式由 [TtlWriter](../../deploy/shared/sdm-connector/sdm_connector/ttl_context.py) 把授权范围内的类和字段交给同一个 `SQLGenerator`。单模型检索无需向量服务，当前生成器缺少预计算向量时仍会调用 `embed()`，生成时调用 `converse()`。接入真实模型的客户端需处理这两个接口。010 用脚本代替外部 Agent，用固定工厂代替模型推理，真实执行了 SDM 查询，详见[验收记录](../../openspec/changes/archive/2026-12-29-vs-ontology-010-ttl-runtime/acceptance.md)。`SDM_SQL_LLM_FACTORY` 仅用于自托管扩展。
+
 <a id="cases"></a>
 
 ## 3　六个典型场景
@@ -179,7 +168,7 @@ flowchart TB
 #### MCP 调用路径
 
 ```text
-Agent
+外部 Agent
   └── describe_schema
       └── Data Layer / Schema API
           └── 已发布本体
@@ -222,7 +211,7 @@ Agent
 #### MCP 调用路径
 
 ```text
-Agent
+外部 Agent
   └── graph_traversal
       └── Context Manager / graphTraverse
           └── GraphTraverser
@@ -265,11 +254,11 @@ flowchart LR
 #### MCP 调用路径
 
 ```text
-Agent
+外部 Agent
   └── translate_sparql
       └── Context Manager / translate
           └── 读取 TBox，组装本体上下文
-              └── 生成 SPARQL，校验术语和语法
+              └── NLtoSPARQL 调用 COA 模型生成 SPARQL，校验术语和语法
                   └── 返回预览
 ```
 
@@ -337,7 +326,7 @@ WHERE {
 #### MCP 调用路径
 
 ```text
-Agent
+外部 Agent
   └── query（Tier 2 · ontop）
       └── Context Manager / OntopStrategy
           └── 结合本体生成并校验 SPARQL
@@ -365,11 +354,11 @@ Agent
 
 ```mermaid
 sequenceDiagram
-    participant A as Agent
+    participant A as 外部 Agent
     participant M as MCP
     participant C as Context Manager
     participant K as 本体索引与 TBox
-    participant L as 语言模型
+    participant L as COA 配置的生成模型
     participant O as Ontop
     participant D as Athena
     A->>M: query，固定 Tier 2 与 ontop
@@ -421,11 +410,11 @@ ORDER BY o.order_id
 #### MCP 调用路径
 
 ```text
-Agent
+外部 Agent
   └── query（Tier 2 · nl_to_sql）
       └── Context Manager / NLtoSQLStrategy
-          └── 从本体定位订单、客户和关联键
-              └── 生成 SQL，校验并检查权限
+          └── SQLGenerator.generate() 检索并组装表、列和关联键
+              └── COA 模型生成 SQL，策略交给 SQLFirewall 校验和授权
                   └── Athena 按区域汇总
 ```
 
@@ -446,17 +435,19 @@ Agent
 
 ```mermaid
 flowchart TB
-    A["query · nl_to_sql"] --> B["从本体索引召回相关类"]
+    A["外部 Agent 或脚本调用 query"] --> S["COA · NLtoSQLStrategy"]
+    S --> B["SQLGenerator.generate · 复用或生成向量，召回相关类"]
     B --> C["定位订单、客户、区域和金额字段"]
     T["本体中的外键关系"] -.->|按配置扩展| C
     C --> D["组装物理表、字段及业务描述"]
     M["自动路由中未覆盖全部条件的指标定义"] -.->|若有| D
-    D --> E["模型生成 SQL"]
+    D --> L["SQLGenerator._generate_sql · 组装提示词"]
+    L --> E["COA 模型客户端 converse · 返回候选 SQL"]
     E --> F["SQL 校验与访问控制"]
     F --> G["Athena 执行并返回分组结果"]
 ```
 
-这条路径直接生成 SQL。本体上下文有助于判断区域来自客户表、金额来自订单表，以及两表按哪个键连接。自动路由时，若已命中指标但仍有未满足的条件，部分路径还会将该指标定义交给 SQL 生成器。上面的固定 Tier 2 请求不要求先命中指标。
+[SQLGenerator](../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/sql_generator.py) 将表结构、字段含义和关联信息放入提示词，通过 `guard_content` 单独传递用户问题。模型返回的 SQL 经解析后交给策略校验，只有获准语句才能执行。本体上下文有助于判断区域来自客户表、金额来自订单表，以及两表按哪个键连接。自动路由时，若已命中指标但仍有未满足的条件，部分路径还会将该指标定义交给 SQL 生成器。上面的固定 Tier 2 请求不要求先命中指标。
 
 ```sql
 SELECT c.region, SUM(o.amount_cents) AS paid_amount_cents
@@ -489,10 +480,10 @@ GROUP BY c.region
 #### MCP 调用路径
 
 ```text
-Agent
+外部 Agent
   └── query（Tier 2 · nl_to_sparql）
       └── Context Manager / SparqlStrategy
-          └── 检索绑定图源的类，结合本体生成 SPARQL
+          └── NativeNLtoSPARQL 结合绑定图源的类调用 COA 模型生成 SPARQL
               └── SPARQL 防火墙
                   └── 在目标 RDF 实例图执行查询
 ```
@@ -548,6 +539,7 @@ v0.4.0 将理解问题的工作分散在路由、检索、上下文组装和各�
 |---|---|---|
 | 问题被当作固定指标，或未进入预期层级 | 意图、已匹配指标、额外条件、澄清与分层 | [Router](../../packages/context-manager/src/coa_serve/router/route.py) · [Orchestrator](../../packages/context-manager/src/coa_serve/orchestrator.py) |
 | 未召回供应商或产品 | 业务域、本体索引、概念候选以及后端过滤 | [Concepts](../../packages/context-manager/src/coa_serve/router/concepts.py) · [OpenSearch 客户端](../../packages/context-manager/src/coa_serve/clients/opensearch.py) |
+| SQL 选错字段或聚合粒度 | 对照召回类、传给模型的表列上下文、用户问题、候选 SQL 及防火墙决定 | [SQLGenerator](../../packages/context-manager/src/coa_serve/tier2/nl_to_sql/sql_generator.py) · [SQLFirewall](../../packages/context-manager/src/coa_serve/tier2/sql_firewall.py) |
 | 订单和供应商都存在，但缺少明细关系 | 已发布类、对象属性、定义域、值域和可用映射 | [TBox 上下文](../../packages/context-manager/src/coa_serve/tier2/ontop/tbox_context.py) · [关系查询](../../packages/context-manager/src/coa_serve/query_utils.py) |
 | 译文使用不存在的属性，或条件被遗漏 | 比较原问题与生成的谓词、常量和粒度。语法与术语合法仍需验证业务含义 | [SPARQL 翻译](../../packages/context-manager/src/coa_serve/tier2/ontop/nl_to_sparql.py) · [校验](../../packages/context-manager/src/coa_serve/tier2/ontop/sparql_validator.py) |
 | 得到了正确数字却无法说明使用了哪个引擎 | 核查策略顺序、候补逻辑、实际数据源及执行证据 | [StructuredQueryTier](../../packages/context-manager/src/coa_serve/tier2/strategy.py) · [查询路由说明](../../packages/context-manager/docs/query-routing.md) |

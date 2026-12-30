@@ -2,6 +2,12 @@
 
 An open-source semantic context layer for AWS that combines knowledge graphs, formal ontologies, and rule-based systems with modern AI — enabling agents to retrieve context, validate it against business logic, and determine correct actions.
 
+## 自托管部署环境
+
+从 [部署目录](deploy/README.md)选择 [Mac 本机](deploy/macos/README.md)、[企业内部 K8s](deploy/enterprise-k8s/README.md)或[政务云操作系统直接部署](deploy/government-cloud/README.md)。企业内部允许开源组件；政务云使用目录内云服务与软硬件栈，应用在操作系统上直接运行。
+
+企业 K8s 按 [SDM + RDFLib、SDM + Fuseki、Neo4j + Fuseki 三路线](docs/architecture/coa-enterprise-k8s-topologies.md)选择；各路线的实现和验收状态分别标明。
+
 ## Architecture
 
 The system follows a **Scan → Model → Serve** workflow:

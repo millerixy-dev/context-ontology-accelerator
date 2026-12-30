@@ -557,9 +557,9 @@ def main() -> None:
     args = parser.parse_args()
 
     if not args.password:
-        env_file = REPO_ROOT / "deploy/vs-onto-engine-local/.env"
+        env_file = REPO_ROOT / "deploy/macos/vs-onto-engine-local/.env"
         if not env_file.exists():
-            raise SystemExit("deploy/vs-onto-engine-local/.env missing; run vs-onto-engine-local.sh up first")
+            raise SystemExit("deploy/macos/vs-onto-engine-local/.env missing; run vs-onto-engine-local.sh up first")
         for line in env_file.read_text().splitlines():
             if line.startswith("COA_ONTO_LOCAL_TEST_PASSWORD="):
                 args.password = line.split("=", 1)[1].strip()
@@ -575,7 +575,7 @@ def main() -> None:
             for line in env_file.read_text().splitlines():
                 if line.startswith("COA_ONTO_LOCAL_TEST_PASSWORD="):
                     args.password = line.split("=", 1)[1].strip()
-            log("generated COA_ONTO_LOCAL_TEST_PASSWORD into deploy/vs-onto-engine-local/.env")
+            log("generated COA_ONTO_LOCAL_TEST_PASSWORD into deploy/macos/vs-onto-engine-local/.env")
 
     tables = ensure_tables()
     roles = seed_roles()

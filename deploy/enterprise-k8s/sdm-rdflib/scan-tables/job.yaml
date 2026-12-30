@@ -1,0 +1,31 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: coa-sdm-table-bootstrap
+spec:
+  activeDeadlineSeconds: 180
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: prepare
+          image: coa-sdm-ttl-engine:local
+          command: [python, /opt/coa/bootstrap/prepare_scan_tables.py]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          envFrom:
+            - configMapRef: { name: coa-sdm-ttl-common }
+            - configMapRef: { name: coa-sdm-scan-config }
+            - secretRef: { name: coa-sdm-table-admin }
+          volumeMounts:
+            - { name: prepare, mountPath: /opt/coa/bootstrap, readOnly: true }
+      volumes:
+        - name: prepare
+          configMap: { name: coa-sdm-table-bootstrap }

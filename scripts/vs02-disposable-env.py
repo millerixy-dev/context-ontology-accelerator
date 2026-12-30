@@ -48,7 +48,7 @@ from coa_ontology.local.lpg import GraphSchema, OntologyMapping, validate_mappin
 from neo4j import GraphDatabase, ManagedTransaction
 
 _ROOT = Path(__file__).resolve().parents[1]
-_DEPLOY_DIR = _ROOT / "deploy" / "vs01"
+_DEPLOY_DIR = _ROOT / "deploy" / "macos" / "vs01"
 _S2_DIR = _DEPLOY_DIR / "s2"
 _FUSEKI_CONF = _DEPLOY_DIR / "fuseki"
 _SHIRO_TEMPLATE = _FUSEKI_CONF / "shiro.ini"

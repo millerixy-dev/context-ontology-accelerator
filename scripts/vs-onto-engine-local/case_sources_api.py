@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Task 3.1/3.3 verification: route-group matrix for the sources API.
 
-Spawns ``deploy/vs-onto-engine-local/api_entry.py`` once per
+Spawns ``deploy/macos/vs-onto-engine-local/api_entry.py`` once per
 ``CONTROL_PLANE_ROUTES`` x ``SOURCES_ROUTES`` combination, each on its own
 loopback port with the same environment the start script exports (auth tables
 on ExtendDB, Keycloak JWKS, engine endpoint). One real Keycloak code+PKCE
@@ -77,7 +77,7 @@ from typing import Any
 import requests
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-ENTRY_SCRIPT = REPO_ROOT / "deploy" / "vs-onto-engine-local" / "api_entry.py"
+ENTRY_SCRIPT = REPO_ROOT / "deploy" / "macos" / "vs-onto-engine-local" / "api_entry.py"
 SCAN_WORKER_SCRIPT = REPO_ROOT / "scripts" / "vs-onto-engine-local.sh"
 EVIDENCE = Path.home() / ".coa-vs-onto-engine-local" / "evidence" / "sources-api-cases.jsonl"
 

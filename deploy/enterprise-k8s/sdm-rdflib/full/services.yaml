@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: coa-sdm-api
+spec:
+  # The API is the authorized bootstrap entry before SQL has a scan contract.
+  publishNotReadyAddresses: true
+  selector:
+    app: coa-sdm-ttl
+  ports:
+    - { name: http, port: 8337, targetPort: api }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coa-sdm-web
+spec:
+  selector:
+    app: coa-sdm-web
+  ports:
+    - { name: http, port: 8080, targetPort: http }

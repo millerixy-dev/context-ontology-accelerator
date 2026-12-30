@@ -1,6 +1,8 @@
 # 单实例 Jena Fuseki 上的本体发布
 
-**设计提案 · 待验证**　以一个 Fuseki JVM 承载两个独立持久化的 TDB2 数据集。以业务域的活动部署记录决定读取哪个数据集。首期接入本地控制台 VS-ONTOLOGY-01，沿用两个逻辑槽及其回环读地址。现有 VS01 和 VS-ONTOLOGY-01 各自使用双容器，分别见 [VS01 Compose](../../deploy/vs01/compose.yaml) 和 [本地控制台 Compose](../../deploy/vs-onto01/compose.yaml)。
+> **停止开发（2026-12-29）**　停止推进单 JVM、双 TDB2 数据集的 A/B 槽位发布方案。后续采用 [Model 与 Serve 统一原生发布](../vertical-slices/model-serve-native-release.md)，目标是一个 Fuseki、一个 TDB2 数据集，使用命名图隔离。此决定不下线现有双容器环境，也不取消统一发布的 VS-ONTOLOGY-006。下文仅保留历史设计。
+
+**原提案**　以一个 Fuseki JVM 承载两个独立持久化的 TDB2 数据集。以业务域的活动部署记录决定读取哪个数据集。首期接入本地控制台 VS-ONTOLOGY-01，沿用两个逻辑槽及其回环读地址。现有 VS01 和 VS-ONTOLOGY-01 各自使用双容器，分别见 [VS01 Compose](../../deploy/macos/vs01/compose.yaml) 和 [本地控制台 Compose](../../deploy/macos/vs-onto01/compose.yaml)。
 
 ## 原生 COA 如何替换一张本体图
 
@@ -20,7 +22,7 @@
 
 本地发布的切换单位是一份完整清单。假设 A 包含客户、销售、产品和供应商四张命名图，B 仅将销售图升级到 v2，仍要整体核验四张图及跨图引用。逐图 MOVE 会在提交之间暴露混合版本。即使一次写事务替换所有图，一次发现请求也可能发出多次独立 HTTP 读取，跨过切换时刻。固定请求读取的数据集，可以让旧请求在切换后继续读完 A。[生命周期规格](../../openspec/specs/ontology-lifecycle/spec.md) · [本地发布与部署规格](../../openspec/specs/local-ontology-release-management/spec.md) · [Jena 事务](https://jena.apache.org/documentation/txn/)
 
-对单张图，可以在一个 TDB2 数据集内移植暂存图和 MOVE，需要受限的 SPARQL Update 入口。[现有候选配置](../../deploy/vs01/fuseki/coa-deploy.ttl)使用 Graph Store 写接口。整版切换采用双数据集，继续使用该接口逐图装载，无需开放通用 Update。
+对单张图，可以在一个 TDB2 数据集内移植暂存图和 MOVE，需要受限的 SPARQL Update 入口。[现有候选配置](../../deploy/macos/vs01/fuseki/coa-deploy.ttl)使用 Graph Store 写接口。整版切换采用双数据集，继续使用该接口逐图装载，无需开放通用 Update。
 
 ### 部署图 · 本地控制台的单 JVM 目标
 
@@ -66,9 +68,9 @@ flowchart LR
     B --- DiskB
 ```
 
-图中将拟议的槽位适配层部署在本地 API 进程内。两个回环端口固定映射到各自数据集，哪个槽提供在线读取由活动部署记录决定。两套 TDB2 文件分别持久化，两个数据集随同一个 JVM 启停。当前 VS-ONTOLOGY-01 在相同回环端口运行两个 Fuseki 容器，各挂载自己的卷。图聚焦 RDF 发布与读取，身份、授权存储及 Neo4j 查询依赖见各自部署说明。[本地操作手册](authorization/related/ontology-management/vs-ontology-01-local-ops.md) · [VS02A 查询部署](../../deploy/vs02a/README.md)
+图中将拟议的槽位适配层部署在本地 API 进程内。两个回环端口固定映射到各自数据集，哪个槽提供在线读取由活动部署记录决定。两套 TDB2 文件分别持久化，两个数据集随同一个 JVM 启停。当前 VS-ONTOLOGY-01 在相同回环端口运行两个 Fuseki 容器，各挂载自己的卷。图聚焦 RDF 发布与读取，身份、授权存储及 Neo4j 查询依赖见各自部署说明。[本地操作手册](authorization/related/ontology-management/vs-ontology-01-local-ops.md) · [VS02A 查询部署](../../deploy/macos/vs02a/README.md)
 
-现有双容器采用 Fuseki / Jena **6.2.0** 和镜像内置 **Corretto 21.0.13.1**。单 JVM 提案以同一镜像为验证基线，需要验证两个独立的 `tdb2:location`、分槽写权限及封存期间的并发读取。[Fuseki 镜像基线](../../deploy/vs01/README.md) · [集群中间件版本与部署要求](../../deploy/k8s/README.md#中间件版本与部署要求)
+现有双容器采用 Fuseki / Jena **6.2.0** 和镜像内置 **Corretto 21.0.13.1**。单 JVM 提案以同一镜像为验证基线，需要验证两个独立的 `tdb2:location`、分槽写权限及封存期间的并发读取。[Fuseki 镜像基线](../../deploy/macos/vs01/README.md) · [集群中间件版本与部署要求](../../deploy/enterprise-k8s/reference/native-entrypoints/README.md#中间件版本与部署要求)
 
 ### 组件图 · 一个进程，两份隔离数据
 
@@ -107,7 +109,7 @@ flowchart TB
 
 代码定位见 [MCP 端点检查](../../packages/mcp-server/src/coa_mcp/local_discovery.py#L42)、[Tier 2 端点检查](../../packages/context-manager/src/coa_serve/tier2/cypher/online_check.py#L55)、[槽注册](../../packages/local-control-plane/src/coa_local_control_plane/ontology_slots.py#L157)、[本地装配](../../packages/local-control-plane/src/coa_local_control_plane/ontology_runtime.py#L185)和[部署顺序](../../packages/local-control-plane/src/coa_local_control_plane/ontology_deploy.py#L371)。
 
-首期保留 [VS01 CLI 和 3031/3032 端口](../../deploy/vs01/README.md)。这条路径的 [隔离检查](../../packages/ontology-engine/src/coa_ontology/local/deploy.py#L219)单独比较 `dataset`。将来接入时需传入不同的逻辑标识 `coa-a`、`coa-b`，读端点仍用 `/coa/query`。本地控制台只复用 `ReleaseDeployer` 的装载和核验方法，按槽键判断隔离。
+首期保留 [VS01 CLI 和 3031/3032 端口](../../deploy/macos/vs01/README.md)。这条路径的 [隔离检查](../../packages/ontology-engine/src/coa_ontology/local/deploy.py#L219)单独比较 `dataset`。将来接入时需传入不同的逻辑标识 `coa-a`、`coa-b`，读端点仍用 `/coa/query`。本地控制台只复用 `ReleaseDeployer` 的装载和核验方法，按槽键判断隔离。
 
 ### 类图 · 建议的扩展点
 

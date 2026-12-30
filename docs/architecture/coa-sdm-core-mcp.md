@@ -2,7 +2,7 @@
 
 **首版目标**　给 Agent 一个已获准的命名空间，用原生 `describe_schema` 查看“事项材料要求”的业务词表，再用 `query` 查材料明细和分类计数。首版只接通一个已发布的 SDM 模型，验收样例为 S00017H（`item_material_requirement`）。
 
-**状态**　待实施。本文衔接 [SDM Connector 设计](./coa-sdm-self-hosted-connector.md#vs-sdm-05)与[首版开发规划](#implementation-plan)，沿用 VS-SDM-01 至 05 和已有的 MCP 通用分派扩展。[完整 MCP 路线图](./coa-mcp-self-hosted.md)保留为后续参考。
+**状态**　首版机制已归档。下图按 [SDM-014](../../openspec/changes/vs-sdm-014-sdm-only-execution/design.md) 展示目标执行路径。S00017H 保留作历史示例，验证单独延期。[SDM-09](../../openspec/changes/archive/2026-12-29-vs-sdm-09-real-model-acceptance/design.md) 以 S00017G 为当前候选。本文衔接 [SDM Connector 设计](./coa-sdm-self-hosted-connector.md#vs-sdm-05)与[首版开发规划](#implementation-plan)，沿用 VS-SDM-01 至 05 和已有的 MCP 通用分派扩展。[完整 MCP 路线图](./coa-mcp-self-hosted.md)保留为后续参考。
 
 ## 1　Agent 怎么用
 
@@ -99,10 +99,10 @@ sequenceDiagram
     S->>O: 读取已核验的本体与映射
     S->>E: 生成 SQL 并通过 SQLFirewall
     E->>E: 核验单模型计划与授权列
-    E->>D: 分页读取获准行集
-    alt 全部页面完整且授权仍有效
-        D-->>E: 同一数据快照的获准行
-        E-->>S: DataFusion 明细或聚合
+    E->>D: 一次提交完整获准 SQL
+    alt 结果完整且授权仍有效
+        D-->>E: 最终结果与参与模型证据
+        E-->>S: 核验后的明细或聚合
         S-->>M: 查询结果
         M-->>A: 原生结果
     else 读取失败、版本漂移或撤权
@@ -115,7 +115,7 @@ sequenceDiagram
 | 边界 | 首版做法 |
 |---|---|
 | 原生复用 | 保留[工具定义](../../packages/mcp-server/src/coa_mcp/server.py)、参数校验、Cedar、[execute_query 与 QueryInvokeClient](../../packages/mcp-server/src/coa_mcp/tools/execution.py#L22)、查询预算、进度、审计及错误转换。沿用已有[本体发现](../../packages/mcp-server/src/coa_mcp/local_discovery.py) |
-| 通用扩展 | 按[通用分派设计](../../openspec/changes/vs-native-mcp-extension-compatibility/design.md)，在参数检查后、默认身份与客户端选择前，按受信来源、启用域和显式策略装配请求依赖。原生工具中不写 SDM 特判 |
+| 通用扩展 | 按[通用分派设计](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/design.md)，在参数检查后、默认身份与客户端选择前，按受信来源、启用域和显式策略装配请求依赖。原生工具中不写 SDM 特判 |
 | SDM 新增 | 由 [VS-SDM-05](../../openspec/changes/archive/2026-12-27-vs-sdm-05-tier2-mcp/design.md) 装配独立 SQL Serve 入口、就绪核验及原生 NLtoSQLStrategy，注入 [VS-SDM-04 执行器](./coa-sdm-self-hosted-connector.md#vs-sdm-04)。复用现有 MCP 进程，不新增工具或网关 |
 
 原生 [execute_query](../../packages/mcp-server/src/coa_mcp/tools/execution.py#L196) 仅在停用执行时发送 `options.execute=false`。客户端示例显式传 `true`，Serve 按原生默认语义理解省略值，拒绝关闭执行的 SDM 请求。保留现有 Cypher 专项入口与校验。
@@ -151,11 +151,11 @@ flowchart TD
 
 | OpenSpec 任务 | 直接前置 | 交付物 |
 |---|---|---|
-| [SDM-01 连接器登记](../../openspec/changes/vs-sdm-01-connector-registry/tasks.md) | 无 | 目标域的受信源绑定，区分元数据与查询凭据 |
-| [MCP 通用分派扩展](../../openspec/changes/vs-native-mcp-extension-compatibility/tasks.md) | 原生 MCP 首单接入已归档 | 用记录型 SQL 客户端验证第二个查询目标、身份与客户端隔离、启停回归，无需真实 SDM 服务 |
-| [SDM-02 模型发现](../../openspec/changes/vs-sdm-02-model-discovery/tasks.md) | 01 | 可追溯的模型版本、公开字段及粒度声明 |
-| [SDM-03 本体绑定](../../openspec/changes/vs-sdm-03-ontology-binding/tasks.md) | 02 | 经核验的材料行键、映射、发布版本及可发现的活动词表 |
-| [SDM-04 查询执行器](../../openspec/changes/vs-sdm-04-query-executor/tasks.md) | 02 | 单模型执行器及同权限明细、跨页计数基准 |
+| [SDM-01 连接器登记](../../openspec/changes/archive/2026-12-26-vs-sdm-01-connector-registry/tasks.md) | 无 | 目标域的受信源绑定，区分元数据与查询凭据 |
+| [MCP 通用分派扩展](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/tasks.md) | 原生 MCP 首单接入已归档 | 用记录型 SQL 客户端验证第二个查询目标、身份与客户端隔离、启停回归，无需真实 SDM 服务 |
+| [SDM-02 模型发现](../../openspec/changes/archive/2026-12-26-vs-sdm-02-model-discovery/tasks.md) | 01 | 可追溯的模型版本、公开字段及粒度声明 |
+| [SDM-03 本体绑定](../../openspec/changes/archive/2026-12-26-vs-sdm-03-ontology-binding/tasks.md) | 02 | 经核验的材料行键、映射、发布版本及可发现的活动词表 |
+| [SDM-04 查询执行器](../../openspec/changes/archive/2026-12-26-vs-sdm-04-query-executor/tasks.md) | 02 | 单模型执行器及同权限明细、跨页计数基准 |
 | [SDM-05 核心 MCP](../../openspec/changes/archive/2026-12-27-vs-sdm-05-tier2-mcp/tasks.md) | 03、04、通用分派扩展 | 注册真实 SQL 客户端，核对部署和查询就绪记录，经原生 `/mcp` 验收词表发现、材料明细和分类计数 |
 
 ## 4　首版交付判据

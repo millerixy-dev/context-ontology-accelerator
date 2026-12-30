@@ -1,0 +1,176 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: fuseki-model
+spec:
+  selector: { app: fuseki-model }
+  ports: [{ name: tcp, port: 3030, targetPort: 3030 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: fuseki-model
+spec:
+  serviceName: fuseki-model
+  replicas: 1
+  selector:
+    matchLabels: { app: fuseki-model }
+  template:
+    metadata:
+      labels: { app: fuseki-model, coa-layer: middleware }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { fsGroup: 1000 }
+      initContainers:
+        - name: install-shiro
+          image: &fuseki openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
+          command: [sh, -ec, "umask 077 && cp /auth/shiro.ini /fuseki/shiro.ini && chmod 600 /fuseki/shiro.ini"]
+          volumeMounts:
+            - { name: data, mountPath: /fuseki }
+            - { name: auth, mountPath: /auth, readOnly: true }
+      containers:
+        - name: fuseki
+          image: *fuseki
+          args: [/jena-fuseki/fuseki-server, "--config=/etc/coa/model.ttl"]
+          env:
+            - { name: FUSEKI_MANAGE_SHIRO, value: "false" }
+            - { name: FUSEKI_DATASETS, value: "" }
+            - { name: FUSEKI_UNION_DEFAULT_GRAPH, value: "false" }
+            - { name: OPENMETADATA_EXTENSION_ENABLED, value: "false" }
+            - { name: OPENMETADATA_REASONING_ENABLED, value: "false" }
+            - { name: FUSEKI_HEAP, value: 1g }
+          ports: [{ containerPort: 3030 }]
+          readinessProbe: { httpGet: { path: /$/ping, port: 3030 } }
+          resources: { requests: { cpu: 200m, memory: 512Mi } }
+          volumeMounts:
+            - { name: data, mountPath: /fuseki }
+            - { name: datasets, mountPath: /etc/coa, readOnly: true }
+      volumes:
+        - name: datasets
+          configMap: { name: coa-fuseki-datasets }
+        - name: auth
+          secret: { secretName: coa-fuseki-model }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 10Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fuseki-a
+spec:
+  selector: { app: fuseki-a }
+  ports: [{ name: tcp, port: 3030, targetPort: 3030 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: fuseki-a
+spec:
+  serviceName: fuseki-a
+  replicas: 1
+  selector:
+    matchLabels: { app: fuseki-a }
+  template:
+    metadata:
+      labels: { app: fuseki-a, coa-layer: middleware }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { fsGroup: 1000 }
+      initContainers:
+        - name: install-shiro
+          image: &fuseki openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
+          command: [sh, -ec, "umask 077 && cp /auth/shiro.ini /fuseki/shiro.ini && chmod 600 /fuseki/shiro.ini"]
+          volumeMounts:
+            - { name: data, mountPath: /fuseki }
+            - { name: auth, mountPath: /auth, readOnly: true }
+      containers:
+        - name: fuseki
+          image: *fuseki
+          args: [/jena-fuseki/fuseki-server, "--config=/etc/coa/online.ttl"]
+          env:
+            - { name: FUSEKI_MANAGE_SHIRO, value: "false" }
+            - { name: FUSEKI_DATASETS, value: "" }
+            - { name: FUSEKI_UNION_DEFAULT_GRAPH, value: "false" }
+            - { name: OPENMETADATA_EXTENSION_ENABLED, value: "false" }
+            - { name: OPENMETADATA_REASONING_ENABLED, value: "false" }
+            - { name: FUSEKI_HEAP, value: 1g }
+          ports: [{ containerPort: 3030 }]
+          readinessProbe: { httpGet: { path: /$/ping, port: 3030 } }
+          resources: { requests: { cpu: 200m, memory: 512Mi } }
+          volumeMounts:
+            - { name: data, mountPath: /fuseki }
+            - { name: datasets, mountPath: /etc/coa, readOnly: true }
+      volumes:
+        - name: datasets
+          configMap: { name: coa-fuseki-datasets }
+        - name: auth
+          secret: { secretName: coa-fuseki-s2 }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 10Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fuseki-b
+spec:
+  selector: { app: fuseki-b }
+  ports: [{ name: tcp, port: 3030, targetPort: 3030 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: fuseki-b
+spec:
+  serviceName: fuseki-b
+  replicas: 1
+  selector:
+    matchLabels: { app: fuseki-b }
+  template:
+    metadata:
+      labels: { app: fuseki-b, coa-layer: middleware }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { fsGroup: 1000 }
+      initContainers:
+        - name: install-shiro
+          image: &fuseki openmetadata/fuseki@sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2
+          command: [sh, -ec, "umask 077 && cp /auth/shiro.ini /fuseki/shiro.ini && chmod 600 /fuseki/shiro.ini"]
+          volumeMounts:
+            - { name: data, mountPath: /fuseki }
+            - { name: auth, mountPath: /auth, readOnly: true }
+      containers:
+        - name: fuseki
+          image: *fuseki
+          args: [/jena-fuseki/fuseki-server, "--config=/etc/coa/online.ttl"]
+          env:
+            - { name: FUSEKI_MANAGE_SHIRO, value: "false" }
+            - { name: FUSEKI_DATASETS, value: "" }
+            - { name: FUSEKI_UNION_DEFAULT_GRAPH, value: "false" }
+            - { name: OPENMETADATA_EXTENSION_ENABLED, value: "false" }
+            - { name: OPENMETADATA_REASONING_ENABLED, value: "false" }
+            - { name: FUSEKI_HEAP, value: 1g }
+          ports: [{ containerPort: 3030 }]
+          readinessProbe: { httpGet: { path: /$/ping, port: 3030 } }
+          resources: { requests: { cpu: 200m, memory: 512Mi } }
+          volumeMounts:
+            - { name: data, mountPath: /fuseki }
+            - { name: datasets, mountPath: /etc/coa, readOnly: true }
+      volumes:
+        - name: datasets
+          configMap: { name: coa-fuseki-datasets }
+        - name: auth
+          secret: { secretName: coa-fuseki-s2 }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 10Gi } }
