@@ -2,7 +2,7 @@
 
 ## Context
 
-**唯一开发目标是自托管 COA 0.4。** 当前 13 仍支持双路径，以下执行架构为 014 目标。01 至 08（含 04A）、11 至 13 和 MCP 通用分派均已归档，已完成的回环验证与真实数据验收分开记录。后续工作以本变更的依赖表和[已归档主规格](../../specs/)为准。[自托管设计](../../../docs/architecture/coa-sdm-self-hosted-connector.md)和[核心 MCP 设计](../../../docs/architecture/coa-sdm-core-mcp.md)分别说明目标架构与已有入口。
+**唯一开发目标是自托管 COA 0.4。** 014 已移除自托管计算，09 已完成单模型验收。01 至 08（含 04A）、11 至 13 和 MCP 通用分派均已归档，已完成的回环验证与真实数据验收分开记录。后续工作以本变更的依赖表和[已归档主规格](../../specs/)为准。[自托管设计](../../../docs/architecture/coa-sdm-self-hosted-connector.md)和[核心 MCP 设计](../../../docs/architecture/coa-sdm-core-mcp.md)分别说明目标架构与已有入口。
 
 **SDM 是数据源，一个已发布模型是一张只读 SQL 逻辑视图。** SDM 负责模型内部 PostgreSQL 方言、上游引擎差异及源端行列约束。COA 仅通过 SDM API 获取元数据与授权结果，复用原生目录、审核、归纳与 Tier 2。外层 SQL 统一交由 SDM 计算。
 
@@ -51,7 +51,7 @@ flowchart TB
 
 | GET 路径 | 历史观察 | 设计用途 |
 |---|---|---|
-| `/detail` | `item.asset` 含 SQL、版本、字段和 metadata。外层 `item.fields_source=stored`，`item.metrics` 有 M00006K，asset.metrics 为空 | 以已发布资产和外层指标分别建立定义与指标引用 |
+| `/detail` | `item.asset` 含 SQL、版本、字段和 metadata。外层 `item.fields_source=stored`，`item.metrics` 有 M00006K，asset.metrics 为空 | 以已发布资产建立模型定义，指标引用按下节独立发现 |
 | `/outputs?exposed_only=false` | 40 列全部 is_exposed，ordinal 0 至 39 | 生产采集用 exposed_only=true 并与定义中的公开子集核对 |
 | `/inputs` | inputs 为空，控制台内置排序、过滤和 limit，默认 200，最大 500 | 发布 API 分页规则以 api-protocol 为准 |
 | `/dag` | 数据源“广州政务服务” ingest_guangzhou，ID ds_2a525e0170ac。SQL 依赖 ods_item_raw | 仅供审计。DAG 节点包含 raw 等额外列，禁止并入公开列 |
@@ -59,7 +59,54 @@ flowchart TB
 | 运行状态 | schema_sync.failed，按编码请求 `/api/v1/semantic/item_material_requirement/query?page=1&page_size=1` 复测返回 502 / GW_SPICED_QUERY_FAILED | 仅保留当时的失败现象。当前认证和运行类型须独立复测 |
 | [`/api-protocol`](https://semantic-studio-api.bjdev2.xhszjs.cn/v1/console/views/S00017H/api-protocol) | published=true，published_version=3，40 个输出，query 示例 page_size=200 | 以 endpoint 和 outputs 为已发布服务契约。协议默认 page_size=100，上限 500，page 从 1 开始 |
 
-上述信息用于设计样例，不能据此判断当前线上版本或错误根因。[现有夹具](../../../deploy/sdm-connector/fixtures/s00017h_v3/outputs.json)的材料 ID 类型、部分字段名及 ordinal 与历史观察不同。07 分别保留兼容样本和去敏契约样本，09 对真实发布逐列核验。发现元数据不需要读取业务行。
+上述信息用于设计样例，不能据此判断当前线上版本或错误根因。[现有夹具](../../../deploy/shared/sdm-connector/fixtures/s00017h_v3/outputs.json)的材料 ID 类型、部分字段名及 ordinal 与历史观察不同。07 分别保留兼容样本和去敏契约样本，09 对真实发布逐列核验。发现元数据不需要读取业务行。
+
+### 当前优先级 · 单模型 Scan → Model → Serve
+
+Tier 1 暂缓。使用 S00017G 单独登记和扫描，关闭指标发现与联邦。按已审核的复合键 `id,item_key` 生成映射、发布并激活。调用原生 MCP `query` 时指定 `mode=standard`、`tierOverride=2`、`strategy=nl_to_sql`。明细、COUNT(*) 和 GROUP BY 都由同一 SQL Serve 交付，每条查询一次下推。结果恰好达到上限且不能证明完整时，本请求终止，原生纠错不得重复提交。撤回放行证据后新请求零提交。
+
+[单模型复测](../../../deploy/shared/sdm-connector/README.md#sdm-single-model) 使用同一套断言分别验证回环与真实 SDM。真实服务不可用时不会自动换用回环结果。
+
+### 单套服务身份与自动续期
+
+平台[第 50 号对外元数据文档](../../../../semantic-studio/docs/archive/接口文档/50-语义模型元数据对外API.md)与 ViewModelMetadataController 提供 /v1/views/{code} 只读发布态服务，允许 API Key 换取的 JWT。控制台仍拒绝该身份。前述扫描使用用户 Bearer 的说明仅适用于旧控制台模式。
+
+受信注册表配置 publishedModelCodes 将 viewId 映射为发布编码，metadataCredentialRef 与 queryCredentialRef 使用同一密钥引用，discoverMetrics 关闭。元数据客户端每次请求解析令牌，Scan 和 Serve 复核均访问发布态接口。查询配置 queryAuthMode=service_token，通过原 QueryCredentialProvider 协议增加 ServiceTokenProvider 实现。POST /v1/auth/token 的 accessKey 取 sk，缓存期限来自 expires_in，提前续期并响应密钥轮换。详情的扁平 ViewResponse 经适配复用模型身份校验。权限不因换票扩大。
+
+```mermaid
+sequenceDiagram
+    participant C as Scan 或 SQL Serve
+    participant T as ServiceTokenProvider
+    participant S as SDM
+    C->>T: resolve
+    T->>T: 读取密钥及检查缓存期限
+    opt 无缓存、即将到期或密钥轮换
+        T->>S: POST /v1/auth/token
+        S-->>T: Bearer 与 expires_in
+    end
+    T-->>C: Authorization
+    C->>S: 发布态元数据或 SQL 请求
+    S-->>C: 结果或权限拒绝
+```
+
+接口和缓存失败时拒绝，没有用户身份回退和业务重放。COA 的 Model 审核、归纳、激活及当前主体范围校验继续独立执行。部署见连接器 README。测试固定 SDM 服务，真实环境换票和授权还待可用环境核验。
+
+### SDM 查询凭据
+
+注册表保留 metadataCredentialRef 和 queryCredentialRef。元数据继续使用用户 Bearer。SQL Serve 的 `queryAuthMode=api_key` 可通过 `SDM_API_KEYS_FILE` 指向[独立密钥文件](../../../deploy/shared/sdm-connector/api-keys.example.json)。[凭据解析器](../../../deploy/shared/sdm-connector/sdm_connector/credentials.py)按查询引用每次读取，ak 保存 SDM 凭据 ID，sk 对应 API Key。现有查询提供方仅发送 `X-API-Key`。文件错误时禁止换用其他凭据。未配置文件的部署沿用环境变量。
+
+### 第 51 号接口对接 · 已发布指标
+
+依据 Semantic Studio《51-指标管理前端依赖接口》第 3、6 节（2026-12-29 实现基线），同一模型的度量列、挂载声明和独立发布的指标分别处理。第 51 号接口不改变已验证的模型 SQL 路径 `POST /v1/sql/query`。
+
+| 扩展点 | 对接方式 |
+|---|---|
+| Scan 注册表 | `discoverMetrics` 缺省关闭。开启后 [SdmApiClient](../../../deploy/shared/sdm-connector/sdm_connector/api_client.py) 用元数据凭据按每页 200 条读取 `GET /v1/console/metrics`，以 `definition_derived` 查询 ready 指标，限定到受信 view_id。无归属的条目跳过。目录分页只读取元数据 |
+| 模型映射 | 发现清单增加按编码排序的 `metricRefs`。指标引用参与清单摘要，变更需复审。保持原列、主外键和逻辑表，引用不授予访问权。详情按类别分发，口径直接按已发布编码查询 |
+| 受信调用方 | [SdmMetricClient](../../../deploy/shared/sdm-connector/sdm_connector/metric_client.py) 使用独立查询凭据，提交前与交付前通过回调核准完整路径和请求。基础与口径用 `/v1/metrics/query:aggregate` 和 `metrics` 数组，派生用 `/v1/metrics/query:derived` 和 `metric`。查看 SQL 追加 `:sql`，保留共享维度条件 |
+| SQL Serve | QueryExecutor 继续提交完整模型 SQL。指标客户端供已授权调用方显式调用，不增加 MCP 工具或 Tier 1 自动路由。失败不切换到模型 SQL |
+
+列表中的派生指标由服务端将 published 映射为 ready。列表可省略 lifecycle_status，显式非发布状态一律排除。指标详情中的 base_metric_code 与列表中的 parent_metric_code 按各自接口保留。基础查询的 time.to 为闭区间，派生为右开，连接器原样传递时间边界。部署见[连接器说明](../../../deploy/shared/sdm-connector/README.md#sdm-metrics)。
 
 ### 开发环境实测与生产边界
 
@@ -148,7 +195,7 @@ flowchart TB
 
 ### VS-SDM-014 单入口实施边界
 
-[vs-sdm-014-sdm-only-execution](../vs-sdm-014-sdm-only-execution/proposal.md) 负责移除自托管计算、配置迁移和离线回归。见[台账](../../../docs/vertical-slices/registry.md#vs-sdm-014)。09、10 负责真实单表和联合查询验收，总体 change 汇总证据。历史 11 至 13 的双路径记录仅作升级对照。
+[vs-sdm-014-sdm-only-execution](../archive/2026-12-28-vs-sdm-014-sdm-only-execution/proposal.md) 负责移除自托管计算、配置迁移和离线回归。见[台账](../../../docs/vertical-slices/registry.md#vs-sdm-014)。09、10 负责真实单表和联合查询验收，总体 change 汇总证据。历史 11 至 13 的双路径记录仅作升级对照。
 
 <a id="implementation-plan"></a>
 
@@ -191,7 +238,7 @@ flowchart TD
 | [SDM-08 · 授权范围与资格](../archive/2026-12-27-vs-sdm-08-authorization-scope/design.md) | 07 | 逐模型分别证明 SQL 运算和取行权限，核验策略及在途撤权 |
 | [SDM-12 · SQL 下推](../archive/2026-12-27-vs-sdm-12-sql-pushdown/design.md) | 07、08、11 | 注入下推实现，验证只读方言转换、一次提交和结果校验 |
 | [SDM-13 · 部署级后端配置](../archive/2026-12-27-vs-sdm-13-execution-routing/design.md) | 12 | 历史双路径配置与失败不换路，选择机制由 014 退役 |
-| [SDM-014 · 仅由 SDM 计算](../vs-sdm-014-sdm-only-execution/design.md) | 13 | 移除取行计算和隐式回退，升级配置、依赖与测试 |
+| [SDM-014 · 仅由 SDM 计算](../archive/2026-12-28-vs-sdm-014-sdm-only-execution/design.md) | 13 | 移除取行计算和隐式回退，升级配置、依赖与测试 |
 | [SDM-09 · 真实单模型闭环](../archive/2026-12-29-vs-sdm-09-real-model-acceptance/design.md) | 014 | 承接 05 任务 2.1，真实双工具、明细和远端分组计数对照 |
 | [SDM-10 · 联邦隔离与关联验收](../vs-sdm-10-federation-isolation/design.md) | 09 | 承接 06 延期项，验证真实获准 JOIN 与单模型隔离 |
 
@@ -216,20 +263,20 @@ flowchart TB
 
 ### SDM 单入口与升级
 
-[SDM-014 影响评审](../vs-sdm-014-sdm-only-execution/design.md) 保留原生 QueryExecutor 与连接器内的 ExecutionBackend 扩展点，仅由部署层注入 SdmPushdownEngine。按审核后的逻辑计划编译 PG 方言子集，复核源、表、字段、关系和运算。一次请求只向正式 SQL API 提交一个完整计划。缺计划、工厂、正式契约或权限时拒绝，服务异常、撤权或漂移时停止交付，无重放或补算。
+[SDM-014 影响评审](../archive/2026-12-28-vs-sdm-014-sdm-only-execution/design.md) 保留原生 QueryExecutor 与连接器内的 ExecutionBackend 扩展点，仅由部署层注入 SdmPushdownEngine。按审核后的逻辑计划编译 PG 方言子集，复核源、表、字段、关系和运算。一次请求只向正式 SQL API 提交一个完整计划。缺计划、工厂、正式契约或权限时拒绝，服务异常、撤权或漂移时停止交付，无重放或补算。
 
-按[部署迁移说明](../../../deploy/sdm-connector/README.md#sdm-only-migration)核准 sqlQueryPath。省略 executionBackend 或显式 sdm 均只使用 SDM。014 对旧 datafusion 配置拒绝启动，需重审后迁移。模型定义依据和业务读取范围分别核实。独立基准取数不能接入 Serve 执行链。
+按[部署迁移说明](../../../deploy/shared/sdm-connector/README.md#sdm-only-migration)核准 sqlQueryPath。省略 executionBackend 或显式 sdm 均只使用 SDM。014 对旧 datafusion 配置拒绝启动，需重审后迁移。模型定义依据和业务读取范围分别核实。独立基准取数不能接入 Serve 执行链。
 
 ### 自托管扩展边界
 
 | 入口 | 保留与复用 | 扩展方式 |
 |---|---|---|
-| EP1 登记 | 原生 Sources、COA 绑定检查、派生目录 | [注册表](../../../deploy/sdm-connector/sdm_connector/registry.py)解析受信逻辑 ARN，隔离管理兼容端点。元数据与查询凭据独立引用 |
-| EP2 Scan | MetadataConnector、发现处理器、资产写入器 | [无参分派实现](../../../deploy/sdm-connector/sdm_connector/local_connector.py#L199)在专用 worker 启动时注册，独立任务表，普通源不受影响 |
-| EP3 Model | 键编辑、目录审核、归纳、OWL 与 R2RML | [BindingWorkflow](../../../deploy/sdm-connector/sdm_connector/binding_workflow.py#L231)组合原生服务，04A 用发现摘要约束候选与部署 |
+| EP1 登记 | 原生 Sources、COA 绑定检查、派生目录 | [注册表](../../../deploy/shared/sdm-connector/sdm_connector/registry.py)解析受信逻辑 ARN，隔离管理兼容端点。元数据与查询凭据独立引用 |
+| EP2 Scan | MetadataConnector、发现处理器、资产写入器 | [无参分派实现](../../../deploy/shared/sdm-connector/sdm_connector/local_connector.py#L199)在专用 worker 启动时注册，独立任务表，普通源不受影响 |
+| EP3 Model | 键编辑、目录审核、归纳、OWL 与 R2RML | [BindingWorkflow](../../../deploy/shared/sdm-connector/sdm_connector/binding_workflow.py#L231)组合原生服务，04A 用发现摘要约束候选与部署 |
 | EP4 Serve | [QueryExecutor](../../../packages/context-manager/src/coa_serve/clients/base.py#L365)、QueryResult | 请求级 SdmQueryExecutor 复用 07 契约和 08 复核探针，014 仅注入 SDM 下推实现 |
 | EP5 入口 | [BackendSelector](../../../packages/mcp-server/src/coa_mcp/backend_dispatch.py#L111)、NLtoSQLStrategy、SQLFirewall | 在已有注册点装配独立 SQL Serve。09 在部署层核验真实放行证据，保留原有错误映射与两工具独立鉴权 |
-| EP6 联邦 | [PlanPolicy](../../../deploy/sdm-connector/sdm_connector/query_executor.py#L221)、ModelReadSpec、JoinValidator | 10 将伴随模型的就绪检查从全配置遍历改为按计划解析。单表与 JOIN 整体下推 SDM，无新策略枚举 |
+| EP6 联邦 | [PlanPolicy](../../../deploy/shared/sdm-connector/sdm_connector/query_executor.py#L221)、ModelReadSpec、JoinValidator | 10 将伴随模型的就绪检查从全配置遍历改为按计划解析。单表与 JOIN 整体下推 SDM，无新策略枚举 |
 
 ### UML 类图 · 现有实现与拟新增依赖
 
@@ -375,5 +422,5 @@ sequenceDiagram
 ## Migration Plan
 
 1. 复用已归档能力与测试。对缺少可信标识、范围或快照的旧记录执行隔离重扫和复审，验证撤销与不兼容版本回退。
-2. 完成 014 的旧配置迁移、干净安装和单入口回归。09 当前在受控域验证 S00017G 与两工具，保留去敏证据。S00017H 的专属验收独立延期。10 另行验收有批准关系的模型对。
+2. 完成 014 的旧配置迁移、干净安装和单入口回归。09 已在受控域验证 S00017G 与两工具，保留去敏证据。S00017H 的专属验收独立延期。10 另行验收有批准关系的模型对。
 3. 回退时先撤销受影响范围的放行和在途交付，再卸载相应装配。保留审核和部署记录，仅可恢复仍匹配且验证通过的 SDM 单入口版本。移除扩展后回归默认启动、其他源、已有图查询及授权。
