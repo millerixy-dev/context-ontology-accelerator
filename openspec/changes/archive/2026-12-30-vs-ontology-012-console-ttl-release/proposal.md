@@ -27,4 +27,4 @@
 ## Dependencies
 
 - 实施 [VS-ONTOLOGY-012](../../../../docs/vertical-slices/registry.md#vs-ontology-012)，见[独立规划](../../../../docs/vertical-slices/model-ttl-console-release.md#vs-ontology-012)。由 [sdm-ontology-delivery](../../sdm-ontology-delivery/proposal.md) 总体覆盖，沿用[交接契约](../../sdm-ontology-delivery/design.md)，无需等待伞 change 归档。
-- 前置 [010](../../../../docs/vertical-slices/registry.md#vs-ontology-010) 与 [011](../../../../docs/vertical-slices/registry.md#vs-ontology-011) 已归档。后续 [013](../../vs-ontology-013-multi-model-ttl-release/proposal.md) 扩展 Scan，[014](../../vs-ontology-014-sdm-model-induction/proposal.md) 复用生命周期发布多模型。
+- 前置 [010](../../../../docs/vertical-slices/registry.md#vs-ontology-010) 与 [011](../../../../docs/vertical-slices/registry.md#vs-ontology-011) 已归档。后续 [013](../2026-12-30-vs-ontology-013-multi-model-ttl-release/proposal.md) 扩展 Scan，[014](../../vs-ontology-014-sdm-model-induction/proposal.md) 复用生命周期发布多模型。
