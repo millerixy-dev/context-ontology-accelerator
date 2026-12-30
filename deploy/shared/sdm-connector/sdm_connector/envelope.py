@@ -28,7 +28,13 @@ plus the existing fixture documents):
   (anything else refuses — discovery is for published contracts); the
   ``endpoint`` block re-encodes into ``apiProtocol`` (``path`` → queryPath,
   ``page_size`` params → page ceilings) and ``pagination.style == "page"``
-  carries the canonical page-end semantics. The protocol page publishes NO
+  carries the canonical page-end semantics. ``protocol_meta.is_current`` is
+  the platform's own declaration that the served protocol snapshot matches
+  the model's current published revision (doc 35 §5): it maps to
+  ``protocolCurrent`` when present, because ``generated_legacy`` snapshots
+  pin ``published_version`` at their generation revision — the version
+  number is not comparable with the detail page's runtime revision. The
+  protocol page publishes NO
   checksum — :func:`assemble_identity` completes it from the detail page,
   whose ``asset.checksum`` is the only carrier.
 * detail: ``asset`` → identity keys, ``logicalTable`` ← ``asset.code``,
@@ -182,7 +188,9 @@ def _normalize_protocol(body: dict[str, Any]) -> dict[str, Any]:
         style = pagination.get("style") if isinstance(pagination, dict) else None
         raise EnvelopeRefusal(f"pagination style {style!r} carries no canonical page-end semantics")
     ceilings = _page_size_ceilings(pagination.get("params"))
-    return {
+    meta = body.get("protocol_meta")
+    current = meta.get("is_current") if isinstance(meta, dict) else None
+    document: dict[str, Any] = {
         "viewId": str(body["view_id"]),
         "code": model,
         "publishedVersion": _version_string(body.get("published_version")),
@@ -194,6 +202,9 @@ def _normalize_protocol(body: dict[str, Any]) -> dict[str, Any]:
             "pageEndSemantics": PAGE_END_SEMANTICS,
         },
     }
+    if isinstance(current, bool):
+        document["protocolCurrent"] = current
+    return document
 
 
 def _page_size_ceilings(params: object) -> tuple[int, int]:

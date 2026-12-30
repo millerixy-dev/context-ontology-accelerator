@@ -119,6 +119,7 @@ def test_protocol_page_maps_live_identity_and_declaration() -> None:
     assert body["viewId"] == "S00017H"
     assert body["code"] == "item_material_requirement"
     assert body["publishedVersion"] == "v3"
+    assert body["protocolCurrent"] is True
     assert body["status"] == "PUBLISHED"
     assert body["apiProtocol"] == {
         "queryPath": "/api/v1/semantic/item_material_requirement/query",
@@ -164,6 +165,15 @@ def test_outputs_page_maps_the_contract_time_and_id_roles() -> None:
     normalized = _normalize("outputs", body)
     assert normalized["fields"][0]["role"] == "attribute"
     assert normalized["fields"][1]["role"] == "attribute"
+
+
+def test_protocol_page_maps_the_currentness_declaration() -> None:
+    stale = copy.deepcopy(_live("S00017H", "api_protocol"))
+    stale["item"]["protocol_meta"]["is_current"] = False
+    assert _normalize("api-protocol", stale)["protocolCurrent"] is False
+    bare = copy.deepcopy(_live("S00017H", "api_protocol"))
+    del bare["item"]["protocol_meta"]
+    assert "protocolCurrent" not in _normalize("api-protocol", bare)
 
 
 def test_inputs_page_keeps_entries_and_builtins() -> None:
@@ -411,6 +421,9 @@ def test_live_version_bump_between_pages_still_refuses_as_mixed_versions(tmp_pat
     server = FixtureServer()
     try:
         _serve_live(server, "S00017H", version=3)
+        bare_protocol = copy.deepcopy(_live("S00017H", "api_protocol"))
+        del bare_protocol["item"]["protocol_meta"]
+        server.serve("api-protocol", bare_protocol, view_id=CODE)
         server.serve(
             "detail",
             {
@@ -431,6 +444,59 @@ def test_live_version_bump_between_pages_still_refuses_as_mixed_versions(tmp_pat
     finally:
         server.close()
     assert "mixed-version" in str(refused.value) or "do not agree" in str(refused.value)
+
+
+def test_declared_current_protocol_adopts_the_detail_runtime_revision(tmp_path: Path) -> None:
+    """The platform's own is_current declaration is the version authority.
+
+    ``generated_legacy`` protocol snapshots pin ``published_version`` at their
+    generation revision while staying current (doc 35 §5, observed live on the
+    政务办事域 models) — the version gate trusts the declaration and the
+    manifest records the detail page's runtime revision.
+    """
+    server = FixtureServer()
+    try:
+        _serve_live(server, "S00017H", version=3)
+        server.serve(
+            "detail",
+            {
+                **_live("S00017H", "detail"),
+                "item": {
+                    **_live("S00017H", "detail")["item"],
+                    "asset": {**_live("S00017H", "detail")["item"]["asset"], "version": 13},
+                },
+            },
+            view_id=CODE,
+        )
+        manifest = VersionManifest(tmp_path / "manifest.json")
+        client = SdmApiClient(server.endpoint, bearer="test-bearer")
+        metadata = SdmMetadataConnector(client, manifest, database=DATABASE).discover_models(
+            model_codes=[CODE], namespace_id=NS, source_id=SRC, table_filter="", table_exclude_filter=""
+        )
+    finally:
+        server.close()
+    (table,) = metadata.tables
+    entry = manifest.entry(NS, SRC, table.name)
+    assert entry is not None and entry["publishedVersion"] == "v13"
+
+
+def test_declared_stale_protocol_refuses_discovery(tmp_path: Path) -> None:
+    server = FixtureServer()
+    try:
+        _serve_live(server, "S00017H", version=3)
+        stale_protocol = copy.deepcopy(_live("S00017H", "api_protocol"))
+        stale_protocol["item"]["protocol_meta"]["is_current"] = False
+        server.serve("api-protocol", stale_protocol, view_id=CODE)
+        manifest = VersionManifest(tmp_path / "manifest.json")
+        client = SdmApiClient(server.endpoint, bearer="test-bearer")
+        with pytest.raises(SdmContractError) as refused:
+            SdmMetadataConnector(client, manifest, database=DATABASE).discover_models(
+                model_codes=[CODE], namespace_id=NS, source_id=SRC, table_filter="", table_exclude_filter=""
+            )
+    finally:
+        server.close()
+    assert "stale protocol snapshot" in str(refused.value)
+    assert VersionManifest(tmp_path / "manifest.json").entry(NS, SRC, CODE) is None
 
 
 def test_only_metadata_endpoints_are_called_over_live_envelope(live_server: Any, tmp_path: Path) -> None:

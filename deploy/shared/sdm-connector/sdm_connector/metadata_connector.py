@@ -502,11 +502,19 @@ def _require(payload: dict[str, Any], key: str, stage: str, code: str) -> Any:
 def _verify_identity(code: str, protocol: dict[str, Any], detail: dict[str, Any]) -> None:
     """The two identity-bearing documents must describe the same published contract.
 
-    View id, code, published version and checksum are compared across
-    ``api-protocol`` and ``detail``: any disagreement is a mixed-version
-    conflict and refuses the model rather than scanning one half of it.
+    View id, code and checksum are compared across ``api-protocol`` and
+    ``detail``. The version comparison follows the platform's own currentness
+    declaration (doc 35 §5): a protocol page carrying ``protocolCurrent``
+    (from ``protocol_meta.is_current``) is authoritative — a ``true`` value
+    adopts the detail page's runtime revision as the model version, because
+    ``generated_legacy`` snapshots pin ``published_version`` at their
+    generation revision; ``false`` refuses the stale snapshot outright. A
+    protocol page without the declaration (canonical fixtures, legacy
+    deployments) keeps the strict version equality: any disagreement is a
+    mixed-version conflict and refuses the model rather than scanning one
+    half of it.
     """
-    for key in ("viewId", "code", "publishedVersion", "checksum"):
+    for key in ("viewId", "code", "checksum"):
         left = _require(protocol, key, "api-protocol", code)
         right = _require(detail, key, "detail", code)
         if str(left) != str(right):
@@ -515,6 +523,24 @@ def _verify_identity(code: str, protocol: dict[str, Any], detail: dict[str, Any]
                 f"model {code}: {key} disagrees between api-protocol ({left!r}) and detail ({right!r}); "
                 "refusing a mixed-version scan",
             )
+    current = protocol.get("protocolCurrent")
+    if current is None:
+        left = _require(protocol, "publishedVersion", "api-protocol", code)
+        right = _require(detail, "publishedVersion", "detail", code)
+        if str(left) != str(right):
+            raise SdmContractError(
+                "identity",
+                f"model {code}: publishedVersion disagrees between api-protocol ({left!r}) and detail "
+                f"({right!r}); refusing a mixed-version scan",
+            )
+    elif current is not True:
+        raise SdmContractError(
+            "identity",
+            f"model {code}: the platform serves a stale protocol snapshot (protocolCurrent=false); "
+            "the model must be republished to regenerate its protocol",
+        )
+    else:
+        protocol["publishedVersion"] = str(_require(detail, "publishedVersion", "detail", code))
     if str(protocol["viewId"]) != code:
         raise SdmContractError(
             "identity",
