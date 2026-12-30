@@ -460,7 +460,7 @@ fi
 # customConnectorConfiguration; per-source operations on rows stored as
 # CUSTOM_CONNECTOR) to the dedicated SDM entry and leaves every other source
 # on the native path. The wrapper imports the SDM connector package, so the
-# entry PYTHONPATH gains deploy/sdm-connector; SDM_DISPATCH_ENTRY names that
+# entry PYTHONPATH gains deploy/shared/sdm-connector; SDM_DISPATCH_ENTRY names that
 # entry's base URL (the sdm-entry command's 8345 listener). With the entry
 # unreachable the wrapper answers 502 — it never falls back to the native
 # handler, whose generic scan-job table would strand SDM jobs.
@@ -469,7 +469,7 @@ if [ "${VS_ONTO_ENGINE_SDM_DISPATCH:-0}" = "1" ]; then
   SDM_DISPATCH_ENV=(
     SDM_DISPATCH=1
     SDM_DISPATCH_ENTRY="$SDM_DISPATCH_ENTRY_URL"
-    PYTHONPATH="$DEPLOY_DIR/os_compat:$REPO_ROOT/deploy/sdm-connector"
+    PYTHONPATH="$DEPLOY_DIR/os_compat:$REPO_ROOT/deploy/shared/sdm-connector"
   )
 else
   SDM_DISPATCH_ENV=()
@@ -512,7 +512,7 @@ fi
 # release root and its readers resolve the ACTIVE row per request
 # (COA_TTL_RELEASE_ROOT, the same DYNAMODB_TABLE as the engine). The builder
 # imports the SDM connector package, so the entry PYTHONPATH gains
-# deploy/sdm-connector; SDM_BINDING_MANIFEST must point at the namespace's
+# deploy/shared/sdm-connector; SDM_BINDING_MANIFEST must point at the namespace's
 # reviewed binding manifest, produced by the SDM acceptance flow. The reader
 # verify URLs name the loopback sql_serve and MCP deploy-verify endpoints.
 TTL_READER_VERIFY_URLS="${VS_ONTO_ENGINE_TTL_READERS:-http://127.0.0.1:18892,http://127.0.0.1:8000}"
@@ -525,7 +525,7 @@ if [ "${VS_ONTO_ENGINE_TTL_DEPLOY:-0}" = "1" ]; then
     COA_TTL_MANIFEST_BUILDER=sdm_connector.ttl_release_builder:build_engine_release
     COA_TTL_READER_VERIFY_URLS="$TTL_READER_VERIFY_URLS"
     SDM_BINDING_MANIFEST="$TTL_BINDING_MANIFEST"
-    PYTHONPATH="$DEPLOY_DIR/os_compat:$REPO_ROOT/deploy/sdm-connector"
+    PYTHONPATH="$DEPLOY_DIR/os_compat:$REPO_ROOT/deploy/shared/sdm-connector"
   )
 else
   TTL_DEPLOY_ENV=()
@@ -804,7 +804,14 @@ cmd_sdm_entry() {
   # named by SDM_ENV. Requires: compose up (ExtendDB), datazone, secrets,
   # Keycloak, the engine, and the trusted registry file.
   [ -f "$SDM_REGISTRY_FILE" ] || fail "trusted registry missing: $SDM_REGISTRY_FILE"
+  [ -f "$SDM_CREDENTIALS_FILE" ] || fail "SDM credentials file missing: $SDM_CREDENTIALS_FILE"
+  # 013 域验证在创建/更新时做真实读，需要元数据凭据；与 worker 同源装配。
+  SDM_CREDENTIAL_SDM_METADATA="$(sed -n 's/^SDM_METADATA_BEARER=//p' "$SDM_CREDENTIALS_FILE" | tr -d '"' | sed 's/^Bearer //')" \
+  SDM_CREDENTIAL_SDM_QUERY="$(sed -n 's/^SDM_QUERY_BEARER=//p' "$SDM_CREDENTIALS_FILE" | tr -d '"' | sed 's/^Bearer //')" \
+  SCAN_QUEUE_URL="http://127.0.0.1:$SQS_PORT/000000000000/vs-onto-engine-local-scan" \
+  AWS_ENDPOINT_URL_SQS="http://127.0.0.1:$SQS_PORT" \
   env "${EXTENDDB_ENV[@]}" \
+  "${BULK_REVIEW_ENV[@]}" \
   "${SECRETS_ENV[@]}" \
   "${SDM_ENV[@]}" \
   JWKS_ISSUER="http://127.0.0.1:8081/realms/coa-local-test" \
@@ -821,8 +828,8 @@ cmd_sdm_entry() {
   ALLOWED_ORIGIN="${VS_ONTO_ENGINE_ORIGIN:-http://127.0.0.1:5173}" \
   SDM_MANAGEMENT_PORT="$SDM_MANAGEMENT_PORT" \
   LOG_LEVEL=INFO \
-  PYTHONPATH="$DEPLOY_DIR/os_compat:$REPO_ROOT/deploy/sdm-connector" \
-  uv run python "$REPO_ROOT/deploy/sdm-connector/sdm_connector/entry.py"
+  PYTHONPATH="$DEPLOY_DIR/os_compat:$REPO_ROOT/deploy/shared/sdm-connector" \
+  uv run python "$REPO_ROOT/deploy/shared/sdm-connector/sdm_connector/entry.py"
 }
 
 cmd_sdm_worker() {
@@ -835,13 +842,13 @@ cmd_sdm_worker() {
   # read at scan time.
   [ -f "$SDM_REGISTRY_FILE" ] || fail "trusted registry missing: $SDM_REGISTRY_FILE"
   [ -f "$SDM_CREDENTIALS_FILE" ] || fail "SDM credentials file missing: $SDM_CREDENTIALS_FILE"
-  SDM_CREDENTIAL_SDM_METADATA="$(sed -n 's/^SDM_METADATA_BEARER=//p' "$SDM_CREDENTIALS_FILE" | tr -d '"')" \
-  SDM_CREDENTIAL_SDM_QUERY="$(sed -n 's/^SDM_QUERY_BEARER=//p' "$SDM_CREDENTIALS_FILE" | tr -d '"')" \
+  SDM_CREDENTIAL_SDM_METADATA="$(sed -n 's/^SDM_METADATA_BEARER=//p' "$SDM_CREDENTIALS_FILE" | tr -d '"' | sed 's/^Bearer //')" \
+  SDM_CREDENTIAL_SDM_QUERY="$(sed -n 's/^SDM_QUERY_BEARER=//p' "$SDM_CREDENTIALS_FILE" | tr -d '"' | sed 's/^Bearer //')" \
   env "${EXTENDDB_ENV[@]}" \
   "${SDM_ENV[@]}" \
   LOG_LEVEL=INFO \
-  PYTHONPATH="$DEPLOY_DIR/os_compat:$REPO_ROOT/deploy/sdm-connector" \
-  uv run --with "pg8000>=1.31.5" --with "scramp<1.5" python "$REPO_ROOT/deploy/sdm-connector/sdm_connector/worker_entry.py"
+  PYTHONPATH="$DEPLOY_DIR/os_compat:$REPO_ROOT/deploy/shared/sdm-connector" \
+  uv run --with "pg8000>=1.31.5" --with "scramp<1.5" python "$REPO_ROOT/deploy/shared/sdm-connector/sdm_connector/worker_entry.py"
 }
 
 cmd_sqs() {
@@ -863,10 +870,11 @@ cmd_bulk_review_worker() {
   "${DATAZONE_ENV[@]}" \
   REVIEW_QUEUE_URL="$BULK_REVIEW_QUEUE_URL" \
   AWS_ENDPOINT_URL_SQS="$BULK_REVIEW_SQS_ENDPOINT" \
+  AWS_ENDPOINT_URL_S3="http://127.0.0.1:$S3_PORT" \
   BUCKET_NAME="$S3_BUCKET" \
   RESOURCE_PREFIX="${VS_ONTO_ENGINE_RESOURCE_PREFIX:-vs-onto-engine-local-}" \
   SOURCES_TABLE=vs-onto-engine-local-sources \
-  SOURCE_SCAN_JOBS_TABLE=vs-onto-engine-local-source-scan-jobs \
+  SOURCE_SCAN_JOBS_TABLE="${VS_ONTO_ENGINE_SOURCE_SCAN_JOBS_TABLE:-vs-onto-engine-local-source-scan-jobs}" \
   NAMESPACES_TABLE=vs-onto-engine-local-namespaces \
   SMUS_DOMAIN_ID="${VS_ONTO_ENGINE_DATAZONE_DOMAIN:-coa-local-domain}" \
   LOG_LEVEL=INFO \
