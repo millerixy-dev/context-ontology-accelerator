@@ -20,7 +20,11 @@ closed-loop Serve delivery (task 2.2), the aggregation comparisons (3.2/4.1)
 and the boundary/auth refusals (4.2) run against the real service in
 ``TestRealServeDelivery`` / ``TestRealSqlApiContract``.
 
-Run:  uv run pytest scripts/vs-sdm-09-real-acceptance.py -v -p no:cacheprovider
+Use the G-only entry points from the repository root:
+    .venv/bin/python -m pytest scripts/vs-sdm-09-real-acceptance.py::TestSingleModelReplay
+    .venv/bin/python -m pytest scripts/vs-sdm-09-real-acceptance.py::TestRealServeDelivery
+Only the second command reads the live SDM. Both pin the SQL writer and test identity.
+Running the whole historic suite also touches H.
 (with valid credentials in ~/.config/coa/regression/sdm/credentials.env; every
 evidence file it writes stays desensitized)
 """
@@ -67,7 +71,7 @@ pytestmark = pytest.mark.unit
 
 EVIDENCE_DIR = Path("/tmp/sdm-accept/evidence")
 CREDENTIALS = Path.home() / ".config/coa/regression/sdm/credentials.env"
-FIXTURE_DIR = REPO / "deploy/sdm-connector/fixtures/s00017h_v3"
+FIXTURE_DIR = REPO / "deploy/shared/sdm-connector/fixtures/s00017h_v3"
 
 NS = "55555555-5555-4555-8555-555555555555"
 SRC = "sdm-real-gz"
@@ -453,21 +457,30 @@ class TestRealMetadataContract:
 
 
 def _build_real_stack(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source_id: str, *, native_enrichment: bool = False
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source_id: str,
+    *,
+    native_enrichment: bool = False,
+    single_model: bool = False,
+    service_identity: bool = False,
 ) -> Any:
     """Moto backing stores plus the REAL SDM service over the real adapter."""
     import boto3
     from moto import mock_aws
 
     endpoint, bearer = load_credentials()
-    token = bearer.split(" ", 1)[1] if bearer.startswith("Bearer ") else bearer
+    token = bearer.removeprefix("Bearer ")
     monkeypatch.delenv("AWS_ENDPOINT_URL_DYNAMODB", raising=False)
     monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
     monkeypatch.delenv("PROJECT_ACCESS_ROLE_ARN", raising=False)
     monkeypatch.setenv("ALLOWED_ORIGIN", "http://127.0.0.1:3000")
     monkeypatch.setenv("SDM_VERSION_MANIFEST", str(tmp_path / "manifest.json"))
     monkeypatch.setenv("SDM_CREDENTIAL_SDM_METADATA", token)
-    monkeypatch.setenv("SDM_CREDENTIAL_SDM_QUERY", token)
+    if single_model and not service_identity:
+        query_endpoint, query_bearer = load_query_credentials()
+        assert endpoint.rstrip("/") == query_endpoint.rstrip("/")
+        monkeypatch.setenv("SDM_CREDENTIAL_SDM_QUERY", query_bearer.removeprefix("Bearer "))
 
     registry_path = tmp_path / "sdm-registry.json"
     registry_path.write_text(
@@ -480,10 +493,11 @@ def _build_real_stack(
                         "endpoint": endpoint,
                         "database": DATABASE,
                         "namespaces": [NS],
-                        "metadataCredentialRef": "sdm-metadata",
+                        "metadataCredentialRef": "sdm-query" if service_identity else "sdm-metadata",
                         "queryCredentialRef": "sdm-query",
-                        "models": list(MODELS),
-                        "tables": list(TABLES),
+                        **({"publishedModelCodes": {G_VIEW: G_CODE}} if service_identity else {}),
+                        "models": [G_VIEW] if single_model else list(MODELS),
+                        "tables": [G_CODE] if single_model else list(TABLES),
                     }
                 }
             }
@@ -597,6 +611,8 @@ def _build_real_stack(
             fake=fake,
             worker=worker,
             sources_handler=harness.native_sources_modules()[0],
+            single_model=single_model,
+            service_identity=service_identity,
             registry_path=registry_path,
             endpoint=endpoint,
             bearer=bearer,
@@ -667,7 +683,7 @@ def _publish_real_binding_chain(stack: Any, tmp_path: Path) -> SimpleNamespace:
     job = stack.resource.Table("vs-sdm09-scan-jobs").get_item(
         Key={"PK": f"SRC#{BINDING_SRC}", "SK": "SCANJOB#real-01"}
     )["Item"]
-    assert job["status"] == "COMPLETED", job
+    assert job["status"] == "COMPLETED", job.get("errorMessage", job.get("error", "scan failed"))
 
     manifest_path = os.environ["SDM_VERSION_MANIFEST"]
     manifest = VersionManifest(manifest_path)
@@ -692,11 +708,12 @@ def _publish_real_binding_chain(stack: Any, tmp_path: Path) -> SimpleNamespace:
     workflow = BindingWorkflow(NativeSources(stack.sources_handler.handler))
     workflow.stage_composite_key(namespace_id=NS, source_id=BINDING_SRC, table_id=G_TABLE_ID, evidence=evidence)
     _approve_table(stack, BINDING_SRC, G_TABLE_ID)
-    _approve_table(stack, BINDING_SRC, H_TABLE_ID)
+    if not stack.single_model:
+        _approve_table(stack, BINDING_SRC, H_TABLE_ID)
     source = stack.resource.Table(SOURCES_TABLE_NAME).get_item(Key={"PK": f"NS#{NS}", "SK": f"SRC#{BINDING_SRC}"})[
         "Item"
     ]
-    assert source["tablesApproved"] == 2
+    assert source["tablesApproved"] == (1 if stack.single_model else 2)
 
     domain = harness.AcceptanceDomain(tmp_path / "acceptance")
     domain.seed_active_release("baseline", SEED_TURTLE)
@@ -901,250 +918,409 @@ def _normalized_multiset(rows: list[dict[str, Any]]) -> list[str]:
     return sorted(json.dumps(row, sort_keys=True, default=str) for row in rows)
 
 
+@pytest.fixture()
+def single_model_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Exercise G without scanning, approving or querying the deferred H model."""
+    yield from _build_real_stack(tmp_path, monkeypatch, BINDING_SRC, native_enrichment=True, single_model=True)
+
+
+class TestSingleModelReplay:
+    """Offline G-only HTTP contract. No external credentials or real release evidence."""
+
+    @pytest.mark.parametrize("service_identity", [False, True])
+    async def test_scan_model_serve(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, service_identity: bool
+    ) -> None:
+        from vs_sdm_04_harness import sql_envelope
+        from vs_sdm_07_harness import ContractRecordingServer
+
+        server = ContractRecordingServer()
+        try:
+            origin = server.endpoint
+            fixture = REPO / "deploy/shared/sdm-connector/fixtures/s00017g_live_envelope"
+            prefix = f"/v1/console/views/{G_VIEW}"
+            for stage in ("api-protocol", "detail", "outputs", "inputs", "relations"):
+                file = fixture / (stage.replace("-", "_") + ".json")
+                server.routes[f"{prefix}/{stage}"] = (200, json.loads(file.read_text(encoding="utf-8")))
+            if service_identity:
+                secret_file = tmp_path / "keys.json"
+                secret_file.write_text(json.dumps({"sdm-query": {"ak": "apk_test", "sk": "sk_test"}}))
+                monkeypatch.setenv("SDM_API_KEYS_FILE", str(secret_file))
+
+                def exchange(body):
+                    assert body == {"accessKey": "sk_test"}
+                    return 200, {
+                        "code": 200,
+                        "data": {"token": "fixture-service", "token_type": "Bearer", "expires_in": 7200},
+                    }
+
+                server.attach_sql_service(exchange, path="/v1/auth/token")
+                for suffix in ("api-protocol", "detail", "outputs", "inputs", "relations"):
+                    status, payload = server.routes[f"{prefix}/{suffix}"]
+                    if suffix == "detail":
+                        payload = {"item": payload["item"]["asset"]}
+                    server.routes[f"/v1/views/{G_CODE}" + ("/" + suffix if suffix != "detail" else "")] = (
+                        status,
+                        payload,
+                    )
+            columns = tuple(field["name"] for field in server.routes[f"{prefix}/outputs"][1]["items"])
+            rows = [
+                dict(zip(columns, values, strict=True))
+                for values in (
+                    (1, "a", "A", "D", "short", None, 0),
+                    (1, "b", "A", "D", "short", None, 0),
+                    (2, "c", "B", "E", "long", 2.0, 1),
+                )
+            ]
+            server.attach_sql_service(lambda body: (200, sql_envelope(columns, rows)), path=f"{prefix}/execute")
+
+            def respond(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+                sql = body["sql"].lower().replace('"', "")
+                if "from item_impl_detail" not in sql:
+                    return 400, {}
+                if "group by legal_period" in sql:
+                    return 200, sql_envelope(
+                        ("legal_period", "row_total"),
+                        [{"legal_period": "short", "row_total": 2}, {"legal_period": "long", "row_total": 1}],
+                    )
+                if "count(*)" in sql:
+                    return 200, sql_envelope(("row_total",), [{"row_total": 3}])
+                if "limit 1" in sql:
+                    return 200, sql_envelope(("id",), [{"id": 1}])
+                return 200, sql_envelope(columns, rows[::-1])
+
+            server.attach_sql_service(respond, path="/v1/sql/query")
+            module = sys.modules[__name__]
+            monkeypatch.setattr(module, "load_credentials", lambda: (origin, "Bearer fixture-meta"))
+            monkeypatch.setattr(module, "load_query_credentials", lambda: (origin, "Bearer fixture-query"))
+            monkeypatch.setattr(module, "write_evidence", lambda *args: None)
+            if service_identity:
+                # Independent fixture baseline; the connector only uses published metadata and SQL.
+                monkeypatch.setattr(module, "fetch_real_rows", lambda view: (rows, {"complete": True}))
+                monkeypatch.setattr(module, "fetch_raw", lambda view, stage: server.routes[f"{prefix}/{stage}"][1])
+            stack_scope = _build_real_stack(
+                tmp_path,
+                monkeypatch,
+                BINDING_SRC,
+                native_enrichment=True,
+                single_model=True,
+                service_identity=service_identity,
+            )
+            try:
+                await _exercise_single_model(next(stack_scope), tmp_path, monkeypatch)
+            finally:
+                stack_scope.close()
+            calls = server.served_paths()
+            assert all(H_VIEW not in req["path"] and "metrics" not in req["path"] for req in calls)
+            if service_identity:
+                assert all(
+                    req["path"] == "/v1/auth/token" or req["authorization"] == "Bearer fixture-service" for req in calls
+                )
+                assert not any("/console/" in req["path"] for req in calls)
+            else:
+                assert all(
+                    req["authorization"] == ("Bearer fixture-query" if "body" in req else "Bearer fixture-meta")
+                    for req in calls
+                )
+            assert len(server.business_requests("/v1/sql/query")) == 4
+        finally:
+            server.close()
+
+
 class TestRealServeDelivery:
     """任务 2.2 剩余 + 3.2/4.2 — the closed-loop real Serve delivery."""
 
     async def test_the_closed_loop_serve_delivers_the_real_model_and_refuses_the_unprovable_boundary(
-        self, real_binding_stack: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, single_model_stack: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The real delivery over the adapted pushdown, then the boundary refusal.
+        await _exercise_single_model(single_model_stack, tmp_path, monkeypatch)
 
-        The serve runtime assembles over the REAL trust chain (real endpoint,
-        real version manifest, real binding candidate); the readiness record is
-        published by the real ActivationCoordinator over that chain — the native
-        federation branch is stubbed onto the local backing store exactly as
-        task 3.1 established — and the release evidence derives from the
-        readiness fingerprint with the real evidence source (EP9.3). A pinned
-        full-projection statement is delivered through the adapted pushdown and
-        must multiset-match the independent authorized baseline read (task 3.2);
-        re-pinning the statement to a LIMIT exactly equal to the row count
-        refuses before delivery (the fail-closed boundary on the real response).
-        """
-        import asyncio
-        import httpx
 
-        from sdm_connector.readiness import (
-            READY_FLAG_FIELD,
-            ActivationCoordinator,
-            BindingManifest,
-            ConnectorRegistry,
-            ReadinessRecordStore,
-            VersionManifest,
+async def _exercise_single_model(single_model_stack: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise MCP, SQL Serve and boundary refusal with the selected SDM origin.
+
+    The stack binds the selected endpoint, version manifest and candidate. The readiness record is
+    published by the real ActivationCoordinator over that chain — the native
+    federation branch is stubbed onto the local backing store exactly as
+    task 3.1 established — and the release evidence derives from the
+    readiness fingerprint with the real evidence source (EP9.3). A pinned
+    full-projection statement is delivered through the adapted pushdown and
+    must multiset-match the independent authorized baseline read (task 3.2);
+    re-pinning the statement to a LIMIT exactly equal to the row count
+    refuses before delivery (the fail-closed boundary on the real response).
+    """
+    import asyncio
+    from coa_mcp import backend_dispatch, backend_extension
+
+    from sdm_connector.readiness import (
+        READY_FLAG_FIELD,
+        ActivationCoordinator,
+        BindingManifest,
+        ConnectorRegistry,
+        ReadinessRecordStore,
+        VersionManifest,
+    )
+    from sdm_connector.release_evidence import REAL_EVIDENCE_SOURCE
+    from sdm_connector.sql_pushdown import SdmSqlClient
+    from sdm_connector.sql_serve import build_parser, build_sql_serve_runtime
+    from vs_sdm_05_harness import (
+        SCOPE_POLICY_REF,
+        SCOPE_VALID_UNTIL,
+        SERVE_PORT,
+        RecordingContext,
+        ServeBackedClient,
+        install_sql_route,
+        run_query,
+        sql_payload,
+        TEST_TOKEN_VALUE,
+        StubSqlWriter,
+    )
+    from vs_sdm_07_harness import REPLAY_SUBJECT, stub_replay_admission
+
+    from collections import Counter
+
+    stack = single_model_stack
+    chain = _publish_real_binding_chain(stack, tmp_path)
+    assert chain.job["tablesDiscovered"] == chain.tables_approved == 1
+    baseline_rows, baseline_meta = fetch_real_rows(G_VIEW)
+
+    class _RealSourceStubSqlWriter(StubSqlWriter):
+        """The shared stub with the generator result citing the verified source."""
+
+        def _result(self) -> Any:
+            result = super()._result()
+            result.data_source_id = BINDING_SRC
+            return result
+
+    def read_source_row(namespace_id: str, source_id: str) -> dict[str, Any] | None:
+        return (
+            stack.resource.Table(SOURCES_TABLE_NAME)
+            .get_item(Key={"PK": f"NS#{namespace_id}", "SK": f"SRC#{source_id}"})
+            .get("Item")
         )
-        from sdm_connector.release_evidence import REAL_EVIDENCE_SOURCE
-        from sdm_connector.sql_serve import build_parser, build_sql_serve_runtime
-        from vs_sdm_05_harness import (
-            SCOPE_POLICY_REF,
-            SCOPE_VALID_UNTIL,
-            SERVE_ORIGIN,
-            SERVE_PORT,
-            TEST_TOKEN_VALUE,
-            StubSqlWriter,
+
+    def run_federation_branch(namespace_id: str, source_id: str, datasource_id: str) -> dict[str, Any]:
+        stack.resource.Table(SOURCES_TABLE_NAME).update_item(
+            Key={"PK": f"NS#{namespace_id}", "SK": f"SRC#{source_id}"},
+            UpdateExpression="SET #flag = :ready",
+            ExpressionAttributeNames={"#flag": READY_FLAG_FIELD},
+            ExpressionAttributeValues={":ready": True},
         )
-        from vs_sdm_07_harness import REPLAY_SUBJECT, stub_replay_admission
+        return {READY_FLAG_FIELD: True}
 
-        stack = real_binding_stack
-        chain = _publish_real_binding_chain(stack, tmp_path)
-        baseline_rows, baseline_meta = fetch_real_rows(G_VIEW)
+    coordinator = ActivationCoordinator(
+        registry=ConnectorRegistry.from_path(stack.registry_path),
+        version_manifest=VersionManifest(chain.manifest_path),
+        binding_manifest=BindingManifest(chain.binding_manifest_path),
+        readiness_store=ReadinessRecordStore(tmp_path / "readiness.json"),
+        sources_reader=read_source_row,
+        federation_runner=run_federation_branch,
+    )
+    record = coordinator.activate(NS, BINDING_SRC, G_CODE)
+    assert record["publishedVersion"] == chain.entry["publishedVersion"]
+    fingerprint = record["fingerprint"]
 
-        class _RealSourceStubSqlWriter(StubSqlWriter):
-            """The shared stub with the generator result citing the verified source."""
-
-            def _result(self) -> Any:
-                result = super()._result()
-                result.data_source_id = BINDING_SRC
-                return result
-
-        def read_source_row(namespace_id: str, source_id: str) -> dict[str, Any] | None:
-            return (
-                stack.resource.Table(SOURCES_TABLE_NAME)
-                .get_item(Key={"PK": f"NS#{namespace_id}", "SK": f"SRC#{source_id}"})
-                .get("Item")
-            )
-
-        def run_federation_branch(namespace_id: str, source_id: str, datasource_id: str) -> dict[str, Any]:
-            stack.resource.Table(SOURCES_TABLE_NAME).update_item(
-                Key={"PK": f"NS#{namespace_id}", "SK": f"SRC#{source_id}"},
-                UpdateExpression="SET #flag = :ready",
-                ExpressionAttributeNames={"#flag": READY_FLAG_FIELD},
-                ExpressionAttributeValues={":ready": True},
-            )
-            return {READY_FLAG_FIELD: True}
-
-        coordinator = ActivationCoordinator(
-            registry=ConnectorRegistry.from_path(stack.registry_path),
-            version_manifest=VersionManifest(chain.manifest_path),
-            binding_manifest=BindingManifest(chain.binding_manifest_path),
-            readiness_store=ReadinessRecordStore(tmp_path / "readiness.json"),
-            sources_reader=read_source_row,
-            federation_runner=run_federation_branch,
-        )
-        record = coordinator.activate(NS, BINDING_SRC, G_CODE)
-        assert record["publishedVersion"] == chain.entry["publishedVersion"]
-        fingerprint = record["fingerprint"]
-
-        subject_store: dict[str, Any] = {
-            NS: {
-                G_CODE: {
-                    REPLAY_SUBJECT: {
-                        "readableColumns": list(chain.visible_columns),
-                        "rowPolicyRef": SCOPE_POLICY_REF,
-                        "source": "replay-subject-store",
-                        "authorizationVersion": "v1",
-                        "validUntil": SCOPE_VALID_UNTIL,
-                    }
-                }
-            }
-        }
-        credential_store: dict[str, Any] = {
-            NS: {
-                G_CODE: {
-                    "reachableColumns": list(chain.visible_columns),
+    subject_store: dict[str, Any] = {
+        NS: {
+            G_CODE: {
+                REPLAY_SUBJECT: {
+                    "readableColumns": list(chain.visible_columns),
                     "rowPolicyRef": SCOPE_POLICY_REF,
-                    "source": "replay-credential-store",
-                    "credentialVersion": "v1",
+                    "source": "replay-subject-store",
+                    "authorizationVersion": "v1",
                     "validUntil": SCOPE_VALID_UNTIL,
                 }
             }
         }
-        subject_path = tmp_path / "subject-scope-store.json"
-        credential_path = tmp_path / "credential-scope-store.json"
-        subject_path.write_text(json.dumps(subject_store), encoding="utf-8")
-        credential_path.write_text(json.dumps(credential_store), encoding="utf-8")
-
-        release_entry = {
-            "publishedVersion": record["publishedVersion"],
-            "contractDigest": fingerprint["contractDigest"],
-            "release": fingerprint["release"],
-            "approvedColumns": list(fingerprint["approvedColumns"]),
-            "evidenceSource": REAL_EVIDENCE_SOURCE,
-            "recordedAt": record["recordedAt"],
-            "expiresAt": "2099-12-31",
-        }
-        release_evidence_path = tmp_path / "release-evidence.json"
-        release_evidence_path.write_text(json.dumps({f"{NS}/{BINDING_SRC}/{G_CODE}": release_entry}), encoding="utf-8")
-
-        config = {
-            "namespaceId": NS,
-            "sourceId": BINDING_SRC,
-            "modelCode": G_CODE,
-            "registryPath": str(stack.registry_path),
-            "versionManifestPath": str(chain.manifest_path),
-            "bindingManifestPath": str(chain.binding_manifest_path),
-            "readinessStorePath": str(tmp_path / "readiness.json"),
-            "subjectScopePath": str(subject_path),
-            "credentialScopePath": str(credential_path),
-            "releaseEvidencePath": str(release_evidence_path),
-            "snapshotBasis": str(chain.entry["publishedVersion"]),
-            "sqlQueryPath": "/v1/sql/query",
-            "federationModels": [],
-        }
-        config_path = tmp_path / "serve-config.json"
-        config_path.write_text(json.dumps(config), encoding="utf-8")
-        audit_jsonl = tmp_path / "audit.jsonl"
-
-        monkeypatch.setenv("SDM_SQL_LLM_FACTORY", "vs_sdm_07_stubs:sql_llm_client")
-        monkeypatch.setenv("SDM_SQL_VECTOR_FACTORY", "vs_sdm_07_stubs:sql_vector_client")
-        monkeypatch.setenv("SCL_DISABLE_CEDAR", "true")
-        monkeypatch.delenv("AWS_ENDPOINT_URL_DYNAMODB", raising=False)
-        monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
-
-        args = build_parser().parse_args(
-            ["--config", str(config_path), "--port", str(SERVE_PORT), "--audit-jsonl", str(audit_jsonl)]
-        )
-        stub_replay_admission(monkeypatch, namespace=NS)
-        app = build_sql_serve_runtime(args)
-
-        async def invoke(sql: str) -> dict[str, Any]:
-            app._deps.orchestrator._structured_query_tier._strategies[0]._sql_generator = _RealSourceStubSqlWriter(sql)
-            payload = {
-                "query": "按事项实施明细列出全部已核准字段",
-                "namespace": NS,
-                "options": {"strategy": "nl_to_sql", "tierOverride": 2, "mode": "standard"},
+    }
+    credential_store: dict[str, Any] = {
+        NS: {
+            G_CODE: {
+                "reachableColumns": list(chain.visible_columns),
+                "rowPolicyRef": SCOPE_POLICY_REF,
+                "source": "replay-credential-store",
+                "credentialVersion": "v1",
+                "validUntil": SCOPE_VALID_UNTIL,
             }
-            headers = {"host": f"127.0.0.1:{SERVE_PORT}", "authorization": f"Bearer {TEST_TOKEN_VALUE}"}
-            transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(transport=transport, base_url=SERVE_ORIGIN) as client:
-                response = await client.post("/invoke", json=payload, headers=headers)
-            assert response.status_code == 200, response.text
-            return response.json()
-
-        projection_sql = "SELECT " + ", ".join(chain.visible_columns) + " FROM " + G_TABLE_ID
-        delivery_started = time.monotonic()
-        body = await asyncio.wait_for(invoke(projection_sql), timeout=180)
-        delivery_elapsed = round(time.monotonic() - delivery_started, 3)
-        assert body.get("error") is None, body.get("error")
-        delivered = body["result"]["resultRows"]
-        assert len(delivered) == len(baseline_rows)
-        assert list(delivered[0]) == list(chain.visible_columns)
-        multiset_match = _normalized_multiset(delivered) == _normalized_multiset(baseline_rows)
-        assert multiset_match, "the delivered rows are not the independent baseline rows"
-
-        boundary_started = time.monotonic()
-        boundary_body = await asyncio.wait_for(invoke(f"SELECT id FROM {G_TABLE_ID} LIMIT 1"), timeout=180)
-        boundary_elapsed = round(time.monotonic() - boundary_started, 3)
-        assert boundary_body["error"] == "DataSourceUnavailableError"
-        assert "result" not in boundary_body
-
-        # Live withdrawal: rewriting the evidence file closes the gate on the
-        # next request — the EP9.2 semantics replayed on the REAL trust chain.
-        release_evidence_path.write_text("{}", encoding="utf-8")
-        withdrawal_body = await asyncio.wait_for(invoke(projection_sql), timeout=180)
-        assert withdrawal_body["error"] == "AccessDeniedError"
-        assert "result" not in withdrawal_body
-
-        audit_rows = [json.loads(line) for line in audit_jsonl.read_text(encoding="utf-8").splitlines()]
-        outcomes = [record["outcome"] for record in audit_rows]
-        assert "admitted" in outcomes
-        error_records = [record for record in audit_rows if record.get("outcome") == "error"]
-        withdrawal_stage = error_records[-1]["stage"] if error_records else ""
-        assert all(record.get("requestId") for record in audit_rows)
-
-        declared_types = {
-            column["name"]: column["dataType"]
-            for column in chain.entry["columns"]
-            if column["name"] in chain.visible_columns
         }
+    }
+    subject_path = tmp_path / "subject-scope-store.json"
+    credential_path = tmp_path / "credential-scope-store.json"
+    subject_path.write_text(json.dumps(subject_store), encoding="utf-8")
+    credential_path.write_text(json.dumps(credential_store), encoding="utf-8")
 
-        def null_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
-            return {column: sum(1 for row in rows if row.get(column) is None) for column in chain.visible_columns}
+    release_entry = {
+        "publishedVersion": record["publishedVersion"],
+        "contractDigest": fingerprint["contractDigest"],
+        "release": fingerprint["release"],
+        "approvedColumns": list(fingerprint["approvedColumns"]),
+        "evidenceSource": REAL_EVIDENCE_SOURCE,
+        "recordedAt": record["recordedAt"],
+        "expiresAt": "2099-12-31",
+    }
+    release_evidence_path = tmp_path / "release-evidence.json"
+    release_evidence_path.write_text(json.dumps({f"{NS}/{BINDING_SRC}/{G_CODE}": release_entry}), encoding="utf-8")
 
-        write_evidence(
-            "serve-delivery.json",
-            {
-                "viewId": G_VIEW,
-                "model": G_CODE,
-                "sourceId": BINDING_SRC,
-                "sqlPath": config["sqlQueryPath"],
-                "deliveredRowCount": len(delivered),
-                "baselineRowCount": len(baseline_rows),
-                "baselineComplete": baseline_meta["complete"],
-                "columnCount": len(chain.visible_columns),
-                "multisetMatch": multiset_match,
-                "deliveredNullCounts": null_counts(delivered),
-                "baselineNullCounts": null_counts(baseline_rows),
-                "declaredTypes": declared_types,
-                "deliveryElapsedSeconds": delivery_elapsed,
-                "boundaryElapsedSeconds": boundary_elapsed,
-                "release": release_entry["release"],
-                "publishedVersion": release_entry["publishedVersion"],
-                "contractDigest": release_entry["contractDigest"],
-                "evidenceSource": REAL_EVIDENCE_SOURCE,
-                "boundaryRefusal": {
-                    "statementShape": "SELECT id FROM <model> LIMIT 1",
-                    "error": boundary_body["error"],
-                    "note": "statement LIMIT equals the real row count; completeness cannot be proven, "
-                    "the whole query refuses before delivery",
-                },
-                "withdrawalRefusal": {
-                    "error": withdrawal_body["error"],
-                    "auditStage": withdrawal_stage,
-                    "note": "release evidence rewritten to {} closes the gate on the next request; "
-                    "no new read after withdrawal",
-                },
-                "auditOutcomes": outcomes,
+    config: dict[str, Any] = {
+        "namespaceId": NS,
+        "sourceId": BINDING_SRC,
+        "modelCode": G_CODE,
+        "registryPath": str(stack.registry_path),
+        "versionManifestPath": str(chain.manifest_path),
+        "bindingManifestPath": str(chain.binding_manifest_path),
+        "readinessStorePath": str(tmp_path / "readiness.json"),
+        "subjectScopePath": str(subject_path),
+        "credentialScopePath": str(credential_path),
+        "releaseEvidencePath": str(release_evidence_path),
+        "snapshotBasis": str(chain.entry["publishedVersion"]),
+        "queryAuthMode": "service_token" if stack.service_identity else "bearer",
+        "sqlQueryPath": "/v1/sql/query",
+        "federationModels": [],
+    }
+    config_path = tmp_path / "serve-config.json"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    audit_jsonl = tmp_path / "audit.jsonl"
+
+    monkeypatch.setenv("SDM_SQL_LLM_FACTORY", "vs_sdm_07_stubs:sql_llm_client")
+    monkeypatch.setenv("SDM_SQL_VECTOR_FACTORY", "vs_sdm_07_stubs:sql_vector_client")
+    monkeypatch.setenv("SCL_DISABLE_CEDAR", "true")
+    monkeypatch.delenv("AWS_ENDPOINT_URL_DYNAMODB", raising=False)
+    monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
+
+    args = build_parser().parse_args(
+        ["--config", str(config_path), "--port", str(SERVE_PORT), "--audit-jsonl", str(audit_jsonl)]
+    )
+    stub_replay_admission(monkeypatch, namespace=NS)
+    submissions = 0
+    submit = SdmSqlClient.submit
+
+    def counted_submit(client: SdmSqlClient, statement: str, *, timeout: float) -> dict[str, Any]:
+        nonlocal submissions
+        submissions += 1
+        return submit(client, statement, timeout=timeout)
+
+    monkeypatch.setattr(SdmSqlClient, "submit", counted_submit)
+    app = build_sql_serve_runtime(args)
+
+    monkeypatch.setattr(backend_dispatch, "_SELECTOR", None)
+    monkeypatch.setattr(backend_extension, "_STATE", None)
+    client = ServeBackedClient(SimpleNamespace(app=app))
+    install_sql_route(monkeypatch, tmp_path, client, namespaces=NS)
+
+    async def invoke(
+        sql: str, question: str = "按事项实施明细列出全部已核准字段", *, direct: bool = False
+    ) -> dict[str, Any]:
+        app._deps.orchestrator._structured_query_tier._strategies[0]._sql_generator = _RealSourceStubSqlWriter(sql)
+        if direct:
+            # Assert the precise Serve error before MCP maps it to a tool error.
+            return await client.invoke(sql_payload(question, namespace=NS), TEST_TOKEN_VALUE)
+        result = await run_query(RecordingContext(), question=question, namespace=NS, timeoutMs=60000)
+        return result.structuredContent["result"]
+
+    projection_sql = "SELECT " + ", ".join(chain.visible_columns) + " FROM " + G_TABLE_ID
+    delivery_started = time.monotonic()
+    body = await asyncio.wait_for(invoke(projection_sql), timeout=180)
+    delivery_elapsed = round(time.monotonic() - delivery_started, 3)
+    assert body.get("error") is None, body.get("error")
+    delivered = body["result"]["resultRows"]
+    assert len(delivered) == len(baseline_rows)
+    assert list(delivered[0]) == list(chain.visible_columns)
+    multiset_match = _normalized_multiset(delivered) == _normalized_multiset(baseline_rows)
+    assert multiset_match, "the delivered rows are not the independent baseline rows"
+
+    total = await invoke(f"SELECT COUNT(*) AS row_total FROM {G_TABLE_ID}", "事项实施明细共有多少条")
+    assert total.get("error") is None, total.get("error")
+    assert total["result"]["resultRows"] == [{"row_total": len(baseline_rows)}]
+    fields = fetch_raw(G_VIEW, "outputs")["items"]
+    dimension = next(
+        field["name"] for field in fields if field.get("role") == "dimension" and field["name"] in chain.visible_columns
+    )
+    assert dimension.isidentifier()
+    grouped = await invoke(
+        f"SELECT {dimension}, COUNT(*) AS row_total FROM {G_TABLE_ID} GROUP BY {dimension}",
+        f"按 {dimension} 分组统计事项实施明细条数",
+    )
+    assert grouped.get("error") is None, grouped.get("error")
+    expected = [
+        {dimension: key, "row_total": count} for key, count in Counter(row[dimension] for row in baseline_rows).items()
+    ]
+    groups_match = _normalized_multiset(grouped["result"]["resultRows"]) == _normalized_multiset(expected)
+    assert groups_match, "group counts disagree with the independent baseline"
+
+    assert len(client.payloads) == submissions == 3
+    boundary_started = time.monotonic()
+    boundary_body = await asyncio.wait_for(invoke(f"SELECT id FROM {G_TABLE_ID} LIMIT 1", direct=True), timeout=180)
+    boundary_elapsed = round(time.monotonic() - boundary_started, 3)
+    assert boundary_body["error"] == "DataSourceUnavailableError"
+    assert "result" not in boundary_body
+    assert submissions == 4
+
+    # Live withdrawal: rewriting the evidence file closes the gate on the
+    # next request — the EP9.2 semantics replayed on the REAL trust chain.
+    release_evidence_path.write_text("{}", encoding="utf-8")
+    withdrawal_body = await asyncio.wait_for(invoke(projection_sql, direct=True), timeout=180)
+    assert withdrawal_body["error"] == "AccessDeniedError"
+    assert "result" not in withdrawal_body
+    assert submissions == 4
+
+    audit_rows = [json.loads(line) for line in audit_jsonl.read_text(encoding="utf-8").splitlines()]
+    outcomes = [record["outcome"] for record in audit_rows]
+    assert "admitted" in outcomes
+    error_records = [record for record in audit_rows if record.get("outcome") == "error"]
+    withdrawal_stage = error_records[-1]["stage"] if error_records else ""
+    assert all(record.get("requestId") for record in audit_rows)
+
+    declared_types = {
+        column["name"]: column["dataType"]
+        for column in chain.entry["columns"]
+        if column["name"] in chain.visible_columns
+    }
+
+    def null_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
+        return {column: sum(1 for row in rows if row.get(column) is None) for column in chain.visible_columns}
+
+    write_evidence(
+        "serve-delivery.json",
+        {
+            "viewId": G_VIEW,
+            "model": G_CODE,
+            "sourceId": BINDING_SRC,
+            "sqlPath": config["sqlQueryPath"],
+            "tablesDiscovered": int(chain.job["tablesDiscovered"]),
+            "tablesApproved": int(chain.tables_approved),
+            "sqlSubmissionsIncludingBoundary": submissions,
+            "totalCountMatch": True,
+            "groupCount": len(expected),
+            "groupCountsMatch": groups_match,
+            "deliveredRowCount": len(delivered),
+            "baselineRowCount": len(baseline_rows),
+            "baselineComplete": baseline_meta["complete"],
+            "columnCount": len(chain.visible_columns),
+            "multisetMatch": multiset_match,
+            "deliveredNullCounts": null_counts(delivered),
+            "baselineNullCounts": null_counts(baseline_rows),
+            "declaredTypes": declared_types,
+            "deliveryElapsedSeconds": delivery_elapsed,
+            "boundaryElapsedSeconds": boundary_elapsed,
+            "release": release_entry["release"],
+            "publishedVersion": release_entry["publishedVersion"],
+            "contractDigest": release_entry["contractDigest"],
+            "evidenceSource": REAL_EVIDENCE_SOURCE,
+            "boundaryRefusal": {
+                "statementShape": "SELECT id FROM <model> LIMIT 1",
+                "error": boundary_body["error"],
+                "note": "statement LIMIT equals the returned row count; completeness cannot be proven, "
+                "the whole query refuses before delivery",
             },
-        )
+            "withdrawalRefusal": {
+                "error": withdrawal_body["error"],
+                "auditStage": withdrawal_stage,
+                "note": "release evidence rewritten to {} closes the gate on the next request; "
+                "no new read after withdrawal",
+            },
+            "auditOutcomes": outcomes,
+        },
+    )
 
 
 class TestRealSqlApiContract:
