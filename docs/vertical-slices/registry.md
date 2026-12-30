@@ -271,12 +271,12 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 ### VS-ONTOLOGY-013　Scan 业务域发现与目录审核
 
 - 编号状态　暂定（分支）
-- VS 状态　规划中
+- VS 状态　验收中
 - 负责人或分配来源　用户指定，见[规划](model-ttl-console-release.md#vs-ontology-013)
 - 交付目标与验收范围　复用 012 正式装配，显式启用动态模式，在 Database / Custom Connector 手填业务域，无需逐模型白名单，完整枚举后先包含再排除，逐表审核版本、粒度、行键和关系。以真实目录、重扫失效及 inputDigest 为交付证据。
 - 前置依赖　等待 [012](#vs-ontology-012) 实施 change 归档。
 - 关联 change　实施 [vs-ontology-013-multi-model-ttl-release](../../openspec/changes/vs-ontology-013-multi-model-ttl-release/proposal.md)（活动），总体覆盖 [sdm-ontology-delivery](../../openspec/changes/sdm-ontology-delivery/proposal.md)。
-- 后续与历史关系　历史 change 名称保留。向 014 交付批准投影，无真实关系时可交付空关系。
+- 后续与历史关系　历史 change 名称保留。向 014 交付批准投影，无真实关系时可交付空关系。真实域浏览器验收完成（[验收记录](../../openspec/changes/vs-ontology-013-multi-model-ttl-release/acceptance.md)）：动态 Source 创建、7/7 域内枚举对照、数据管理员行键、过滤/重扫/审核循环（glob 语义教训）、014 输入投影与空关系集合、零业务行读取；多模型发布与真实 JOIN 由 [014](#vs-ontology-014) 验收，上游反馈 9 项随验收记录登记。
 - 多 change 的 tag 主题　无，伞 change 不承担实施
 
 <a id="vs-ontology-014"></a>
