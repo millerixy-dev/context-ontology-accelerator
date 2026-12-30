@@ -7,6 +7,7 @@ Construct a ``(GraphStore, VectorStore)`` pair based on the
 ``WORKBENCH_BACKEND`` environment variable.
 
 Valid values:
+  - ``ttl_release_only`` — TTL publication, with neither graph nor vector storage.
   - ``opensearch_neptune`` (default) — OpenSearch Serverless vector +
     Neptune DB graph.
   - ``na_only``                      — Neptune Analytics for both.
@@ -25,7 +26,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Iterable, Mapping, Sequence
-from typing import NoReturn
+from typing import NoReturn, cast
 
 from coa_common.label_language import LabelPreference
 
@@ -44,7 +45,17 @@ def _selected_backend() -> str:
 
 def graph_store_enabled() -> bool:
     """Whether this process's backend has a graph store to read or write."""
-    return _selected_backend() != "ttl_only"
+    return _selected_backend() not in {"ttl_only", "ttl_release_only"}
+
+
+class UnavailableVectorStore:
+    """Refuse workbench operations that require an index in a release-only process."""
+
+    def __getattr__(self, operation: str) -> NoReturn:
+        """Report the unavailable capability before trying an index operation."""
+        if operation.startswith("_"):
+            raise AttributeError(operation)
+        raise RuntimeError(f"Vector operation {operation!r} requires a configured workbench vector store")
 
 
 class TtlOnlyGraphStore:
@@ -199,7 +210,10 @@ def build_stores(namespace: str | None = None) -> tuple[GraphStore, VectorStore]
     log.info("workbench backend = %s", backend)
 
     pair: tuple[GraphStore, VectorStore]
-    if backend == "ttl_only":
+    if backend == "ttl_release_only":
+        pair = (TtlOnlyGraphStore(), cast(VectorStore, UnavailableVectorStore()))
+
+    elif backend == "ttl_only":
         from coa_ontology.stores.opensearch_vector import OpenSearchVectorStore
 
         pair = (TtlOnlyGraphStore(), OpenSearchVectorStore(namespace=namespace))
@@ -221,7 +235,8 @@ def build_stores(namespace: str | None = None) -> tuple[GraphStore, VectorStore]
 
     else:
         raise ValueError(
-            f"Unknown WORKBENCH_BACKEND {backend!r}. Expected one of: opensearch_neptune, na_only, ttl_only."
+            f"Unknown WORKBENCH_BACKEND {backend!r}. "
+            "Expected one of: opensearch_neptune, na_only, ttl_only, ttl_release_only."
         )
 
     _store_cache[namespace] = pair

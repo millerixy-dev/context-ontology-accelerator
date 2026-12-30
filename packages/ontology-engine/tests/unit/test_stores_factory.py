@@ -49,3 +49,18 @@ def test_an_unknown_backend_names_the_valid_values(monkeypatch):
     monkeypatch.setenv("WORKBENCH_BACKEND", "s3")
     with pytest.raises(ValueError, match="ttl_only"):
         factory.build_stores("ns-2")
+
+
+def test_release_only_assembles_without_a_vector_index(monkeypatch):
+    monkeypatch.setenv("WORKBENCH_BACKEND", "ttl_release_only")
+
+    def unexpected_opensearch(*args, **kwargs):
+        pytest.fail("release-only assembly must not construct OpenSearch")
+
+    monkeypatch.setattr("coa_ontology.stores.opensearch_vector.OpenSearchVectorStore", unexpected_opensearch)
+    graph, vector = factory.build_stores("ns-1")
+    assert not factory.graph_store_enabled()
+    with pytest.raises(GraphStoreUnavailable):
+        graph.health_check()
+    with pytest.raises(RuntimeError, match="requires a configured workbench vector store"):
+        vector.health_check()
