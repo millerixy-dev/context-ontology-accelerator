@@ -70,6 +70,10 @@ class BindingGuard:
             return refusal
         return self._native(event, context)
 
+    def __call__(self, event: dict[str, Any], context: Any) -> dict[str, Any]:
+        """Lambda-proxy call contract: the route dispatch invokes handlers as callables."""
+        return self.handle(event, context)
+
     def _check_create(self, namespace_id: str, body: dict[str, Any]) -> dict[str, Any] | None:
         if body.get("sourceType") not in (None, "DATABASE"):
             return self._refuse("source-not-supported", "This assembly serves trusted custom-connector sources only.")

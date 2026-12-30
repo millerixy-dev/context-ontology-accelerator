@@ -1053,7 +1053,16 @@ def main() -> None:
         ]
         if sources_missing:
             raise SystemExit(f"api_entry: sources routes require environment: {', '.join(sources_missing)}")
-        route_groups.append(SourceRoutes())
+        if os.getenv("SDM_DISPATCH", "").lower() in {"1", "true", "yes"}:
+            # vs-ontology-012 (4.1): the same sources templates dispatch through
+            # the SDM routing wrapper. The import is the deploy-local SDM
+            # connector package — the entry process must carry deploy/sdm-connector
+            # on its path, which the script sets alongside the flag.
+            from sdm_connector.dispatch import SdmDispatchRoutes
+
+            route_groups.append(SdmDispatchRoutes())
+        else:
+            route_groups.append(SourceRoutes())
 
     if os.getenv("ONTOLOGY_PREFIX_ROUTES", "").lower() in {"1", "true", "yes"}:
         from ontology_prefix_routes import OntologyPrefixRoutes

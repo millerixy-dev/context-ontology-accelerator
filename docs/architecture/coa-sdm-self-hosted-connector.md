@@ -43,6 +43,35 @@ flowchart TB
     SDM --> PG["SDM 语义解析、授权与计算"] --> Up["任意上游 DAG"]
 ```
 
+### Sources 状态和目录的自托管替代
+
+原生 Sources 将数据源登记、扫描任务和审核后的目录交给托管服务。自托管需要保留这些职责，才能恢复任务状态、展示扫描结果，并让 Model 读取经过审核的表。SDM 业务行仍留在 SDM 侧，目录保存的是模型、字段及审核等元数据。
+
+| 原生依赖 | 存在的意义 | 自托管装配 |
+|---|---|---|
+| DynamoDB | 保存 Source、扫描任务、命名空间、权限和版本等状态，支持条件更新及并发控制 | ExtendDB 提供 DynamoDB 兼容接口，原生 boto3 客户端通过 `AWS_ENDPOINT_URL_DYNAMODB` 指向自托管端点 |
+| DataZone / Unified Catalog | 保存和检索扫描出的表、列、资产修订及审核状态，支持按域和项目读取 | [DataZone 兼容端点](../../deploy/vs-onto-engine-local/datazone_endpoint.py)实现当前调用所需的协议子集，资产持久化到 ExtendDB 专表 |
+| Data Catalog 读取接口 | 向归纳器提供数据源下可建模的数据库、表和列 | [自托管目录端点](../../deploy/vs-onto-engine-local/data_catalog_endpoint.py)组合 Source 记录与目录资产，输出已审核表 |
+
+```mermaid
+flowchart LR
+    UI[控制台与 Sources API] -->|源记录和任务| DB[(ExtendDB)]
+    W[扫描 Worker] -->|认领任务| DB
+    W -->|元数据 API| SDM[SDM]
+    W -->|写入资产| DZ[DataZone 兼容端点]
+    UI -->|查询与审核| DZ
+    DZ -->|资产与修订| DB
+    M[Model 归纳] --> CAT[Data Catalog 端点]
+    CAT --> DZ
+    CAT --> DB
+```
+
+ExtendDB 承接存储协议，DataZone 兼容端点承接目录资产接口。后者并不实现完整 DataZone 产品，只覆盖当前装配调用的资产、搜索及项目操作。目录端点沿用原生资产读取解析，但本机装配以逐表审核状态决定是否向归纳交付，与原生同时检查 Source 审核状态的行为有区别。
+
+在本机装配中，`AWS_ENDPOINT_URL_DYNAMODB` 通常指向 `127.0.0.1:18080`，`AWS_ENDPOINT_URL_DATAZONE` 通常指向 `127.0.0.1:8340`，目录端点通常监听 `127.0.0.1:8341`。实际部署应统一配置 API、扫描和目录进程使用的端点、表及域，并确保兼容端点不可用时受控失败。具体启动和环境配置见[自托管运行说明](../../deploy/vs-onto-engine-local/README.md)。
+
+上述兼容端点和 ExtendDB 已用于本机装配及相关测试。SDM-09 的真实 SDM 元数据扫描采用 Moto 与测试目录替身，其结果不能证明浏览器、ExtendDB 和目录端点组成的完整正式扫描链路。012 仍需在真实自托管装配中验收单模型控制台扫描；013 再扩展业务域和多模型发现。瀚高 HGDB 与 ExtendDB 的生产组合、持久化恢复及目标环境并发能力需在目标环境单独验证，见[部署设计](./coa-arm-native-highgo-domestic-rdf-deployment.md)。
+
 ## 2. 扩展点与源码边界
 
 ### 开闭原则评审

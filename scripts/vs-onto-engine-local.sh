@@ -40,6 +40,14 @@
 #                      polls the scan-jobs table and drives the native
 #                      discovery + enrichment handlers in the state machine's
 #                      status order (vs-jdbc-source-local task 4.1/4.2)
+#   sdm-entry          run the dedicated SDM connector entry (VS-SDM-01) on
+#                      127.0.0.1:8345 with its Lambda/Athena management
+#                      compat endpoint on 127.0.0.1:8343 (foreground; Ctrl-C
+#                      stops it). Sources its scan jobs from the dedicated
+#                      vs-onto-012-sdm-scan-jobs table (vs-ontology-012 4.2)
+#   sdm-worker         run the dedicated SDM scan worker (VS-SDM-02) against
+#                      the same dedicated table (foreground; Ctrl-C stops it;
+#                      refuses to start when the generic table is shared)
 #   secrets-cases      task 2.2: native check_secret_namespace_binding verdicts
 #                      against the compat endpoint (bound/unbound/unknown)
 #   api-cases          task 1.3 acceptance cases through the entry
@@ -50,7 +58,9 @@
 #   8182 neptune adapter, 8183 embed server, 8334 eventbridge, 8335 vkg
 #   consumer, 8336 native vkg, 9200 OpenSearch (profile), 8001 Engine,
 #   8337 ApiGatewayEventAdapter entry, 8339 secrets compat, 8340 datazone
-#   compat, 8341 data catalog, 15432 jdbc-postgres (vs-jdbc-source-local).
+#   compat, 8341 data catalog, 15432 jdbc-postgres (vs-jdbc-source-local),
+#   8343 SDM Lambda/Athena management compat, 8345 dedicated SDM entry
+#   (vs-ontology-012).
 # 3031-3034 and 18080 belong to vs-onto01 / vs-console01 and are untouched.
 #
 # Credentials live in deploy/vs-onto-engine-local/.env (gitignored, generated
@@ -81,6 +91,8 @@ SECRETS_PORT="${VS_ONTO_ENGINE_SECRETS_PORT:-8339}"
 DATAZONE_PORT="${VS_ONTO_ENGINE_DATAZONE_PORT:-8340}"
 CATALOG_PORT="${VS_ONTO_ENGINE_CATALOG_PORT:-8341}"
 SQS_PORT="${VS_ONTO_ENGINE_SQS_PORT:-8342}"
+SDM_MANAGEMENT_PORT="${VS_ONTO_ENGINE_SDM_MANAGEMENT_PORT:-8343}"
+SDM_ENTRY_PORT="${VS_ONTO_ENGINE_SDM_ENTRY_PORT:-8345}"
 PYTHON="${VS_ONTO_ENGINE_PYTHON:-$REPO_ROOT/.venv/bin/python}"
 [ -x "$PYTHON" ] || PYTHON=python3
 
@@ -441,6 +453,28 @@ else
   SOURCES_ENV=()
 fi
 
+# vs-ontology-012 (4.1): OFF by default — without VS_ONTO_ENGINE_SDM_DISPATCH=1
+# the entry binds the plain native sources group. When enabled the same
+# sources templates dispatch through the SDM routing wrapper, which forwards
+# CUSTOM_CONNECTOR operations (create bodies carrying
+# customConnectorConfiguration; per-source operations on rows stored as
+# CUSTOM_CONNECTOR) to the dedicated SDM entry and leaves every other source
+# on the native path. The wrapper imports the SDM connector package, so the
+# entry PYTHONPATH gains deploy/sdm-connector; SDM_DISPATCH_ENTRY names that
+# entry's base URL (the sdm-entry command's 8345 listener). With the entry
+# unreachable the wrapper answers 502 — it never falls back to the native
+# handler, whose generic scan-job table would strand SDM jobs.
+SDM_DISPATCH_ENTRY_URL="${VS_ONTO_ENGINE_SDM_ENTRY:-http://127.0.0.1:$SDM_ENTRY_PORT}"
+if [ "${VS_ONTO_ENGINE_SDM_DISPATCH:-0}" = "1" ]; then
+  SDM_DISPATCH_ENV=(
+    SDM_DISPATCH=1
+    SDM_DISPATCH_ENTRY="$SDM_DISPATCH_ENTRY_URL"
+    PYTHONPATH="$DEPLOY_DIR/os_compat:$REPO_ROOT/deploy/sdm-connector"
+  )
+else
+  SDM_DISPATCH_ENV=()
+fi
+
 # vs-jdbc-source-local data catalog group (task 5.3): OFF by default — without
 # VS_ONTO_ENGINE_DATA_CATALOG=1 the engine command stays byte-for-byte the
 # native assembly and catalog reads use the native DATA_CATALOG_URL default.
@@ -472,8 +506,10 @@ fi
 
 # vs-ontology-012 route B: OFF by default — without VS_ONTO_ENGINE_TTL_DEPLOY=1
 # the engine keeps its graph deployment backend and every reader keeps its
-# pre-012 discovery source. When enabled the engine commits releases under the
-# stack's TTL release root and its readers resolve the ACTIVE row per request
+# pre-012 discovery source. When enabled the engine runs without a graph store
+# (WORKBENCH_BACKEND=ttl_only: induction and versions serve from TTL release
+# artifacts, graph calls fail loudly), commits releases under the stack's TTL
+# release root and its readers resolve the ACTIVE row per request
 # (COA_TTL_RELEASE_ROOT, the same DYNAMODB_TABLE as the engine). The builder
 # imports the SDM connector package, so the entry PYTHONPATH gains
 # deploy/sdm-connector; SDM_BINDING_MANIFEST must point at the namespace's
@@ -484,6 +520,7 @@ TTL_BINDING_MANIFEST="${VS_ONTO_ENGINE_SDM_BINDING_MANIFEST:-$STATE_DIR/sdm-bind
 if [ "${VS_ONTO_ENGINE_TTL_DEPLOY:-0}" = "1" ]; then
   TTL_DEPLOY_ENV=(
     ONTOLOGY_DEPLOY_BACKEND=ttl
+    WORKBENCH_BACKEND=ttl_only
     COA_TTL_RELEASE_ROOT="$STATE_DIR/ttl-releases"
     COA_TTL_MANIFEST_BUILDER=sdm_connector.ttl_release_builder:build_engine_release
     COA_TTL_READER_VERIFY_URLS="$TTL_READER_VERIFY_URLS"
@@ -493,6 +530,32 @@ if [ "${VS_ONTO_ENGINE_TTL_DEPLOY:-0}" = "1" ]; then
 else
   TTL_DEPLOY_ENV=()
 fi
+
+# vs-ontology-012 (4.2): the dedicated SDM scan-task table and connector
+# catalog table are separate from the generic assembly's (task-table
+# isolation is re-checked at sdm-worker startup), and every Lambda/Athena
+# SDK call from the SDM entry, its worker and the driver points at the
+# dedicated entry's in-process management endpoint — never at AWS.
+SDM_REGISTRY_FILE="${VS_ONTO_ENGINE_SDM_REGISTRY:-/tmp/onto012/sdm-registry.json}"
+SDM_MANIFEST_FILE="${VS_ONTO_ENGINE_SDM_MANIFEST:-/tmp/onto012/manifest.json}"
+SDM_CREDENTIALS_FILE="${VS_ONTO_ENGINE_SDM_CREDENTIALS:-$HOME/.config/coa/regression/sdm/credentials.env}"
+SDM_ENV=(
+  RESOURCE_PREFIX="${VS_ONTO_ENGINE_RESOURCE_PREFIX:-vs-onto-engine-local-}"
+  SOURCES_TABLE=vs-onto-engine-local-sources
+  SOURCE_SCAN_JOBS_TABLE=vs-onto-012-sdm-scan-jobs
+  GENERIC_SOURCE_SCAN_JOBS_TABLE=vs-onto-engine-local-source-scan-jobs
+  NAMESPACES_TABLE=vs-onto-engine-local-namespaces
+  IDEMPOTENCY_TABLE=vs-onto-engine-local-idempotency
+  BUCKET_NAME="$S3_BUCKET"
+  SMUS_DOMAIN_ID="${VS_ONTO_ENGINE_DATAZONE_DOMAIN:-coa-local-domain}"
+  SDM_CONNECTOR_REGISTRY="$SDM_REGISTRY_FILE"
+  SDM_CONNECTOR_CATALOGS_TABLE=vs-onto-012-sdm-connector-catalogs
+  SDM_VERSION_MANIFEST="$SDM_MANIFEST_FILE"
+  AWS_ENDPOINT_URL_LAMBDA="http://127.0.0.1:$SDM_MANAGEMENT_PORT"
+  AWS_ENDPOINT_URL_ATHENA="http://127.0.0.1:$SDM_MANAGEMENT_PORT"
+  AWS_ENDPOINT_URL_DATAZONE="http://127.0.0.1:$DATAZONE_PORT"
+  AWS_ENDPOINT_URL_S3="http://127.0.0.1:$S3_PORT"
+)
 
 cmd_authz_seed() {
   # tasks 1.3/1.4 configuration step: native authorization tables on ExtendDB
@@ -615,6 +678,10 @@ cmd_entry() {
   # checks. The same flag must be set when starting `engine`, whose bootstrap
   # then injects the engine-side guards — the entry cannot see the engine's
   # process env, so the script couples the two halves by construction.
+  # vs-ontology-012 (4.1): pass VS_ONTO_ENGINE_SDM_DISPATCH=1 to route
+  # CUSTOM_CONNECTOR source operations to the dedicated SDM entry (start
+  # `sdm-entry` first; the wrapper relays Authorization and answers 502
+  # without native fallback when it is down).
   local credential_alias_env=()
   if [ "${VS_ONTO_ENGINE_CREDENTIAL_ALIAS:-0}" = "1" ]; then
     credential_alias_env=(CREDENTIAL_ALIAS=1)
@@ -654,6 +721,7 @@ cmd_entry() {
   ${inducible_projection_env[@]:+"${inducible_projection_env[@]}"} \
   ${prefix_routes_env[@]:+"${prefix_routes_env[@]}"} \
   ${BULK_REVIEW_ENV[@]:+"${BULK_REVIEW_ENV[@]}"} \
+  ${SDM_DISPATCH_ENV[@]:+"${SDM_DISPATCH_ENV[@]}"} \
   uv run python "$DEPLOY_DIR/api_entry.py"
 }
 
@@ -725,6 +793,55 @@ cmd_scan_worker() {
   NAMESPACES_TABLE=vs-onto-engine-local-namespaces \
   LOG_LEVEL=INFO \
   uv run --with "pg8000>=1.31.5" --with "scramp<1.5" python "$DEPLOY_DIR/scan_worker.py"
+}
+
+cmd_sdm_entry() {
+  # vs-ontology-012 (4.1): the dedicated SDM connector entry (VS-SDM-01)
+  # behind the console's dispatch (foreground; Ctrl-C stops it). Serves the
+  # sources templates through the trusted-binding guard AFTER the same native
+  # authorizer the generic entry runs, and hosts the Lambda/Athena management
+  # compat endpoint in-process; its scan jobs land in the dedicated table
+  # named by SDM_ENV. Requires: compose up (ExtendDB), datazone, secrets,
+  # Keycloak, the engine, and the trusted registry file.
+  [ -f "$SDM_REGISTRY_FILE" ] || fail "trusted registry missing: $SDM_REGISTRY_FILE"
+  env "${EXTENDDB_ENV[@]}" \
+  "${SECRETS_ENV[@]}" \
+  "${SDM_ENV[@]}" \
+  JWKS_ISSUER="http://127.0.0.1:8081/realms/coa-local-test" \
+  JWKS_URI="http://127.0.0.1:8081/realms/coa-local-test/protocol/openid-connect/certs" \
+  CLIENT_ID=coa-local-api \
+  GROUP_CLAIM_NAME=groups \
+  RESOURCE_ROLE_MAPPINGS_TABLE_NAME=vs-onto-engine-local-rrm \
+  ROLES_TABLE_NAME=vs-onto-engine-local-roles \
+  NAMESPACES_TABLE_NAME=vs-onto-engine-local-namespaces \
+  RRM_TABLE_NAME=vs-onto-engine-local-rrm \
+  ONTOLOGY_ENGINE_ENDPOINT="http://127.0.0.1:$ENGINE_PORT" \
+  API_ENTRY_HOST=127.0.0.1 \
+  API_ENTRY_PORT="$SDM_ENTRY_PORT" \
+  ALLOWED_ORIGIN="${VS_ONTO_ENGINE_ORIGIN:-http://127.0.0.1:5173}" \
+  SDM_MANAGEMENT_PORT="$SDM_MANAGEMENT_PORT" \
+  LOG_LEVEL=INFO \
+  PYTHONPATH="$DEPLOY_DIR/os_compat:$REPO_ROOT/deploy/sdm-connector" \
+  uv run python "$REPO_ROOT/deploy/sdm-connector/sdm_connector/entry.py"
+}
+
+cmd_sdm_worker() {
+  # vs-ontology-012 (4.2): the dedicated SDM scan worker (VS-SDM-02, EP2)
+  # consuming ONLY the dedicated scan-task table, with the in-process SDM
+  # connector registered at startup (foreground; Ctrl-C stops it; SIGTERM
+  # drains the in-flight job). Refuses to start when the generic table is
+  # shared or missing. Discovery reads the real SDM metadata endpoint with
+  # the metadata bearer from the credentials file; zero business rows are
+  # read at scan time.
+  [ -f "$SDM_REGISTRY_FILE" ] || fail "trusted registry missing: $SDM_REGISTRY_FILE"
+  [ -f "$SDM_CREDENTIALS_FILE" ] || fail "SDM credentials file missing: $SDM_CREDENTIALS_FILE"
+  SDM_CREDENTIAL_SDM_METADATA="$(sed -n 's/^SDM_METADATA_BEARER=//p' "$SDM_CREDENTIALS_FILE" | tr -d '"')" \
+  SDM_CREDENTIAL_SDM_QUERY="$(sed -n 's/^SDM_QUERY_BEARER=//p' "$SDM_CREDENTIALS_FILE" | tr -d '"')" \
+  env "${EXTENDDB_ENV[@]}" \
+  "${SDM_ENV[@]}" \
+  LOG_LEVEL=INFO \
+  PYTHONPATH="$DEPLOY_DIR/os_compat:$REPO_ROOT/deploy/sdm-connector" \
+  uv run --with "pg8000>=1.31.5" --with "scramp<1.5" python "$REPO_ROOT/deploy/sdm-connector/sdm_connector/worker_entry.py"
 }
 
 cmd_sqs() {
@@ -908,6 +1025,8 @@ case "${1:-}" in
   data-catalog) cmd_data_catalog ;;
   sqs) cmd_sqs ;;
   scan-worker) cmd_scan_worker ;;
+  sdm-entry) cmd_sdm_entry ;;
+  sdm-worker) cmd_sdm_worker ;;
   bulk-review-worker) cmd_bulk_review_worker ;;
   sources-cases) cmd_sources_cases ;;
   engine) cmd_engine ;;
@@ -922,5 +1041,5 @@ case "${1:-}" in
   events-cases) cmd_events_cases ;;
   vector-cases) cmd_vector_cases ;;
   sources-ddb-cases) cmd_sources_ddb_cases ;;
-  *) fail "usage: vs-onto-engine-local.sh <up [--vector]|down|status|env|authz-seed|cp-seed|authz-env|engine|entry|api-cases|dynamo-cases|storage-cases|events-cases|vector-cases|sources-ddb-cases|secrets-cases|datazone|data-catalog|sqs|scan-worker|bulk-review-worker|sources-cases>" ;;
+  *) fail "usage: vs-onto-engine-local.sh <up [--vector]|down|status|env|authz-seed|cp-seed|authz-env|engine|entry|api-cases|dynamo-cases|storage-cases|events-cases|vector-cases|sources-ddb-cases|secrets-cases|datazone|data-catalog|sqs|scan-worker|sdm-entry|sdm-worker|bulk-review-worker|sources-cases>" ;;
 esac

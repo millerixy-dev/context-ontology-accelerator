@@ -235,6 +235,51 @@ def test_rescan_event_failed_first_scan_stays_first_scan(tables: Any) -> None:
     assert event["hadOpenRescan"] == "false"
 
 
+def test_rescan_event_claim_row_from_approved_source(tables: Any) -> None:
+    """The row a worker claims is already mid-scan: the trigger wrote SCANNING
+    and the trigger-time origin together. Reading the live status instead of
+    the recorded origin would classify every console re-scan as a first scan
+    and land the enrichment terminal in PENDING_REVIEW."""
+    _seed_scan_job(tables, trigger="MANUAL")
+    _seed_source(tables, status="SCANNING", preScanStatus="APPROVED", tablesApproved=5)
+    worker = _make_worker(tables, Recorder().discovery, Recorder().enrichment)
+    source_item = tables.Table("test-sources").get_item(Key=SOURCE_KEY)["Item"]
+    event = worker.build_discovery_event(_scan_job_row(tables), source_item)
+    assert event["isRescan"] == "true"
+    assert event["hadOpenRescan"] == "false"
+
+    # The enrichment stage moved the row on before a crashed job was taken over.
+    _seed_source(tables, status="ENRICHING", preScanStatus="APPROVED", tablesApproved=5)
+    source_item = tables.Table("test-sources").get_item(Key=SOURCE_KEY)["Item"]
+    event = worker.build_discovery_event(_scan_job_row(tables), source_item)
+    assert event["isRescan"] == "true"
+    assert event["hadOpenRescan"] == "false"
+
+
+def test_rescan_event_claim_row_with_open_review(tables: Any) -> None:
+    _seed_scan_job(tables, trigger="MANUAL")
+    _seed_source(
+        tables, status="SCANNING", preScanStatus="RESCAN_REVIEW", rescanBackupScanJob="2026-01-01T00:00:00.000000Z"
+    )
+    worker = _make_worker(tables, Recorder().discovery, Recorder().enrichment)
+    source_item = tables.Table("test-sources").get_item(Key=SOURCE_KEY)["Item"]
+    event = worker.build_discovery_event(_scan_job_row(tables), source_item)
+    assert event["isRescan"] == "true"
+    assert event["hadOpenRescan"] == "true"
+
+
+def test_rescan_event_claim_row_from_failed_rescan(tables: Any) -> None:
+    """The trigger keeps the backup marker on a retry started from SCAN_FAILED,
+    so the mid-scan claim row still reports the unreviewed-merge window."""
+    _seed_scan_job(tables, trigger="MANUAL")
+    _seed_source(tables, status="SCANNING", preScanStatus="APPROVED", rescanBackupScanJob=SK)
+    worker = _make_worker(tables, Recorder().discovery, Recorder().enrichment)
+    source_item = tables.Table("test-sources").get_item(Key=SOURCE_KEY)["Item"]
+    event = worker.build_discovery_event(_scan_job_row(tables), source_item)
+    assert event["isRescan"] == "true"
+    assert event["hadOpenRescan"] == "true"
+
+
 def test_poll_filters_terminal_and_in_flight_jobs(tables: Any) -> None:
     _seed_source(tables)
     _seed_scan_job(tables, status="COMPLETED", sk="2026-12-25T00:00:01.000000Z")

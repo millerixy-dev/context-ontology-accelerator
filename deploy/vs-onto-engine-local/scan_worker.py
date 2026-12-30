@@ -59,6 +59,11 @@ CLAIM_STALE_SECONDS = int(os.getenv("SCAN_WORKER_CLAIM_STALE_SECONDS", "180"))
 PRE_SCAN_STATUS_FIELD = "preScanStatus"
 BACKUP_SCAN_JOB_FIELD = "rescanBackupScanJob"
 
+# Source-row statuses a database scan passes through before terminal: the
+# re-scan trigger writes SCANNING when it takes the lock and the enrichment
+# handler moves the row to ENRICHING.
+_MID_SCAN_STATUSES = ("SCANNING", "ENRICHING")
+
 REFUSAL_MESSAGE = (
     "Metadata enrichment is not supported in this self-hosted assembly: the source has "
     "metadataEnrichmentEnabled=true. Re-create or update the source with metadataEnrichmentEnabled=false."
@@ -152,17 +157,24 @@ class ScanWorker:
         ``isRescan`` / ``hadOpenRescan`` live only in the trigger-time message,
         never on the scan-job row, so a re-scan trigger's derivation
         (``sources_handler`` ``_rescan_origin``) is replicated from the source
-        row; a first scan (``triggerType=INITIAL``) is always false/false.
+        row — which at claim time is already mid-scan: the trigger wrote
+        SCANNING and recorded the trigger-time origin in ``preScanStatus``, so
+        the origin is read from there (see ``_rescan_origin``); a first scan
+        (``triggerType=INITIAL``) is always false/false.
         """
         source_id = str(scan_job.get("sourceId", ""))
         namespace_id = str(scan_job.get("namespaceId", ""))
         scan_job_sk = str(scan_job.get("SK", ""))
+        status = str(source_item.get("status", ""))
         is_rescan, had_open_rescan = False, False
         if str(scan_job.get("triggerType", "INITIAL")) != "INITIAL":
             origin = self._rescan_origin(source_item)
             is_rescan = origin in ("APPROVED", "RESCAN_REVIEW")
+            # The trigger drops the backup marker only when it starts from
+            # APPROVED, so a mid-scan row that still carries it began from a
+            # failed re-scan of an approved source.
             had_open_rescan = origin == "RESCAN_REVIEW" or (
-                str(source_item.get("status", "")) == "SCAN_FAILED"
+                status in ("SCAN_FAILED", *_MID_SCAN_STATUSES)
                 and origin == "APPROVED"
                 and bool(source_item.get(BACKUP_SCAN_JOB_FIELD))
             )
@@ -219,18 +231,32 @@ class ScanWorker:
 
     @staticmethod
     def _rescan_origin(source_item: dict[str, Any]) -> str:
-        """Status the source was in before the scans now being retried began."""
+        """Status the source was in before the scans now being retried began.
+
+        For any terminal status but SCAN_FAILED that is the current status. A
+        claimed re-scan row is mid-scan: the trigger moved the row to SCANNING
+        and recorded the trigger-time origin in ``preScanStatus`` in the same
+        write, so mid-scan rows answer from there — reading the live status
+        would classify every re-scan as a first scan. A SCAN_FAILED source
+        answers with the origin the failed run recorded, because a failed
+        re-scan of an approved source leaves its curated assets live and must
+        not be retried as a first scan. A row that failed before the origin was
+        recorded falls back to ``tablesApproved``: above zero means an approved
+        source's re-scan failed, so it is treated as APPROVED.
+        """
         status = str(source_item.get("status", ""))
-        if status != "SCAN_FAILED":
+        if status not in ("SCAN_FAILED", *_MID_SCAN_STATUSES):
             return status
         recorded = source_item.get(PRE_SCAN_STATUS_FIELD)
         if recorded:
             return str(recorded)
+        if status in _MID_SCAN_STATUSES:
+            return status
         try:
             tables_approved = int(source_item.get("tablesApproved") or 0)
         except (TypeError, ValueError):
             tables_approved = 0
-        return "APPROVED" if tables_approved > 0 else "SCAN_FAILED"
+        return "APPROVED" if tables_approved > 0 else status
 
     def _process(self, scan_job: dict[str, Any]) -> None:
         """Run one scan job through the native handler order, or fail it."""

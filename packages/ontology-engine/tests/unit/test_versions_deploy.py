@@ -9,6 +9,7 @@ import contextlib
 import json
 import re
 from collections.abc import Callable, Iterator
+from typing import Any
 from unittest.mock import DEFAULT, MagicMock, patch
 
 import httpx
@@ -173,7 +174,7 @@ def _environment(aws, monkeypatch, *, real_store: bool, publish_first: bool = Tr
     embeddings = MagicMock(wraps=ingest._accumulate_embeddings)
     deleted = MagicMock(return_value=True)
     searchable = MagicMock(return_value=True)
-    patches = [
+    patches: list[Any] = [
         patch("coa_ontology.proposals._generate_schema_sql", return_value=None),
         patch("coa_ontology.bedrock_embeddings.BedrockEmbeddingClient", return_value=bedrock),
         patch.object(deploy, "Thread", _InlineThread),
@@ -1155,6 +1156,13 @@ class TestNoBreakingMetrics:
         with patch.object(storage, "read_manifest") as read:
             assert deploy.preview_breaking_metrics(NS, 1, manifest=manifest) == []
         read.assert_not_called()
+
+    def test_a_ttl_only_stack_checks_no_graphs(self, env, monkeypatch):
+        """Route B serves no graphs, so governed metrics cannot break (TtlBackend's premise)."""
+        env["neptune"].load(_domain(), f"<{EX}Patient> a <{OWL_NS}Class> .")
+        monkeypatch.setenv("WORKBENCH_BACKEND", "ttl_only")
+        assert deploy.preview_breaking_metrics(NS, 1) == []
+        assert not env["neptune"].queries
 
 
 class TestGraphBoundClasses:

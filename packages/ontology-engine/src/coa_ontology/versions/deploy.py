@@ -65,6 +65,7 @@ from coa_ontology.catalog.ingest import (
     wait_for_embeddings_searchable,
 )
 from coa_ontology.stores import build_stores
+from coa_ontology.stores.factory import graph_store_enabled
 from coa_ontology.stores.neptune_db_graph import (
     OWL,
     WB,
@@ -324,8 +325,13 @@ def find_breaking_metrics(namespace: str, ontology_id: str, target_class_iris: s
     """Return governed metrics linked to classes that are live now but absent from the target.
 
     Links to classes from other graphs (foundational, uploaded) are never in the
-    removed set, so they are not reported.
+    removed set, so they are not reported. Governed metrics and their class links
+    live in the graphs; a TTL-only stack serves no graphs at all (the same premise
+    :class:`~coa_ontology.versions.backend.TtlBackend` deploys under), so nothing
+    there can break.
     """
+    if not graph_store_enabled():
+        return []
     removed = _live_class_iris(namespace, ontology_id) - target_class_iris
     return _metrics_linked_to(namespace, removed) if removed else []
 

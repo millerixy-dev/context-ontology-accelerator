@@ -164,3 +164,27 @@ Route B 由引擎控制台发布部署，两个读端按请求解析同一份活
 ```
 
 核对 127.0.0.1:8000/mcp 和独立视图读取。基准使用本机 ~/.config/coa/regression/sdm/credentials.env，完整结果要求 1–199 条、至多 20 组。只记录行数和通过状态。验收前停用本地 Fuseki，完成后恢复原状态。验收工厂仅支持脚本内三个固定问题。
+
+### 正式 Scan 控制台接入（VS-ONTOLOGY-012 第 4 组）
+
+正式 Scan 使用同一控制台的同一 API 基址：通用入口按源归属把 Custom Connector 操作转发到专用 SDM 入口，普通源（Glue/JDBC）保持原生路径。转发仅是路由，不是授权：专用入口先重放同一套原生 OIDC + Cedar 授权，再过 BindingGuard 信任注册表校验。通用入口在创建请求体携带 `databaseSource.customConnectorConfiguration` 时转发创建；对任一 `/sources/{sourceId}/...` 操作按存储行的 `sourceSubType=CUSTOM_CONNECTOR` 转发（此类源的扫描任务行在专用表，读取也必须走专用入口）；列表与 upload-urls 恒走原生。专用入口失联时转发方返回 502，不回退原生处理——原生路径会把 SDM 扫描任务写进通用表。
+
+启动顺序（每项前台运行，Ctrl-C 停止）：
+
+```bash
+./scripts/vs-onto-engine-local.sh up                 # ExtendDB、S3、事件等基础夹具
+./scripts/vs-onto-engine-local.sh datazone           # 8340 资产兼容端点
+./scripts/vs-onto-engine-local.sh data-catalog       # 8341 已批准目录读取
+./scripts/vs-onto-engine-local.sh secrets            # 8339 Secrets Manager 兼容端点
+./scripts/vs-onto-engine-local.sh engine             # 8001（路线 B 需 VS_ONTO_ENGINE_TTL_DEPLOY=1）
+./scripts/vs-onto-engine-local.sh sdm-entry          # 8345 专用 SDM 入口 + 8343 Lambda/Athena 管理兼容端点
+./scripts/vs-onto-engine-local.sh sdm-worker         # 专用扫描 Worker，只消费专用任务表
+VS_ONTO_ENGINE_SOURCES_ROUTES=1 VS_ONTO_ENGINE_SDM_DISPATCH=1 \
+  VS_ONTO_ENGINE_CP_ROUTES=1 VS_ONTO_ENGINE_PREFIX_BINDING=1 \
+  VS_ONTO_ENGINE_INDUCIBLE_PROJECTION=1 VS_ONTO_ENGINE_DATA_CATALOG=1 \
+  ./scripts/vs-onto-engine-local.sh entry            # 8337 控制台入口（含 SDM 分派）
+```
+
+专用装配读 `SDM_CONNECTOR_REGISTRY`（默认 /tmp/onto012/sdm-registry.json，可用 `VS_ONTO_ENGINE_SDM_REGISTRY` 覆盖）、专用任务表 `vs-onto-012-sdm-scan-jobs` 与目录表 `vs-onto-012-sdm-connector-catalogs`（task 4.2 的隔离表，Worker 启动时核验与通用表分离），SDM 凭据取 `VS_ONTO_ENGINE_SDM_CREDENTIALS`（默认 ~/.config/coa/regression/sdm/credentials.env）。`sdm-worker` 需要 `SDM_CREDENTIAL_SDM_METADATA` 指向真实 SDM 元数据凭据，扫描期零业务行读取。
+
+关闭顺序：先停 `sdm-worker`（SIGTERM 排空在途任务），再停 `sdm-entry` 与 `entry`；去掉 `VS_ONTO_ENGINE_SDM_DISPATCH` 重启入口即恢复原生 sources 路由。专用表中已写入的任务、资产与审核记录保留，重新启用后可读回。普通源行为在分派启用与关闭两种状态下完全一致。
