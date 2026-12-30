@@ -3,9 +3,9 @@
 
 """HTTP client for the SDM console metadata API.
 
-Discovery speaks to exactly five endpoints — ``api-protocol``, ``detail``,
-``outputs`` (exposed-only), ``inputs`` and ``relations`` — plus the optional
-``dag``. No query endpoint exists here by construction: the client cannot
+Discovery reads five model endpoints — ``api-protocol``, ``detail``,
+``outputs`` (exposed-only), ``inputs`` and ``relations`` — plus optional
+``dag`` and published metric catalog metadata. No query endpoint exists here by construction: the client cannot
 address anything but the metadata paths below, so "zero business-row requests"
 holds structurally, not by caller discipline.
 
@@ -21,7 +21,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from sdm_connector.envelope import EnvelopeRefusal, normalize_document
 
@@ -97,6 +97,11 @@ def read_sdm_json(endpoint: str, path: str, stage: str, *, headers: dict[str, st
         raise SdmApiError(stage, 0, "SDM transport or response decoding failed") from None
 
 
+METRIC_QUERY_PATHS = frozenset(
+    f"/v1/metrics/query:{kind}{suffix}" for kind in ("aggregate", "derived") for suffix in ("", ":sql")
+)
+
+
 def post_sdm_json(
     endpoint: str,
     path: str,
@@ -123,7 +128,7 @@ def post_sdm_json(
         or target.scheme
         or target.netloc
         or target.fragment
-        or not re.fullmatch(r"/[A-Za-z0-9._~/-]+", target.path)
+        or (path not in METRIC_QUERY_PATHS and not re.fullmatch(r"/[A-Za-z0-9._~/-]+", target.path))
         or "//" in target.path
         or {".", ".."} & set(target.path.split("/"))
         or any(ord(character) < 32 or character == " " for character in path)
@@ -148,7 +153,14 @@ def post_sdm_json(
 class SdmApiClient:
     """Issue authenticated GETs against one SDM deployment's metadata API."""
 
-    def __init__(self, endpoint: str, *, bearer: str, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self,
+        endpoint: str,
+        *,
+        bearer: str | Callable[[], str],
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        published_model_codes: Mapping[str, str] | None = None,
+    ) -> None:
         """Bind the connector's endpoint URL and the metadata credential header.
 
         The bearer value is resolved by the caller from the *metadata*
@@ -158,6 +170,7 @@ class SdmApiClient:
         self._endpoint = endpoint.rstrip("/")
         self._bearer = bearer
         self._timeout = timeout
+        self._published_codes = dict(published_model_codes or {})
 
     def request(self, path: str, stage: str) -> object:
         """GET ``{endpoint}{path}`` and parse the JSON body.
@@ -170,9 +183,23 @@ class SdmApiClient:
             SdmApiError: any HTTP or transport failure, naming ``stage``.
             SdmContractError: an envelope the adapter cannot map, naming ``stage``.
         """
+        if self._published_codes:
+            prefix = "/v1/console/views/"
+            if not path.startswith(prefix):
+                raise SdmContractError(stage, "service identity may only read published model metadata")
+            view_id, _, suffix = path[len(prefix) :].partition("/")
+            if view_id not in self._published_codes:
+                raise SdmContractError(stage, "model not in trusted published mapping")
+            path = "/v1/views/" + self._published_codes[view_id] + ("/" + suffix if suffix != "detail" else "")
         payload = read_sdm_json(
-            self._endpoint, path, stage, headers={"Authorization": self._bearer}, timeout=self._timeout
+            self._endpoint,
+            path,
+            stage,
+            headers={"Authorization": self._bearer() if callable(self._bearer) else self._bearer},
+            timeout=self._timeout,
         )
+        if self._published_codes and stage == "detail" and isinstance(payload, dict):
+            payload = {"item": {"asset": payload.get("item")}}
         try:
             return normalize_document(stage, payload)
         except EnvelopeRefusal as error:
@@ -197,6 +224,77 @@ class SdmApiClient:
     def relations(self, view_id: str) -> object:
         """The hub/outbound/inbound relation document for ``view_id``."""
         return self.request(f"/v1/console/views/{view_id}/relations", "relations")
+
+    def metric_references(self, view_ids: list[str]) -> dict[str, list[dict[str, str]]]:
+        """Read one catalog per scan. Keep only ready references for bound view IDs."""
+        refs: dict[str, list[dict[str, str]]] = {view: [] for view in view_ids}
+        seen: set[tuple[str, str]] = set()
+        total = None
+        offset = 0
+        while total is None or offset < total:
+            payload = self.request(
+                "/v1/console/metrics?metric_category=definition_derived&serving_status=ready"
+                f"&include_disabled=false&page={offset // 200 + 1}&page_size=200",
+                "metrics",
+            )
+            if not isinstance(payload, dict) or type(payload.get("total")) is not int:
+                raise SdmContractError("metrics", "missing catalog total")
+            if total is None:
+                total = payload["total"]
+            items = payload.get("items")
+            if payload["total"] != total or not isinstance(items, list) or len(items) != min(200, total - offset):
+                raise SdmContractError("metrics", "incomplete or changing metric catalog")
+            for row in items:
+                if not isinstance(row, dict):
+                    raise SdmContractError("metrics", "missing catalog view identity")
+                view = row.get("view_id")
+                if not isinstance(view, str) or view not in refs or row.get("serving_status") != "ready":
+                    continue
+                kind = row.get("metric_category")
+                if kind not in ("derived", "definition"):
+                    raise SdmContractError("metrics", "unknown metric category")
+                # The union catalog maps published -> ready and may omit lifecycle_status.
+                if "lifecycle_status" in row and row["lifecycle_status"] != "published":
+                    continue
+                code = row.get("code")
+                if not isinstance(code, str) or not code.strip() or (view, code) in seen:
+                    raise SdmContractError("metrics", "missing or duplicate metric code")
+                seen.add((view, code))
+                ref = {"code": code, "metric_category": kind}
+                for key in ("name", "parent_metric_code"):
+                    if isinstance(row.get(key), str) and row[key]:
+                        ref[key] = row[key]
+                refs[view].append(ref)
+            offset += len(items)
+        for entries in refs.values():
+            entries.sort(key=lambda entry: entry["code"])
+        return refs
+
+    def metric_detail(self, category: str, code: str) -> dict[str, object]:
+        """Resolve an approved reference by category without exposing the raw definition."""
+        if category not in ("definition", "derived", "caliber") or not re.fullmatch(r"[A-Za-z0-9_-]+", code):
+            raise SdmContractError("metrics", "invalid metric identity")
+        prefix = "derived/" if category == "derived" else ""
+        result = self.request(f"/v1/console/metrics/{prefix}{code}", "metrics")
+        item = result.get("item") if isinstance(result, dict) else None
+        if not isinstance(item, dict) or item.get("code") != code or item.get("metric_category", category) != category:
+            raise SdmContractError("metrics", "metric detail does not match the requested reference")
+        return {
+            key: item[key]
+            for key in (
+                "code",
+                "name",
+                "view_id",
+                "view_name",
+                "serving_status",
+                "lifecycle_status",
+                "parent_metric_code",
+                "base_metric_code",
+                "description",
+                "unit",
+            )
+            if key in item
+        }
 
     def dag(self, view_id: str) -> object | None:
         """The optional lineage DAG, or ``None`` when it is unavailable.

@@ -5,7 +5,7 @@
 The deployment declares one query auth mode — ``bearer`` (the legacy compat
 entry whose value still travels in the ``Authorization`` header the context
 already carries) or ``api_key`` (an ``X-API-Key`` value the factory resolves
-per request from the deployment's credential environment). Both modes reuse
+per request from the environment or mounted SDM_API_KEYS_FILE). Both modes reuse
 :class:`~sdm_connector.credentials.SdmCredentialResolver` for reference-based
 resolution and :class:`~sdm_connector.query_client.SdmQueryClient` for the
 outbound read; an API key is never passed through the bearer field and a
@@ -29,7 +29,7 @@ from sdm_connector.query_executor import SdmExecutionFailed, _brief
 
 BEARER_AUTH_MODE = "bearer"
 API_KEY_AUTH_MODE = "api_key"
-AUTH_MODES = (BEARER_AUTH_MODE, API_KEY_AUTH_MODE)
+AUTH_MODES = (BEARER_AUTH_MODE, API_KEY_AUTH_MODE, "service_token")
 
 
 class QueryCredentialProvider(Protocol):
@@ -77,11 +77,11 @@ class ApiKeyQueryCredentialProvider:
 
     def resolve(self) -> str:
         """The raw API key value for the query credential ref."""
-        return self._resolver.resolve(self._ref)
+        return self._resolver.api_key_for(self._ref)
 
 
 def select_query_credential_provider(
-    auth_mode: str, *, resolver: SdmCredentialResolver, ref: str
+    auth_mode: str, *, resolver: SdmCredentialResolver, ref: str, endpoint: str = ""
 ) -> QueryCredentialProvider:
     """The provider ``auth_mode`` names, over the deployment's resolver.
 
@@ -89,6 +89,12 @@ def select_query_credential_provider(
         ValueError: the mode is not one of the declared auth modes. The serve
             configuration validates the mode first; this guards the assembly.
     """
+    if auth_mode == "service_token":
+        from .service_token import ServiceTokenProvider
+
+        if not endpoint:
+            raise ValueError("service_token requires the trusted SDM endpoint")
+        return ServiceTokenProvider(endpoint, resolver, ref)
     if auth_mode == BEARER_AUTH_MODE:
         return BearerQueryCredentialProvider(resolver=resolver, ref=ref)
     if auth_mode == API_KEY_AUTH_MODE:

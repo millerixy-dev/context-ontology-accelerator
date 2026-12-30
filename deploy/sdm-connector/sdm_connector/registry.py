@@ -95,6 +95,8 @@ class ConnectorBinding:
     query_credential_ref: str
     models: tuple[str, ...]
     tables: tuple[str, ...]
+    discover_metrics: bool = False
+    published_model_codes: tuple[tuple[str, str], ...] = ()
 
     def filter_in_scope(self, table_filter: str) -> bool:
         """Whether every top-level ``tableFilter`` glob names a declared table.
@@ -203,7 +205,28 @@ class ConnectorRegistry:
                 raise RegistryConfigError(
                     f"connector '{name}' queryCredentialRef must be a non-empty string when present"
                 )
+            discover_metrics = entry.get("discoverMetrics", False)
+            if not isinstance(discover_metrics, bool):
+                raise RegistryConfigError(f"connector '{name}' discoverMetrics must be a boolean")
+            model_codes = entry.get("publishedModelCodes", {})
+            if (
+                not isinstance(model_codes, dict)
+                or any(
+                    key not in entry.get("models", [])
+                    or not isinstance(value, str)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]+", value)
+                    for key, value in model_codes.items()
+                )
+                or (model_codes and set(model_codes) != set(entry.get("models", [])))
+            ):
+                raise RegistryConfigError("publishedModelCodes must map every trusted view ID to a model code")
+            if model_codes and (discover_metrics or metadata_ref != query_ref):
+                raise RegistryConfigError(
+                    "published metadata requires one service credential reference and metrics disabled"
+                )
             binding = ConnectorBinding(
+                published_model_codes=tuple(sorted(model_codes.items())),
+                discover_metrics=discover_metrics,
                 name=name,
                 arn=arn,
                 region=region,

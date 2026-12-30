@@ -381,3 +381,40 @@ def test_registry_resolution_stays_deterministic(tmp_path: Path, connector_env: 
     assert registry.binding_for(qualified) is registry.binding_for(ARN)
     binding = registry.resolve(NS, qualified, DATABASE, "item_material_requirement")
     assert binding.name == "sdm-gz"
+
+
+def test_published_metric_references_are_opt_in(
+    sources: Any, tmp_path: Path, connector_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from coa_sources.database.connectors.athena_catalog import derive_catalog_name
+
+    server = FixtureServer()
+    server.serve_canonical()
+    base = {"view_id": CODE, "code": "m_base", "metric_category": "definition", "serving_status": "ready"}
+    derived = dict(
+        base, code="m_derived", metric_category="derived", lifecycle_status="published", parent_metric_code="m_base"
+    )
+    rows = [
+        {k: v for k, v in derived.items() if k != "lifecycle_status"},
+        dict(base, view_id="other"),
+        dict(base, code="disabled", serving_status="disabled"),
+        dict(derived, code="draft", lifecycle_status="draft"),
+        dict(base, expression="private"),
+    ]
+    server.routes["/v1/console/metrics"] = (200, {"items": rows, "total": len(rows)})
+    try:
+        _put_source(sources)
+        manifest = tmp_path / "manifest.json"
+        monkeypatch.setenv("SDM_VERSION_MANIFEST", str(manifest))
+        monkeypatch.setenv("SDM_CREDENTIAL_SDM_METADATA", METADATA_VALUE)
+        connector = _registered(monkeypatch, tmp_path, endpoint=server.endpoint, discoverMetrics=True)
+        metadata = connector.discover_metadata(_config(derive_catalog_name(SRC)))
+        assert len(metadata.tables[0].columns) == 40
+        (entry,) = json.loads(manifest.read_text())["entries"].values()
+        assert entry["metricRefs"] == [
+            {"code": "m_base", "metric_category": "definition"},
+            {"code": "m_derived", "metric_category": "derived", "parent_metric_code": "m_base"},
+        ]
+        assert all("/query" not in req["path"] for req in server.served_paths())
+    finally:
+        server.close()

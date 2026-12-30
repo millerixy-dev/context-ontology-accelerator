@@ -45,6 +45,7 @@ from sdm_connector.api_client import SdmApiClient
 from sdm_connector.credentials import CredentialResolutionError, SdmCredentialResolver
 from sdm_connector.metadata_connector import SdmMetadataConnector
 from sdm_connector.registry import ConnectorRegistry, RegistryRefusal
+from sdm_connector.service_token import ServiceTokenProvider
 from sdm_connector.version_manifest import VersionManifest
 
 logger = logging.getLogger("sdm_connector.local_connector")
@@ -105,9 +106,16 @@ class LocalCustomConnector:
         resolver = SdmCredentialResolver()
         client = SdmApiClient(
             binding.endpoint,
-            bearer=resolver.bearer_for(binding.metadata_credential_ref),
+            bearer=(
+                ServiceTokenProvider(binding.endpoint, resolver, binding.metadata_credential_ref).resolve
+                if binding.published_model_codes
+                else resolver.bearer_for(binding.metadata_credential_ref)
+            ),
+            published_model_codes=dict(binding.published_model_codes),
         )
-        adapter = SdmMetadataConnector(client, manifest, database=str(config.get("database_name", "")))
+        adapter = SdmMetadataConnector(
+            client, manifest, database=str(config.get("database_name", "")), discover_metrics=binding.discover_metrics
+        )
         metadata = adapter.discover_models(
             model_codes=sorted(binding.models),
             namespace_id=namespace_id,

@@ -193,6 +193,38 @@ class TestBearerCompatMode:
 class TestApiKeyMode:
     """An API-key deployment sends X-API-Key on the SQL submission only, never via the bearer field."""
 
+    async def test_file_key_rotation_and_removal(self, server: ContractRecordingServer, tmp_path: Path) -> None:
+        attach_detail_service(server)
+        path = tmp_path / "keys.json"
+        environment = {**API_KEY_ENV, "SDM_API_KEYS_FILE": str(path)}
+        executor = make_credential_executor(server, tmp_path, auth_mode=API_KEY_AUTH_MODE, environ=environment)
+        for suffix in ("first", "second"):
+            key = {"ak": "apk_" + suffix, "sk": "sk_" + suffix}
+            path.write_text(json.dumps({"other": {"ak": "apk_other", "sk": "sk_other"}, QUERY_REF: key}))
+            await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
+            request = server.sql_requests()[-1]
+            assert request["api_key"] == key["sk"]
+            assert request["authorization"] == ""
+            assert key["ak"] not in str(request)
+        path.unlink()
+        with pytest.raises(SdmExecutionFailed, match="credential"):
+            await executor.execute(DETAIL_SQL, namespace=NS, data_source_id=SRC, max_rows=1000)
+        assert len(server.sql_requests()) == 2
+        assert all(not request["api_key"] for request in server.console_requests())
+        server.close()
+
+    @pytest.mark.parametrize(
+        "entry", [None, {"ak": "apk_private"}, {"sk": "sk_private"}, {"ak": "x", "sk": "sk_private"}]
+    )
+    def test_invalid_file_key_never_leaks_or_falls_back(self, tmp_path: Path, entry: Any) -> None:
+        path = tmp_path / "keys.json"
+        path.write_text(json.dumps({QUERY_REF: entry}))
+        resolver = SdmCredentialResolver(environ={**BEARER_ENV, "SDM_API_KEYS_FILE": str(path)})
+        with pytest.raises(CredentialResolutionError) as error:
+            resolver.api_key_for(QUERY_REF)
+        assert "private" not in str(error.value)
+        assert resolver.bearer_for(QUERY_REF) == f"Bearer {QUERY_VALUE}"
+
     async def test_only_the_api_key_travels_on_the_sql_submission(
         self, server: ContractRecordingServer, tmp_path: Path
     ) -> None:

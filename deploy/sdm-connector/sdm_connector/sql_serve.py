@@ -137,6 +137,7 @@ from .scope_resolution import (
     ScopeResolver,
     SubjectScopeStore,
 )
+from .service_token import ServiceTokenProvider
 from .sql_pushdown import SDM_BACKEND_NAME, SdmPushdownEngine, SdmSqlClient
 from .ttl_context import ActiveTtlWriter, TtlWriter
 from .version_manifest import VersionManifest
@@ -330,7 +331,9 @@ class _MonitoredExecutor:
         self._last_failure: BaseException | None = None
 
     async def execute(self, sql: str, **kwargs: Any) -> Any:
-        """Delegate one execution, recording failures and clearing on success."""
+        """A correction cannot establish completeness of an ambiguous result."""
+        if isinstance(self._last_failure, SdmExecutionFailed) and self._last_failure.reason == "sql-result-end":
+            raise self._last_failure
         try:
             result = await self._executor.execute(sql, **kwargs)
         except BaseException as exc:
@@ -1369,7 +1372,15 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
         record = coordinator.verify(config.namespace_id, config.source_id, config.model_code)
         return str(record["fingerprint"]["release"])
 
-    metadata_client = SdmApiClient(binding.endpoint, bearer=resolver.bearer_for(binding.metadata_credential_ref))
+    metadata_client = SdmApiClient(
+        binding.endpoint,
+        bearer=(
+            ServiceTokenProvider(binding.endpoint, resolver, binding.metadata_credential_ref).resolve
+            if binding.published_model_codes
+            else resolver.bearer_for(binding.metadata_credential_ref)
+        ),
+        published_model_codes=dict(binding.published_model_codes),
+    )
     # EP7.1: one contract resolver for the primary and every companion model —
     # console metadata reads go to each model's trusted viewId, and the
     # approved query declaration is validated before the serve starts.
@@ -1419,7 +1430,7 @@ def build_sql_serve_runtime(args: argparse.Namespace) -> SqlServeApp:
             )
         )
     query_credentials = select_query_credential_provider(
-        config.query_auth_mode, resolver=resolver, ref=binding.query_credential_ref
+        config.query_auth_mode, resolver=resolver, ref=binding.query_credential_ref, endpoint=binding.endpoint
     )
     # VS-SDM-014 — one execution route: whole approved plans are submitted to
     # the configured SQL service on the approved origin, with the EP7.3

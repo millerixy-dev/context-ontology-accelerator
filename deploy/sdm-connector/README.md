@@ -63,6 +63,15 @@
 - `arn` 必须是完整 Lambda 函数 ARN 且区域等于 `AWS_REGION`；`namespaces` 非空且为规范 UUID；`models`/`tables` 可省略（省略 `tables` 表示不检查表范围）。任一项缺陷在启动时整体拒绝，不做部分降级。
 - 修改注册表需重启进程（启动时读取一次）。收紧范围（移除 namespace、收窄 tables）即对后续请求生效的撤销。
 
+## SDM 查询密钥配置
+
+SQL Serve 可通过 `SDM_API_KEYS_FILE` 指向部署侧的 JSON 密钥文件。该配置仅作用于 `queryAuthMode=api_key`。现有 Bearer 配置继续从环境变量读取。元数据和查询凭据独立，Scan 与 Serve 的控制台元数据复核均需用户令牌。
+
+1. 在受信注册表中设置 `"metadataCredentialRef": "sdm-metadata"` 和 `"queryCredentialRef": "sdm-query"`。通过 `SDM_CREDENTIAL_SDM_METADATA` 注入用户令牌原值，无需 Bearer 前缀。
+2. 将 [api-keys.example.json](api-keys.example.json) 复制到仓库外的私有文件，例如 `/run/secrets/coa/sdm-api-keys.json`，限制为服务账号可读。Kubernetes 可使用只读 Secret 卷。顶层键与 queryCredentialRef 精确匹配，允许配置多个引用。填入 SDM 创建凭据时返回的 `id`（ak，apk_ 开头）和 `api_key`（sk，sk_ 开头）。文件含明文密钥，不提交到 Git。
+3. 仅给 SQL Serve 设置 `SDM_API_KEYS_FILE=/run/secrets/coa/sdm-api-keys.json`，在其 `--config` 指定的 JSON 中设置 `"queryAuthMode": "api_key"`。确认服务身份已获准访问目标模型和 SQL 服务，再重启应用配置。
+4. 每笔查询重新读取文件，只把 sk 放入 `X-API-Key`。ak 用于管理核对，SDM 按 sk 识别主体，连接器无法本地核实两者配对。轮换时原子替换文件，主体或权限变更须重新核准。已指定文件但不可读、引用缺失或格式错误时拒绝查询。未设置文件时沿用 `SDM_CREDENTIAL_SDM_QUERY`。
+
 ## 启停顺序
 
 **启动**
@@ -188,3 +197,56 @@ VS_ONTO_ENGINE_SOURCES_ROUTES=1 VS_ONTO_ENGINE_SDM_DISPATCH=1 \
 专用装配读 `SDM_CONNECTOR_REGISTRY`（默认 /tmp/onto012/sdm-registry.json，可用 `VS_ONTO_ENGINE_SDM_REGISTRY` 覆盖）、专用任务表 `vs-onto-012-sdm-scan-jobs` 与目录表 `vs-onto-012-sdm-connector-catalogs`（task 4.2 的隔离表，Worker 启动时核验与通用表分离），SDM 凭据取 `VS_ONTO_ENGINE_SDM_CREDENTIALS`（默认 ~/.config/coa/regression/sdm/credentials.env）。`sdm-worker` 需要 `SDM_CREDENTIAL_SDM_METADATA` 指向真实 SDM 元数据凭据，扫描期零业务行读取。
 
 关闭顺序：先停 `sdm-worker`（SIGTERM 排空在途任务），再停 `sdm-entry` 与 `entry`；去掉 `VS_ONTO_ENGINE_SDM_DISPATCH` 重启入口即恢复原生 sources 路由。专用表中已写入的任务、资产与审核记录保留，重新启用后可读回。普通源行为在分派启用与关闭两种状态下完全一致。
+
+<a id="sdm-single-model"></a>
+## S00017G 单模型 Scan → Model → Serve 复测
+
+从仓库根目录分别运行以下两条命令。第一条只使用本机 HTTP 夹具，不需要凭据，也不会写真实验收记录。第二条使用本机 `~/.config/coa/regression/sdm/credentials.env` 的 SDM_ENDPOINT、SDM_METADATA_BEARER 和 SDM_QUERY_BEARER，对真实平台发起只读请求。
+
+```bash
+.venv/bin/python -m pytest -q scripts/vs-sdm-09-real-acceptance.py::TestSingleModelReplay
+.venv/bin/python -m pytest -q scripts/vs-sdm-09-real-acceptance.py::TestRealServeDelivery --tb=short --show-capture=no
+```
+
+两者均只登记 G，使用隔离的本地目录和发布存储、测试身份与固定 SQL 生成器。原生 MCP query 经进程内 HTTP 调用 SQL Serve。核对全列明细多重集、COUNT(*)、按公开维度分组，各一次 SQL。另用 Serve 直接验证 LIMIT 边界拒绝和撤权，累计四次提交。独立 execute 基准另计。真实用例通过时写入 `/tmp/sdm-accept/evidence/serve-delivery.json`，失败时旧文件不能代表本次执行。真实 OIDC、生产 LLM 和线上发布不在本复测范围。
+
+<a id="sdm-metrics"></a>
+## 第 51 号接口 · 指标发现和查询
+
+在受信注册表的单个连接器对象中设置 `"discoverMetrics": true`，重启专用扫描进程并重扫。默认为 false。元数据凭据须能读取指标目录。检查版本清单的 `metricRefs`，按变化后的摘要复审。关闭时移除该字段再重扫。目录分页失败时先核实服务权限和目录变化，避免以残缺清单替换审核依据。
+
+指标查询是连接器内部的只读 API。受信调用方传入获准的 SDM 地址、查询凭据提供方和每次请求的授权函数。授权函数须结合当前主体、域、模型、凭据范围、指标编码、维度、条件及查看 SQL 权限核准路径和完整请求体。提交前与交付前均调用，拒绝时不交付。
+
+```python
+from sdm_connector.metric_client import SdmMetricClient
+
+client = SdmMetricClient(binding.endpoint, credential_provider=query_provider, authorize=authorize_metric)
+result = client.request("definition", "m_amount", options={"dimensions": ["region"], "limit": 20})
+plan = client.request("derived", "m_close_rate", options={"limit": 20}, sql_only=True)
+```
+
+每次传一个已发布编码，口径用 `caliber`。支持结构化 filters、time、splits、conditions、filter_tree 和 analysis_drill。基础指标可附 aggregation 和 calibers。时间粒度支持 day、month、quarter、year。常规结果只返回 columns、rows、row_count。查看 SQL 仅返回编译结果，不自动执行。此客户端不向 MCP 自动开放指标，也不接受原始 where 片段。
+
+## 单套服务凭据与自动续期
+
+平台第 50 号文档和 ViewModelMetadataController 已提供支持服务身份的发布态元数据接口。配置以下注册项，保留源内其他字段。
+
+```json
+{
+  "metadataCredentialRef": "sdm-service",
+  "queryCredentialRef": "sdm-service",
+  "models": ["S00017G"],
+  "publishedModelCodes": {"S00017G": "item_impl_detail"},
+  "discoverMetrics": false
+}
+```
+
+SDM_API_KEYS_FILE 文件顶层使用同一 sdm-service 引用，配置 apk_ 开头的 ak 与 sk_ 开头的 sk。Scan 和 SQL Serve 都设置此文件路径，SQL Serve 配置 queryAuthMode 为 service_token。API Key 需要模型 view、query 权限，COA 自身调用者权限及源端数据范围仍按原证据核验。
+
+连接器向同源 POST /v1/auth/token 提交 {"accessKey": "<sk>"}。平台返回 code=200、data.token、data.token_type=Bearer 和 data.expires_in=7200。进程内缓存使用单调时钟，长有效期提前 60 秒续期，短有效期提前十分之一。每次使用读取密钥，轮换触发重新换票。缓存按提供方独立保存，多个进程分别换票。平台没有 refresh_token，续期是再次用原密钥请求令牌。401/403 不自动重放业务 SQL。令牌和密钥不落磁盘缓存。
+
+Scan 与 Serve 元数据复核使用 GET /v1/views/item_impl_detail、/inputs、/outputs、/relations、/api-protocol 和可选 /dag。ID 与编码映射来自受信注册表，发布详情的扁平 ViewResponse 转为既有内部协议。控制台接口仍禁止服务身份，指标目录发现暂时关闭，不作为本链路前置。Model 在 COA 执行审核、归纳和发布，不需要 SDM 用户登录令牌。
+
+省略 publishedModelCodes 时保留原控制台入口。回退到旧配置需显式恢复用户凭据，不会因服务接口失败自动改道。元数据入口、认证模式或身份改变后重扫并复核绑定及放行证据。
+
+验证依据为平台源码与自动化契约测试。2026-12-29 本次线上复测仍返回 nginx 503，且没有已配置的真实服务密钥，未登记真实换票或整链验收通过。

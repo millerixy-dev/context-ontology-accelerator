@@ -1,0 +1,6 @@
+{
+  "sdm-query": {
+    "ak": "<SDM id: apk_...>",
+    "sk": "<SDM api_key: sk_...>"
+  }
+}

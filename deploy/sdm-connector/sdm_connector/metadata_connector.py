@@ -62,11 +62,14 @@ _PK_COLUMNS_FIELD = "columns"
 class SdmMetadataConnector:
     """Turn one trusted binding's whitelisted models into native discovery objects."""
 
-    def __init__(self, client: SdmApiClient, manifest: VersionManifest, *, database: str) -> None:
+    def __init__(
+        self, client: SdmApiClient, manifest: VersionManifest, *, database: str, discover_metrics: bool = False
+    ) -> None:
         """Bind the metadata API client, the version manifest and the declared database."""
         self._client = client
         self._manifest = manifest
         self._database = database
+        self._discover_metrics = discover_metrics
 
     def discover_models(
         self,
@@ -109,8 +112,14 @@ class SdmMetadataConnector:
         exclude_re = compile_filter(table_exclude_filter, "tableExcludeFilter")
         tables: list[Table] = []
         mapped_names: list[str] = []
+        metrics = self._client.metric_references(model_codes) if self._discover_metrics else None
         for code in model_codes:
-            table = self._discover_model(code, namespace_id=namespace_id, source_id=source_id)
+            table = self._discover_model(
+                code,
+                namespace_id=namespace_id,
+                source_id=source_id,
+                metric_refs=metrics[code] if metrics is not None else None,
+            )
             mapped_names.append(table.name)
             if include_re is not None and not include_re.match(table.name):
                 logger.info("sdm_model_out_of_include_filter code=%s table=%s", code, table.name)
@@ -131,7 +140,9 @@ class SdmMetadataConnector:
         tables.sort(key=lambda t: t.name)
         return DiscoveredMetadata(tables=tables, filter_warnings=filter_warnings)
 
-    def _discover_model(self, code: str, *, namespace_id: str, source_id: str) -> Table:
+    def _discover_model(
+        self, code: str, *, namespace_id: str, source_id: str, metric_refs: list[dict[str, str]] | None = None
+    ) -> Table:
         """Read one model's published contract, verify it, and build its table."""
         protocol = _as_dict(self._client.api_protocol(code), "api-protocol", code)
         detail = _as_dict(self._client.detail(code), "detail", code)
@@ -222,6 +233,7 @@ class SdmMetadataConnector:
                     for field in exposed
                 ],
                 "hiddenFields": hidden,
+                **({"metricRefs": metric_refs} if metric_refs is not None else {}),
                 "fixedInputs": fixed_inputs,
                 "primaryKeyEvidence": _pk_evidence(primary_key, relations),
                 "declaredUnverifiedKeys": declared_unverified,
