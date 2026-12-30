@@ -8,7 +8,8 @@ connector's canonical contract documents (the SDM-02-era desensitized fixture
 shape): every page is wrapped in ``{"item": ...}`` (list pages in
 ``{"items": ..., "total": ...}``), identity is nested (``protocol_meta`` on the
 protocol page, ``asset`` on the detail page) with snake_case keys and integer
-versions, and the role vocabulary is ``attribute|dimension|measure``.
+versions, and the outputs role vocabulary is the platform contract's
+``attribute|dimension|measure|time|id`` (module 23, ``role`` field).
 
 This module is the read-boundary adapter. ``normalize_document`` turns one
 live metadata document into its canonical contract shape; the cross-page
@@ -35,10 +36,11 @@ plus the existing fixture documents):
   the single canonical slot, order preserved); ``modelId``/``granularity``
   have no live counterpart and stay absent (manifest defaults).
 * outputs: ``items`` → ``fields``; ``platform_type`` → ``dataType``;
-  ``is_exposed`` → ``exposed``; ``measure`` → ``metric``, ``dimension`` →
-  ``attribute`` (the canonical vocabulary is attribute|metric — a dimension is
-  a non-metric field); entries carry no ``description`` key and none is
-  invented.
+  ``is_exposed`` → ``exposed``; ``measure`` → ``metric``, ``dimension``/
+  ``time``/``id`` → ``attribute`` (the canonical vocabulary is attribute|metric
+  — a dimension, a time field and an identifier are all non-metric fields;
+  the live vocabulary is the platform contract's five-value role enumeration,
+  module 23); entries carry no ``description`` key and none is invented.
 * inputs: entry list passes through for :func:`sdm_connector.metadata_connector._split_inputs`;
   ``builtins`` rides along because the sort requirement lives there, not on
   the protocol page.
@@ -61,7 +63,13 @@ PAGE_END_SEMANTICS = "page-returned-rows"
 
 _HEX = re.compile(r"[0-9a-fA-F]{32,}")
 
-_ROLE_MAP = {"attribute": "attribute", "measure": "metric", "dimension": "attribute"}
+_ROLE_MAP = {
+    "attribute": "attribute",
+    "measure": "metric",
+    "dimension": "attribute",
+    "time": "attribute",
+    "id": "attribute",
+}
 
 # The top-level feature keys that identify a document already in the canonical
 # contract shape, per stage — the shape-feature routing of the design.

@@ -5,8 +5,9 @@
 
 The live SDM service publishes its metadata in a drifted envelope (``{item}``
 wrappers, snake_case identity nested in ``protocol_meta``/``asset``, integer
-versions, bare-hex checksums, ``is_exposed``, ``attribute|dimension|measure``
-roles). The adapter at ``api_client.request()`` maps one live document to the
+versions, bare-hex checksums, ``is_exposed``, the platform contract's
+``attribute|dimension|measure|time|id`` output roles). The adapter at
+``api_client.request()`` maps one live document to the
 canonical contract shape per stage and refuses unmappable shapes. What is
 pinned here:
 
@@ -37,7 +38,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SDM_DIR = _REPO_ROOT / "deploy" / "sdm-connector"
+_SDM_DIR = _REPO_ROOT / "deploy" / "shared" / "sdm-connector"
 _CANONICAL_DIR = _SDM_DIR / "fixtures" / "s00017h_v3"
 _LIVE_DIRS = {view: _SDM_DIR / "fixtures" / f"{view.lower()}_live_envelope" for view in ("S00017H", "S00017G")}
 
@@ -46,7 +47,7 @@ if (
     or not _CANONICAL_DIR.exists()
     or not all(directory.exists() for directory in _LIVE_DIRS.values())
 ):
-    pytest.skip("deploy/sdm-connector/ fixtures are absent from this checkout", allow_module_level=True)
+    pytest.skip("deploy/shared/sdm-connector/ fixtures are absent from this checkout", allow_module_level=True)
 
 # isort: off
 
@@ -154,6 +155,15 @@ def test_outputs_page_maps_items_roles_and_exposure() -> None:
     dimension = next(field for field in body["fields"] if field["name"] == "legal_period")
     assert dimension["role"] == "attribute"
     assert all("description" not in field for field in body["fields"])
+
+
+def test_outputs_page_maps_the_contract_time_and_id_roles() -> None:
+    body = _live("S00017G", "outputs")
+    body["items"][0]["role"] = "id"
+    body["items"][1]["role"] = "time"
+    normalized = _normalize("outputs", body)
+    assert normalized["fields"][0]["role"] == "attribute"
+    assert normalized["fields"][1]["role"] == "attribute"
 
 
 def test_inputs_page_keeps_entries_and_builtins() -> None:
