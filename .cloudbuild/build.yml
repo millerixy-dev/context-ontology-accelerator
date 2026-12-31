@@ -45,10 +45,11 @@ steps:
             set -eu
             cd "$WORKSPACE"
             export COA_BUILD_PLATFORM=linux/amd64
-            bash deploy/enterprise-k8s/sdm-rdflib/build-images.sh "$COMMIT_ID"
-            bash deploy/enterprise-k8s/sdm-rdflib/smoke-images.sh "$COMMIT_ID"
             printf '%s' "$REGISTRY_PASSWORD" | docker login registry-3rd.xhszjs.com --username "$REGISTRY_USER" --password-stdin
             trap 'docker logout registry-3rd.xhszjs.com >/dev/null 2>&1 || true' EXIT
+            export AMAZONLINUX_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/amazonlinux@sha256:fe18d1ee02440b6480eb4a045be052e9aeaf9bf5029368f09d3425ddab2bfa0a
+            bash deploy/enterprise-k8s/sdm-rdflib/build-images.sh "$COMMIT_ID"
+            bash deploy/enterprise-k8s/sdm-rdflib/smoke-images.sh "$COMMIT_ID"
             for image in coa-sdm-backend coa-sdm-web; do
               target="registry-3rd.xhszjs.com/$REGISTRY_NS/$image:$COMMIT_ID"
               docker tag "$image:$COMMIT_ID" "$target"

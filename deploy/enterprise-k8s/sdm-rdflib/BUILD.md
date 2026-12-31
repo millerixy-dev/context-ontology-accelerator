@@ -72,19 +72,28 @@ flowchart LR
 
 ### CodeArts 控制台逐行配置
 
-在同一个 x86 Docker 任务中按顺序执行，构建上下文均为仓库根目录。先执行下文 4.2 的合约生成和前端构建。使用支持 `docker build --platform linux/amd64` 和 Dockerfile 专用 `.dockerignore` 的 Docker/BuildKit。若旧工具无法识别这些选项，请切换构建工具版本。
+在同一个 x86 Docker 任务中按顺序执行，构建上下文均为仓库根目录。先执行下文 4.2 的合约生成和前端构建。“执行Docker命令”步骤的参数白名单拒绝 `--platform`，报错 `DEV.CB.0210088`。请使用原生 Linux x86_64 Docker 构建节点，确认默认构建平台为 linux/amd64，且支持 Dockerfile 专用 `.dockerignore`。如需显式指定平台，使用可执行完整 Docker CLI 的 Shell 步骤调用 `build-images.sh`。
 
 第 1 行登录后，在“参数”栏分别填写下列内容。第 2 行生成临时基础镜像，第 3 行通过 `SERVE_IMAGE` 引用它。仅推送第 3、4 行的产物。删除原第 7 行的 VKG 推送，最后执行 logout。
 
 | 原序号 | 命令 | 参数 |
 |---|---|---|
-| 2 | build | `--platform linux/amd64 -f packages/context-manager/Dockerfile -t coa-serve:${COMMIT_ID} .` |
-| 3 | build | `--platform linux/amd64 -f deploy/enterprise-k8s/sdm-rdflib/Dockerfile --build-arg SERVE_IMAGE=coa-serve:${COMMIT_ID} -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID} .` |
-| 4 | build | `--platform linux/amd64 -f deploy/enterprise-k8s/sdm-rdflib/Web.Dockerfile -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID} .` |
+| 2 | build | `-f packages/context-manager/Dockerfile --build-arg AMAZONLINUX_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/amazonlinux@sha256:fe18d1ee02440b6480eb4a045be052e9aeaf9bf5029368f09d3425ddab2bfa0a -t coa-serve:${COMMIT_ID} .` |
+| 3 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Dockerfile --build-arg SERVE_IMAGE=coa-serve:${COMMIT_ID} -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID} .` |
+| 4 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Web.Dockerfile -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID} .` |
 | 5 | push | `registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID}` |
 | 6 | push | `registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID}` |
 
-内网构建时，在第 2 行保留现有 `--build-arg AMAZONLINUX_IMAGE=...` 完整镜像地址。第 2、3 行按需保留包源参数 `PIP_INDEX_URL` 和 `UV_DEFAULT_INDEX`。前端基础镜像由 Web.Dockerfile 固定，内网需能拉取该镜像或使用对应镜像代理。手工配置直接使用仓库标签。若需自动冒烟、摘要清单及离线归档，使用仓库 CodeArts 流水线。
+第 2 行使用内网 Amazon Linux 镜像，构建前需登录该仓库。第 2、3 行按需保留包源参数 `PIP_INDEX_URL` 和 `UV_DEFAULT_INDEX`。前端基础镜像由 Web.Dockerfile 固定，内网需能拉取该镜像或使用对应镜像代理。手工配置直接使用仓库标签。若需自动冒烟、摘要清单及离线归档，使用仓库 CodeArts 流水线。
+
+### 构建池排障
+
+- `COCT.1140009.400` 表示 CodeArts 在解析参数时找不到任务变量。使用 `${PIP_INDEX_URL}` 前，在任务参数中定义同名变量并填入实际可访问的 Python Simple 索引地址。仅在前置 Shell 中 export 变量无法保证后续 Docker 步骤可见。
+- 核对构建任务绑定的 CodeHub 分支。若 GitHub 与 CodeHub 分支同名但提交不同，先同步目标提交，再核对检出日志。旧任务遇到 uv 安装失败会跳过质量检查及生成步骤。构建池需预置 Python 3.12 和 uv 0.13.4，并按 4.2 生成合约及 Web dist。
+
+- 若 `coa-serve` 在 `pip install uv==0.13.4` 报 `from versions: none`，检查 Docker 构建网络能否访问 Python 包索引，以及镜像源是否已同步该版本的 Linux x86_64 wheel。第 2、3 行都传入 `--build-arg PIP_INDEX_URL=${PIP_INDEX_URL} --build-arg UV_DEFAULT_INDEX=${PIP_INDEX_URL}`，将任务变量指向已验证的内网 Simple 索引。使用无凭据的地址，避免把密钥写入构建参数。pip 安装 uv，uv 再从索引解析应用依赖。
+- 若随后出现 `No such image: coa-serve`，先检查第 2 行是否成功生成基础镜像。核对 `git rev-parse HEAD`、`COMMIT_ID` 与预期发布提交，确认仓库包含 `deploy/enterprise-k8s/sdm-rdflib/unified_api.py`。
+- Amazon Linux 的 dnf 使用独立的 RPM 源。即使基础镜像来自内网，构建仍会访问 RPM 仓库。若 CDN 超时，检查构建网络或配置可用的企业 RPM 镜像源。
 
 ### 4.1 工具与输入
 
