@@ -83,6 +83,8 @@ In both branches, never create the root as a side effect: do not run `openspec i
    - `planningHome`, `changeRoot`, `artifactPaths`, and `actionContext`: path and scope context
    - `artifacts`: List of artifacts with their status (`done`, `skipped`, or other)
 
+   For a repo-local `tasks-then-plan` or `plan-then-tasks` change, run `uv run --locked python scripts/validate_agent_driven.py --change "<name>"` at the project root. Stop on failure and report the errors before syncing or archiving.
+
    **If any artifacts are neither `done` nor `skipped`** (skipped artifacts satisfy the requirement - the change declares skip_specs):
    - Display warning listing incomplete artifacts
    - Ask the user to confirm they want to proceed

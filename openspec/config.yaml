@@ -1,19 +1,73 @@
-schema: spec-driven
+schema: tasks-then-plan
 
 context: |
   Language: zh-CN
   All artifacts must be written in zh-CN.
   Keep OpenSpec structural headings and SHALL/MUST keywords in English.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+complexity:
+  levels:
+    L1:
+      min_score: 0
+      max_score: 3
+      tier: 轻量
+      models:
+        openai: [GPT-6 Luna]
+        other: [GLM-5.3-Flash]
+    L2:
+      min_score: 4
+      max_score: 6
+      tier: 常规
+      models:
+        openai: [GPT-6.1 Terra]
+        other: [Kimi-K3.2-Flash, DeepSeek-V4.1-Flash]
+    L3:
+      min_score: 7
+      max_score: 10
+      tier: 高能力
+      models:
+        openai: [GPT-6.2 Sol, GPT-6.2 Sol Work, GPT-6.1 Sol, GPT-6 Sol]
+        other: [MiniMax-M4]
+    L4:
+      min_score: 11
+      max_score: 15
+      tier: 旗舰
+      models:
+        openai: [GPT-6.3 Astra, GPT-6.2 Astra, GPT-6 Astra]
+        other: [GLM-5.4, Kimi-K3.1-Pro]
+
+# 实现规划与任务清单共用同一套粒度判断标准。
+rules:
+  implementation:
+    - &task_granularity |-
+      逐项评估任务粒度。发现拆分信号时，沿可独立验收的工程结果划分任务，重新检查各项依赖和验收条件。
+      目标：每项任务只交付一个明确的工程目标。包含多个可独立交付的目标时，按目标拆分。
+      验收：写明验证方式及可观察的通过条件。无法单独判断是否完成时，拆出可独立验证的结果。
+      上下文：明确相关模块、代码范围和入口。需要反复探索多个子系统时，按职责边界拆分。
+      技术决策：实现路径基本确定。仍有多个关键架构决策时，先在设计中明确取舍，再规划实现任务。
+      失败恢复：明确失败后可继续执行的断点。需要大范围重新分析时，拆出可验证的中间成果。
+      依赖关系：列明前置条件和任务编号。存在隐含依赖时补齐前置条件，存在循环依赖时先调整边界并消除环路。
+      执行周期：一次会话内可完成实现和验证。预计需要多次重建上下文时，按可独立验收的阶段拆分。
+      文件数量、代码行数和 Token 数量仅作辅助估计。粒度与复杂度分别评估，例如修改一行分布式锁代码可能比实现十个 CRUD 接口更难。
+    - |-
+      逐任务独立评估复杂度。下列各维度依次对应 0、1、2、3 分，按实际实现路径逐项取一个整数并说明依据。
+      上下文范围：单函数 / 单模块 / 多模块 / 跨系统
+      实现不确定性：套用模板 / 已有类似实现 / 需要方案选择 / 需要探索验证
+      推理难度：机械修改 / 普通业务逻辑 / 复杂状态或算法 / 分布式一致性等
+      依赖复杂度：无依赖 / 单一依赖 / 多个依赖 / 跨服务协同
+      验证难度：静态检查 / 单元测试 / 集成测试 / 复杂环境验证
+    - |-
+      五项直接相加，按总分选择复杂度等级和推荐模型档位。每档列出可选模型，由执行环境选择具体模型。
+      # BEGIN generated complexity rules
+      L1 0-3 分：轻量（GLM-5.3-Flash） OpenAI：GPT-6 Luna
+      L2 4-6 分：常规（Kimi-K3.2-Flash、DeepSeek-V4.1-Flash） OpenAI：GPT-6.1 Terra
+      L3 7-10 分：高能力（MiniMax-M4） OpenAI：GPT-6.2 Sol、GPT-6.2 Sol Work、GPT-6.1 Sol、GPT-6 Sol
+      L4 11-15 分：旗舰（GLM-5.4、Kimi-K3.1-Pro） OpenAI：GPT-6.3 Astra、GPT-6.2 Astra、GPT-6 Astra
+      # END generated complexity rules
+      OpenAI 推荐模型按每档列出的顺序选择，新任务优先首项。已有 Work 会话可沿用 GPT-6.2 Sol Work，
+      既有 Sol 或 Astra 工作流可沿用对应档位的旧版。独立 Chat 中的 GPT-6 选项按 GPT-6 Sol 处理。
+  tasks:
+    - *task_granularity
 
 # Per-operation guidance (optional)
 # Add advisory guidance for how apply and archive work should be conducted.

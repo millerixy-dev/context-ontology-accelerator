@@ -86,7 +86,9 @@ In both branches, never create the root as a side effect: do not run `openspec i
 
 4. **Read context files**
 
-   Read every file path listed under `contextFiles` from the apply instructions output.
+   For repo-local `tasks-then-plan` changes, follow the schema's apply instruction. The main agent validates the plan, reads the change goals, task list and global review, and uses `contextFiles` as an index. Load the current task design and its referenced decisions, scenarios and inputs on demand. Give each worker only the task context specified by the schema, without the full conversation or other task designs. The main agent handles lifecycle actions.
+
+   For other workflows, read every file path listed under `contextFiles` from the apply instructions output.
    The files depend on the schema being used:
    - **spec-driven**: proposal, specs, design, tasks
    - Other schemas: follow the contextFiles from CLI output
@@ -108,6 +110,8 @@ In both branches, never create the root as a side effect: do not run `openspec i
 
 6. **Implement tasks (loop until done or blocked)**
 
+   For repo-local `tasks-then-plan` changes, the main agent schedules eligible tasks, reviews the diff and verification evidence, and owns checkbox updates. Workers report results and deviations. Apply the schema's D1/D2/D3 rules before the general pause rules below. Pause affected work for D2/D3 until the main agent has revised, reviewed and validated the plan and refreshed the task context. Independent work can continue.
+
    For each pending task:
    - Show which task is being worked on
    - Make the code changes required
@@ -121,7 +125,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
 
    **Pause if:**
    - Task is unclear → ask for clarification
-   - Implementation reveals a design issue → suggest updating artifacts
+   - Implementation reveals a design issue outside the deviation workflow above → suggest updating artifacts
    - A task needs work beyond what the spec and tasks describe, or you are tempted to drop, narrow, defer, or accept exceptions to specified behavior to make it fit → surface the added scope and ask; do not absorb it silently
    - Error or blocker encountered → report and wait for guidance
    - User interrupts
@@ -190,7 +194,7 @@ What would you like to do?
 - Keep going through tasks until done or blocked
 - Always read context files before starting (from the apply instructions output)
 - If task is ambiguous, pause and ask before implementing
-- If implementation reveals issues, pause and suggest artifact updates
+- Follow the `tasks-then-plan` deviation workflow when applicable. Otherwise pause and suggest artifact updates for implementation issues.
 - Keep code changes minimal and scoped to each task
 - Update task checkbox immediately after completing each task
 - Pause on errors, blockers, or unclear requirements - don't guess

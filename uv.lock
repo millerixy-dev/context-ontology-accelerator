@@ -694,6 +694,7 @@ source = { virtual = "." }
 [package.dev-dependencies]
 dev = [
     { name = "boto3-stubs", extra = ["bedrock-runtime"] },
+    { name = "markdown-it-py" },
     { name = "moto", extra = ["dynamodb"] },
     { name = "mypy" },
     { name = "pillow" },
@@ -704,6 +705,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-timeout" },
     { name = "pytest-xdist" },
+    { name = "pyyaml" },
     { name = "ruff" },
     { name = "types-pyyaml" },
     { name = "types-requests" },
@@ -714,6 +716,7 @@ dev = [
 [package.metadata.requires-dev]
 dev = [
     { name = "boto3-stubs", extras = ["bedrock-runtime"], specifier = ">=1.35" },
+    { name = "markdown-it-py", specifier = ">=4.0" },
     { name = "moto", extras = ["dynamodb", "sqs"], specifier = ">=5.0" },
     { name = "mypy", specifier = "==1.20.1" },
     { name = "pillow", specifier = ">=13.0.0" },
@@ -724,6 +727,7 @@ dev = [
     { name = "pytest-cov", specifier = ">=6.0" },
     { name = "pytest-timeout", specifier = ">=2.3" },
     { name = "pytest-xdist", specifier = ">=3.0" },
+    { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff", specifier = ">=0.8" },
     { name = "types-pyyaml", specifier = ">=6.0" },
     { name = "types-requests", specifier = ">=2.32.0" },

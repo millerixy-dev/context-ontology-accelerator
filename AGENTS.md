@@ -104,7 +104,10 @@ v0.7 中的 Neo4j 接入设计暂缓实施。当前查询开发参见 [SDM 自�
 
 ## 关键约定
 
-- **OpenSpec** Agent 侧操作优先使用 `.agents/skills/` 下的 `openspec-*` skill（主入口 `openspec` 按意图路由到探索、提案、实施、归档等）；skill 未覆盖或需直接执行时用下述命令。两条通道都遵守本条与下文的提交粒度、tag、归档时序约定；skill 步骤中的 `openspec` 命令同样以 `pnpm exec openspec` 调用。CLI 统一使用仓库锁定的 2.3.0，通过 `pnpm exec openspec` 调用（`package.json` 的 `@fission-ai/openspec`）。不要用全局安装的 `openspec`，本机可能存在版本不同的旧版，校验与指令结果不代表锁定版本。`openspec` 没有 `apply` 子命令，实施阶段用 `pnpm exec openspec instructions apply --change <name> --json` 取任务清单与上下文。规格与变更位于 `openspec/`，schema 为 `spec-driven`，正文用 zh-CN 并保留英文结构标题与 SHALL/MUST。
+- **OpenSpec** Agent 侧操作优先使用 `.agents/skills/` 下的 `openspec-*` skill（主入口 `openspec` 按意图路由到探索、提案、实施、归档等）；skill 未覆盖或需直接执行时用下述命令。两条通道都遵守本条与下文的提交粒度、tag、归档时序约定；skill 步骤中的 `openspec` 命令同样以 `pnpm exec openspec` 调用。CLI 统一使用仓库锁定的 2.3.0，通过 `pnpm exec openspec` 调用（`package.json` 的 `@fission-ai/openspec`）。不要用全局安装的 `openspec`，本机可能存在版本不同的旧版，校验与指令结果不代表锁定版本。`openspec` 没有 `apply` 子命令，实施阶段用 `pnpm exec openspec instructions apply --change <name> --json` 取任务清单与上下文。规格与变更位于 `openspec/`，新变更默认使用 `tasks-then-plan`，已有变更遵循各自的 `.openspec.yaml`。两个自定义流程均可在提案后并行编写规格与架构设计。实施前读取实现计划，验收通过后仅在任务清单勾选进度。正文用 zh-CN 并保留英文结构标题与 SHALL/MUST。
+- **先拆任务，再做详细设计**　默认使用 [tasks-then-plan](openspec/schemas/tasks-then-plan/schema.yaml)。主 Agent 先编写 `tasks.md`，逐项完成 `implementations/T<X.Y>.md`，在 `design.md` 记录全局设计审查。主 Agent 按任务提供上下文、处理 D2/D3 偏差并负责验收和勾选。子 Agent 在指定范围内自主编码、测试和处理 D1 偏差。
+- **先写整体实现计划，再拆任务**　用 `--schema plan-then-tasks` 选择 [plan-then-tasks](openspec/schemas/plan-then-tasks/schema.yaml)。先在 `implementation.md` 规划实现单元，再按同一编号生成 `tasks.md`。
+- **自定义流程校验**　完成提案、修改已完成的计划、实施前及归档前运行 `uv run --locked python scripts/validate_agent_driven.py --change <name>`。修复所有错误后继续。用 `--all` 检查所有活动的 tasks-then-plan 和 plan-then-tasks 变更，包括尚未补齐工件的变更。校验器读取 OpenSpec 的实际任务清单，检查工件完整性、UML、实现计划必填项、依赖图、任务编号与验收条件。按 [项目配置](openspec/config.yaml) 重算各任务的五维复杂度总分，核对等级、OpenAI 推荐模型和模型档位。修改 complexity.levels 后运行 \`uv run --locked python scripts/validate_agent_driven.py --sync-rules\` 同步生成指令。Mermaid 语法检查使用 pnpm 安装的依赖。使用 PlantUML 时可安装 plantuml 命令、指定 PLANTUML_JAR，或执行 \`mvn dependency:get -Dartifact=net.sourceforge.plantuml:plantuml:1.2025.4 -Dtransitive=false\`。评审时核实省略事实和图的业务语义。归档仍须执行 OpenSpec 严格校验。
 - **API 合约**以 `models/src/main/smithy/` 为准。修改模型后运行 `make generate`，再检查服务端实现和调用方。不要手改 `smithy-generated/` 下的 OpenAPI、Python 接口或 TypeScript 客户端。
 - **权限**区分命名空间角色和平台角色。修改授权、检索或查询逻辑时，验证合法访问、未授权访问及跨命名空间隔离，避免扩大数据可见范围。
 - **Python** 使用 uv、Ruff 和 mypy。按 [ruff.toml](ruff.toml) 保持 120 字符行宽，服务和库代码使用 Google 风格文档字符串。
@@ -124,11 +127,12 @@ v0.7 中的 Neo4j 接入设计暂缓实施。当前查询开发参见 [SDM 自�
 
 ## OpenSpec 设计工件中的 UML 建模
 
-涉及组件结构、接口契约或运行行为的 change，其 `design.md` 默认至少包含一张 UML 类图和一张 UML 序列图，分别表达静态结构和动态交互。Agent 先明确设计问题，再选择图的范围与细节层次，按需补充其他 UML 图，无需枚举所有类和调用。
+两个自定义流程的 `design.md` 均按各自的 schema 逐项判断类图、序列图和活动图，默认各至少一张。Agent 先明确设计问题，再选择图的范围与细节层次，按需补充其他 UML 图。沿用 `spec-driven` 的变更涉及组件结构、接口契约或运行行为时默认至少绘制类图和序列图。
 
 - **类图**　表达关键职责、接口、依赖、扩展点及扩展方式，区分已有实现与拟议变更。模块或函数作为节点时注明其含义。
 - **序列图**　围绕关键场景表达参与者、系统边界、调用顺序及数据交接，覆盖影响设计的失败、异步或重试路径。
-- **不适用说明**　纯文档、文案或简单配置调整，如果没有相关结构或交互变化，可在 `design.md` 简述相应图型不适用的原因。
+- **活动图**　表达动作、角色、分支、并行和异常恢复，标明起止条件。
+- **省略条件**　逐图说明变更事实、核对位置及替代说明。类图要求结构、职责、接口及依赖均无变化且无需解释这些关系。序列图要求交互无变化且无需解释时序或消息契约。活动图要求流程不变，或仅涉及无分支、循环、并发、交接及异常路径的单一线性动作。纯文档、文案或简单配置也须逐项判断。
 - **伞 change**　从总体契约层面表达结构和阶段交互，引用实施 change 的细节图。
 
 | 设计问题 | 可选 UML 图 | 表达重点 |

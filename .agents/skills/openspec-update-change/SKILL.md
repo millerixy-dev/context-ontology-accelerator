@@ -75,6 +75,7 @@ Revise existing artifacts. If an artifact is missing, identify it and show the n
      3. Include the new file in step 5's proposed revisions and create it only after the user confirms.
      4. After confirmation, immediately before creation, refresh status and instructions. Verify the artifact is still in scope, not skipped, and partially populated; repeat the concrete-path checks above.
      5. Use a create operation that fails if the target already exists. If `instruction` delegates creation to another skill or command, invoke it only if it can honor the confirmed path and these guardrails; otherwise stop. If any check fails or the confirmed draft is no longer valid, stop and reconcile with the user rather than replacing existing content or choosing a different path.
+   - For a repo-local `tasks-then-plan` plan revision, include the affected task designs and the global design review in the proposed revisions. Follow the `implementation` instructions to reassess dependencies, acceptance evidence and the review verdict.
    - If the change is already coherent, say so and propose no revisions.
 
 5. **Confirm and apply, one artifact at a time**
@@ -85,6 +86,8 @@ Revise existing artifacts. If an artifact is missing, identify it and show the n
      ```bash
      openspec instructions "<artifact-id>" --change "<name>" --json
      ```
+
+   After revising a complete repo-local `tasks-then-plan` or `plan-then-tasks` plan, run `uv run --locked python scripts/validate_agent_driven.py --change "<name>"` at the project root. Report any errors and request confirmation before further edits.
 
 6. **Point to the next step (guidance only - NEVER act on it)**
    - Artifacts with empty `existingOutputPaths` and status `ready` or `blocked` -> give the CLI command for the next ready artifact.

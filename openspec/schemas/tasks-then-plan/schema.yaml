@@ -1,0 +1,288 @@
+name: tasks-then-plan
+version: 1
+description: 先拆任务，再逐项做详细设计和全局审查（tasks.md → implementations/T<X.Y>.md）
+artifacts:
+  - id: proposal
+    generates: proposal.md
+    description: Initial proposal document outlining the change
+    template: proposal.md
+    instruction: |
+      主 Agent 优先使用高推理能力模型，负责 Change 全程规划与最终验收。先在提案中确定目标、范围与影响。
+
+      Sections:
+      - **Why**: 1-2 sentences on the problem or opportunity. What problem does this solve? Why now?
+      - **What Changes**: Bullet list of changes. Be specific about new capabilities, modifications, or removals. Mark breaking changes with **BREAKING**.
+      - **Capabilities**: Identify which specs will be created or modified:
+        - **New Capabilities**: List capabilities being introduced. Each becomes a new `specs/<capability-path>/spec.md`. Name each capability for a durable system behavior (for example, `user-auth`), not the work in this change (for example, `add-login-endpoint`). Choose a cohesive boundary that can own related requirements as the system evolves; avoid broad catch-all capabilities. Use kebab-case for path segments you introduce (e.g., `user-auth` or `identity/user-auth`) and follow the project's existing spec organization.
+        - **Modified Capabilities**: List existing capabilities whose REQUIREMENTS are changing. Only include if spec-level behavior changes (not just implementation details). Each needs a delta spec file. Use the exact existing path under `openspec/specs/`. Leave empty if no requirement changes.
+      - **Impact**: Affected code, APIs, dependencies, or systems.
+
+      IMPORTANT: The Capabilities section is critical. It creates the contract between
+      proposal and specs phases. Research existing specs before filling this in:
+      run `pnpm exec openspec list --specs` for the project's capability inventory, then
+      `pnpm exec openspec show "<spec-id>" --type spec --json --no-scenarios` for any that
+      look related - that returns a capability's purpose and requirement texts
+      without pulling whole spec files into context. Append `--store "<id>"` to
+      both commands only for a registered standalone store, and keep `--type
+      spec`: a change and a spec sharing a name is otherwise an ambiguous-item
+      error. `openspec list` without `--specs` lists in-flight changes, not
+      specs - it never shows what the project already covers. Reuse an existing
+      capability's exact path instead of introducing a near-duplicate name.
+      The filtered read is only an overview. Before deciding what is already
+      covered or what should change, read each relevant spec in full, including
+      scenarios, with `pnpm exec openspec show "<spec-id>" --type spec` (same `--store` rule).
+      Each capability listed here will need a corresponding spec file.
+
+      Every change must either declare at least one capability (new or
+      modified) or explicitly opt out of specs: `openspec validate` rejects a
+      change with zero deltas unless the change's `.openspec.yaml` sets
+      `skip_specs: true`. Use `skip_specs: true` only when no spec-level
+      behavior changes (pure refactor, tooling, docs) - specs describe
+      behavior, so if behavior does not change, no spec should change either.
+      Do not invent a requirement just to satisfy validation.
+
+      Keep it concise (1-2 pages). Focus on the "why" not the "how" -
+      implementation details belong in design.md.
+
+      This is the foundation - specs, design, and tasks all build on this.
+    requires: []
+
+  - id: specs
+    generates: "specs/**/*.md"
+    description: Detailed specifications for the change
+    template: spec.md
+    instruction: |
+      主 Agent 定义可观察的行为契约、验收场景和兼容性要求。
+
+      A spec is a behavior contract, not an implementation plan.
+
+      Good spec content:
+      - Observable behavior users or downstream systems rely on
+      - Inputs, outputs, and error conditions
+      - External constraints (security, privacy, reliability, compatibility)
+      - Scenarios that can be tested or explicitly validated
+
+      Avoid in specs:
+      - Internal class/function names
+      - Library or framework choices
+      - Step-by-step implementation details
+      - Detailed execution plans (plan those per task after tasks.md)
+
+      Quick test: if the implementation can change without changing externally
+      visible behavior, it likely does not belong in the spec.
+
+      Create one spec file per capability listed in the proposal's Capabilities section.
+      `<capability-path>` is the spec directory relative to `specs/` (for example,
+      `user-auth` or `identity/user-auth`). Preserve the full path:
+      - New capabilities: use the exact path from the proposal at `specs/<capability-path>/spec.md`. Any path segment newly introduced in the proposal must be kebab-case. Follow the project's existing organization; do not add a new domain level when the project uses a flat layout.
+      - Modified capabilities: use the exact existing path from `openspec/specs/<capability-path>/` when creating the delta at `specs/<capability-path>/spec.md`. Run `pnpm exec openspec list --specs` to confirm that path before writing the delta, appending `--store "<id>"` only for a registered standalone store - a mistyped or invented path targets a capability that does not exist rather than the one you meant. Do not move or rename the capability.
+
+      Write the spec files one at a time, so the user sees progress and an
+      interrupted run keeps the files it already wrote:
+      - Before writing anything, compare the capabilities the proposal lists
+        with the `specs/<capability-path>/spec.md` files that already exist,
+        and start with the first capability that has no file. Do not rewrite
+        an existing file unless the user asks you to.
+      - Before each file, say in one line which capability you are writing.
+      - Write each file as soon as you have drafted it. Do not plan every file
+        before writing the first.
+      - Stop when every capability the proposal lists has its file.
+
+      There must be at least one spec file unless the change's `.openspec.yaml`
+      sets `skip_specs: true` (no spec-level behavior change) - `openspec validate`
+      rejects a zero-delta change without that marker. If the proposal lists no
+      capabilities and `skip_specs` is not set, revisit the proposal first.
+
+      Delta operations (use ## headers):
+      - **ADDED Requirements**: New capabilities
+      - **MODIFIED Requirements**: Changed behavior - MUST include full updated content
+      - **REMOVED Requirements**: Deprecated features - MUST include **Reason** and **Migration**
+      - **RENAMED Requirements**: Name changes only - use FROM:/TO: format
+
+      Format requirements:
+      - Each requirement: `### Requirement: <name>` followed by description
+      - Use SHALL/MUST for normative requirements (avoid should/may)
+      - Each scenario: `#### Scenario: <name>` with WHEN/THEN format
+      - **CRITICAL**: Scenarios MUST use exactly 4 hashtags (`####`). Using 3 hashtags or bullets will fail silently.
+      - Every requirement MUST have at least one scenario.
+      - Every scenario MUST have a WHEN/GIVEN step (its trigger) and a THEN step (its outcome). A scenario with only AND lines or plain prose still counts as a scenario, but `openspec validate` flags it as a warning: normal validation still passes, but `openspec validate --strict` fails on it.
+      - Keep each requirement's description (the text between `### Requirement:` and its first scenario) to 500 characters or fewer. `openspec validate` flags longer descriptions in ADDED requirements and in the main spec. This is a warning: normal validation still passes, but `openspec validate --strict` fails on it. When writing a new requirement, state one behavior per requirement: move examples and edge cases into scenarios, and split a requirement that covers several behaviors into separate `### Requirement:` blocks, each with its own scenarios. Under MODIFIED, keep the existing requirement block whole; never split, trim or rewrite existing text just to meet the length. Split an existing long requirement only when the user asks for it, in a change made for that purpose: under MODIFIED, keep its header and every scenario and cut its description down to one behavior without changing its meaning, then add each behavior you removed as its own ADDED requirement with its own scenarios.
+
+      New capabilities only: the delta spec's first section is `## Purpose` -
+      one or two sentences (50+ characters, or `openspec validate --strict`
+      reports it as too brief) describing what the capability is for. Archive
+      copies it into the main spec it creates; without it the new main spec is
+      left with a `TBD ... Update Purpose after archive` placeholder to fill in
+      by hand. Do NOT add `## Purpose` to a delta for an existing capability -
+      that spec already has one and the delta's is ignored. To change an
+      existing capability's Purpose - including a leftover `TBD` placeholder -
+      edit `<planningHome.root>/openspec/specs/<capability-path>/spec.md`
+      directly. `planningHome.root` comes from the `openspec instructions ...
+      --json` response. Always use it rather than a repo-relative path: it
+      resolves to the store whenever the change lives in one - whether that
+      came from `--store`, a project `store:` pointer, or a global default
+      store - and to the current repository otherwise. Do not try to work out
+      which case applies; the field already has.
+
+      MODIFIED requirements workflow:
+      1. Locate the existing requirement in `<planningHome.root>/openspec/specs/<capability-path>/spec.md` (the same store-aware root as above)
+      2. Copy the ENTIRE requirement block (from `### Requirement:` through all scenarios)
+      3. Paste under `## MODIFIED Requirements` and edit to reflect new behavior
+      4. Ensure header text matches exactly (whitespace-insensitive)
+
+      Common pitfall: Using MODIFIED with partial content loses detail at archive time.
+      If adding new concerns without changing existing behavior, use ADDED instead.
+
+      Example (a new capability, so its first section is `## Purpose`):
+      ```
+      # Spec Delta
+
+      ## Purpose
+
+      Lets users take their data out of the product in a portable format.
+
+      ## ADDED Requirements
+
+      ### Requirement: User can export data
+      The system SHALL allow users to export their data in CSV format.
+
+      #### Scenario: Successful export
+      - **WHEN** user clicks "Export" button
+      - **THEN** system downloads a CSV file with all user data
+
+      ## REMOVED Requirements
+
+      ### Requirement: Legacy export
+      **Reason**: Replaced by new export system
+      **Migration**: Use new export endpoint at /api/v2/export
+      ```
+
+      Specs should be testable - each scenario is a potential test case.
+    requires:
+      - proposal
+
+  - id: design
+    generates: design.md
+    description: 架构决策、UML 视图与迁移策略
+    template: design.md
+    instruction: |
+      主 Agent 负责架构设计，确定模块边界、技术选型、公共接口、数据契约、关键算法和一致性策略。
+      每个变更都要写 design.md。根据 proposal.md 和现有实现说明设计边界，
+      关联已有规格或已写好的增量规格。记录关键决策、备选方案、取舍、风险与缓解措施。
+      涉及部署或迁移时写明顺序、兼容性和回滚。影响规格、架构或任务拆分的疑问须先解决，
+      仅可将可延后处理的问题留在 Open Questions。明确跨任务接口、依赖与验收边界。具体文件和操作步骤在任务划分后的详细设计中确定。
+
+      类图、序列图、活动图是三项必选 UML 视图，默认各至少一张。先明确设计问题，
+      在 UML 选择表逐项填写「绘制」或「省略」。绘制时给出图的标题或链接。
+      每项省略依据按「变更：具体事实；核对：代码或契约位置；依据：满足该图例外条件的理由」填写。
+      只填写本次变更的具体事实，避免照抄占位说明。只有满足下列对应条件时才可省略，逐项写明变更事实、核对的代码或契约位置，
+      以及承载相关信息的正文或已有图；没有相关行为时明确说明范围。
+      - 类图：展示职责、接口、依赖方向、扩展点和装配方式，区分现有与拟议结构。
+        仅当类型、数据结构、模块职责、接口及依赖关系均无变化，且理解方案无需解释这些关系时可省略。
+        以模块或函数为节点时标注其含义。新增接口或调整职责分配必须画类图。
+      - 序列图：围绕关键场景展示参与者、边界、调用顺序、数据交接以及影响结果的异步、失败和重试。
+        仅当没有新增或改变的跨对象、模块或系统交互，且无需解释调用时序或消息契约时可省略。
+        新增调用、调整执行顺序、改变错误传播或重试策略必须画序列图。
+      - 活动图：展示起止、角色、动作、条件分支、并行与汇合、异常和恢复路径。
+        仅当流程完全不变，或变更限于单一线性动作且无分支、循环、并发、角色交接或异常路径时可省略。
+        新增校验分支、状态驱动的流程或补偿步骤必须画活动图。
+
+      纯文档、文案、简单配置或等价重构可逐项核实后省略全部三图。
+      例如仅修改日志措辞时，指明对应日志语句及保持不变的调用和控制流。
+      配置改变路由或重试时仍须绘制受影响的图。工作量、篇幅和已有其他图型均不能作为省略理由。
+      例如仅调整单模块的校验条件，若接口、职责及交互均不变且无需解释这些关系，
+      可分别说明类图和序列图的省略依据，仍须用活动图展示通过与拒绝分支。
+      伞 change 展示总体契约和阶段交互，链接实施 change 的细节图。可直接引用覆盖本次设计的
+      已有图，标明路径、锚点和覆盖范围，计为「绘制」。证据不足时绘制对应图。
+
+      将图放在对应的 Class Diagram、Sequence Diagram、Activity Diagram 标题下。
+      使用 Mermaid 的 classDiagram、sequenceDiagram 和表达 UML 活动语义的 flowchart，
+      或使用 PlantUML 的 @startuml 和 @enduml，分别写出类型、参与者及消息、起点及动作。
+      引用图时用 Markdown 链接指向 openspec/ 下的 Markdown 文件和图所在标题锚点。按问题补充组件图、部署图、组合结构图、用例图或状态机图。
+      每图说明关键决策和约束，沿关键场景核对图、正文与规格的名称、接口、状态及异常路径。
+      评审时检查图型、语法并核实设计覆盖范围及省略理由是否成立。
+      预留 Global Design Review 章节，待所有任务详细设计完成后由主 Agent 填写。
+    requires:
+      - proposal
+
+  - id: tasks
+    generates: tasks.md
+    description: 按可独立验收的行为和交付边界划分任务
+    template: tasks.md
+    instruction: |
+      主 Agent 根据 proposal.md、规格场景和 design.md 的架构约束划分任务。若 skip_specs 为 true，
+      以提案范围和现有行为为依据。核对设计中的 UML 选择和省略依据。
+      按业务行为、技术边界和验收结果分组。每项对应一个可独立验证、可恢复的交付目标。
+      先依据项目 rules.tasks 估算粒度，随后在详细设计中结合源码核实。
+      覆盖每个规格场景、相关测试和文档。涉及扩展时覆盖启用、关闭及依赖失效的契约验证。
+      按依赖顺序使用 ## 编号标题分组。每项独占一行，格式为
+      `- [ ] X.Y 目标；前置：编号；验收条件：可观察的通过条件`。列出直接前置编号，
+      多项用逗号分隔，无依赖写无。将规格场景、设计章节和验证方法写入对应详细设计。
+      检查编号唯一、依赖无环且前置项在前。更新时保留已验收项和已有编号。
+      将跨任务集成验收列为最后一项，依赖所有相关交付。归档操作用普通列表记录。
+      仅实际任务使用复选框。完成后核对 OpenSpec 识别的任务数、顺序和覆盖范围。
+    requires:
+      - specs
+      - design
+
+  - id: implementation
+    generates: "implementations/T*.md"
+    description: 主 Agent 逐任务完成详细设计和执行复杂度评估，再做全局设计审查
+    template: implementation.md
+    instruction: |
+      主 Agent 在 tasks.md 完成后立即按依赖顺序为每项任务生成一份详细设计，例如 implementations/T1.2.md。
+      阅读提案、规格、设计及相关源码、测试、配置。跳过规格时引用提案和现有行为。
+      简单任务可简写，仍须填全章节。标题沿用编号和目标，逐字引用验收条件，保持前置编号一致。
+      在 References 中精确定位规格场景和设计决策。Inputs 列出前置任务交付的接口、数据和保证，
+      无前置时注明起始条件。Read 列出相关源码、测试、配置的路径及入口。Target Files 限定可写范围。
+      明确复用路径、接口、关键步骤、约束、失败恢复点及验证命令。局部编码细节由子 Agent 决定。
+      依据项目 rules.implementation 逐项复核粒度。若任务过大，保留原编号给首个可验收结果，
+      给其他结果分配未用编号，按依赖顺序更新清单和下游设计。核对原验收范围、依赖和勾选状态。
+      涉及全局契约或架构时先同步规格和设计。为拆分后的每个任务完成详细设计。
+      按详细设计确定后剩余的编码和验证工作评估五维复杂度，填写唯一评分行及依据、风险、
+      不确定性、档位和推荐理由。风险单独评估，高风险时说明执行模型能力要求及额外验证措施。
+
+      全局设计审查由主 Agent 在所有任务设计齐备后完成。逐项核对并在 design.md 的
+      Global Design Review 记录依据和结论，引用任务编号及场景或接口。
+      - Coverage 逐个映射规格场景（跳过规格时按提案目标）、任务和验证方法，确认集成验收覆盖整个 Change。
+      - Contracts 检查跨任务接口、数据与错误契约、共享组件复用，以及前置交付能否满足下游输入。
+      - Scheduling 核对任务与文件一一对应、隐含依赖和环路。检查可写文件和共享状态冲突，
+        标明可并行任务与必须串行的任务及理由。
+      - Verdict 有缺口时填「待修订」，修复相关工件并复审，全部通过后填「通过」。
+      规格、架构、任务或详细设计修订时先重置结论，再复审受影响的任务和跨任务关系。
+      提案结束前在仓库根目录运行
+      `uv run --locked python scripts/validate_agent_driven.py --change <name>`，
+      将 <name> 替换为实际变更名，修复全部错误后再结束规划。
+    requires:
+      - tasks
+
+apply:
+  requires: [proposal, specs, design, tasks, implementation]
+  tracks: tasks.md
+  instruction: |
+    实施前在仓库根目录运行 `uv run --locked python scripts/validate_agent_driven.py --change <name>`，
+    使用实际变更名。主 Agent 维护 Change 全局上下文，确认校验通过、全局设计审查通过且与当前计划一致。
+    恢复时核对代码差异、已验收交付与待解决偏差。仅调度前置已验收的任务，按审查结论避开写入和共享状态冲突。
+    主 Agent 根据剩余执行复杂度和 openspec/config.yaml 的 complexity.levels 选择满足要求的经济模型。
+    高风险任务按设计要求提升执行或审查能力，保留原始评分。运行环境无法分派时由主 Agent 按同样边界逐项执行。
+
+    按任务加载上下文。主 Agent 从 contextFiles 索引按编号选取当前 implementations/T<X.Y>.md。
+    每个子 Agent 只接收项目约束、Change 目标摘要、当前任务和验收条件、该任务详细设计、
+    引用的规格场景或提案片段、设计决策、已验证的前置交付以及相关源码、测试和配置入口。
+    避免继承完整会话、整份 contextFiles 和其他任务的设计。材料不足时说明所需符号或场景及理由，
+    由主 Agent 定向补充。重派或恢复任务时按最新设计重新提供上下文。
+
+    子 Agent 仅在 Target Files 范围内编码、调试和测试，自主决定局部函数拆分、命名、控制流和测试组织。
+    主 Agent 独占规划工件、公共契约决策、任务调度和进度勾选。按影响范围处理设计偏差：
+    - D1 局部实现调整。契约、约束、可写范围和验收条件均满足时，子 Agent 自行处理、验证并在交付时说明。
+    - D2 任务设计偏差。复用路径失效、需扩展可写范围或新增任务依赖时，主 Agent 修订任务及受影响的详细设计。
+    - D3 架构偏差。公共接口、生命周期或跨模块约束需调整时，主 Agent 评估影响，先修订相关规格和架构，
+      再同步清单与下游详细设计。需要改变用户目标或业务范围时先取得用户决定。
+    遇到 D2/D3 时子 Agent 暂停受影响的工作，保留现场，报告任务编号、级别、预期与实际、证据、
+    影响范围、建议和恢复点。主 Agent 暂停相关下游任务，无关任务可继续。在对应详细设计中记录偏差、
+    决策和恢复点，重新打开验收依据已失效的任务及受影响的下游项。按 implementation 指令重新评估、
+    复审和校验，通过后更新上下文并从恢复点继续。
+
+    子 Agent 交付变更文件、差异摘要、验证命令与结果、偏差和剩余风险。主 Agent 对照最新设计、
+    规格和验收条件审查实际差异及测试证据。失败时保留待办并返修，验收通过后由主 Agent 在 tasks.md
+    勾选并刷新 apply 指令。主 Agent 负责最后的集成验收，记录结果与未验证范围，核对 all_done。

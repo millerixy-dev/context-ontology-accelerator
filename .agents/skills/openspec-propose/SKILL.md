@@ -13,11 +13,15 @@ Propose a new change - create the change and generate all artifacts in one step.
 
 **Planning boundary**: This workflow creates planning artifacts only. The user request that selected or triggered this workflow authorizes planning only, even if it asks to build or fix something. Do not edit project code. After the planning artifacts are complete, stop. Do not start implementation in the same response, even if the initial request asks for it. Wait for a new user request after the artifacts are presented; then start the apply workflow.
 
-I'll create a change with the artifacts your schema defines. With the default spec-driven schema that is:
+I'll create a change with the artifacts your schema defines. This project defaults to `tasks-then-plan` with these artifacts.
+
 - proposal.md (what & why)
 - `specs/<capability-path>/spec.md` (what the system must do - a delta, not the main spec)
-- design.md (how)
-- tasks.md (implementation steps)
+- design.md (decisions and UML views)
+- tasks.md (delivery goals, dependencies and acceptance criteria)
+- `implementations/T<X.Y>.md` (one detailed plan per task, followed by a global review in design.md)
+
+For `plan-then-tasks`, write the shared implementation.md first and derive tasks.md from its implementation units.
 
 `<capability-path>` is the spec directory relative to `specs/` (for example, `user-auth` or `identity/user-auth`). Preserve an existing capability's full path and follow the project's established organization for new capabilities.
 
@@ -149,7 +153,12 @@ In both branches, never create the root as a side effect: do not run `openspec i
       - Ask the user to clarify
       - Then continue with creation
 
+   For a repo-local `tasks-then-plan` change, the main agent completes each `implementations/T<X.Y>.md` and records the global design review in `design.md` following the `implementation` instructions. Check coverage even when a single matching file already marks the artifact done.
+
 7. **Show final status**
+
+   For a repo-local `tasks-then-plan` or `plan-then-tasks` change, run `uv run --locked python scripts/validate_agent_driven.py --change "<name>"` at the project root. Fix reported errors and rerun before declaring the plan ready.
+
    ```bash
    openspec status --change "<name>"
    ```

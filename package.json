@@ -12,6 +12,8 @@
   },
   "devDependencies": {
     "@fission-ai/openspec": "2.3.0",
+    "happy-dom": "21.0.4",
+    "mermaid": "11.16.1",
     "nx": "22.7.10",
     "pnpm": "10.34.5"
   },
