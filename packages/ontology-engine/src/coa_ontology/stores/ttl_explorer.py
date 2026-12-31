@@ -1,15 +1,15 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read-only Explorer over the namespace's ACTIVE TTL release (VS-ONTOLOGY-016).
+"""Read-only Explorer over the namespace's ACTIVE TTL release (VS-ONTOLOGY-016/017).
 
-A TTL-only stack has no graph service, so the Explorer's list, search and
-overview reads are answered from the same immutable release every other reader
+A TTL-only stack has no graph service, so the Explorer's list, search, overview
+and vertex reads are answered from the same immutable release every other reader
 resolves: the namespace's ACTIVE row, its verified manifest and the one TTL file
 that manifest declares. One reader serves one request: it resolves and verifies
-the release once, answers the page and the total from that one snapshot, and
-re-verifies the pointer before it delivers anything, so a deployment that
-switched mid-request refuses instead of mixing two releases.
+the release once, answers the page, the total, the overview or the vertex from
+that one snapshot, and re-verifies the pointer before it delivers anything, so a
+deployment that switched mid-request refuses instead of mixing two releases.
 
 Every refusal raises :class:`ExplorerUnavailable`, which the graph routes map to
 a desensitized 503. Writes and every operation the Explorer does not serve keep
@@ -33,13 +33,18 @@ from coa_ontology import dynamo_store
 from coa_ontology.stores.base import ExplorerUnavailable
 from coa_ontology.stores.factory import EXPLORER_BACKEND_ENV, TtlOnlyGraphStore, _selected_backend
 
-# The kind ranking, the search's type filter and the outward named-graph URI are
-# the native store's, so a hit reads the same whichever backend served it.
+# The kind ranking, the search's type filter, the outward named-graph URI, the
+# IRI rule the routes turn into a 400 and the Graph view's sample bounds are the
+# native store's, so a read answers the same whichever backend served it.
 from coa_ontology.stores.neptune_db_graph import (  # noqa: E402 - kept beside the note above
     _KIND_TO_SPARQL_TYPES,
     _MAX_SEARCH_PAGE_SIZE,
+    _SAMPLE_MAX_DESCENDANTS,
+    _SAMPLE_ROOTS,
+    _iri,
     _kind_from_type,
     _kind_specificity,
+    _local_name,
     _ontology_graph_uri,
 )
 from coa_ontology.versions import registry
@@ -47,8 +52,8 @@ from coa_ontology.versions import registry
 log = logging.getLogger(__name__)
 
 ACTIVE_TTL_EXPLORER = "active_ttl"
-# The graph routes a TTL-only backend may serve from a release: entity search and
-# one ontology's overview. Every other read keeps refusing.
+# The graph routes a TTL-only backend may serve from a release: entity search,
+# one ontology's overview and a vertex lookup. Every other read keeps refusing.
 _TTL_ONLY_BACKENDS = frozenset({"ttl_only", "ttl_release_only"})
 
 _SKOS = "http://www.w3.org/2004/02/skos/core#"
@@ -57,6 +62,16 @@ _RDFS_LITERAL = str(RDFS.Literal)
 _GROUNDED_TO = URIRef(VOCAB_URI + "groundedTo")
 _EXACT_MATCH = URIRef(_SKOS + "exactMatch")
 _CLOSE_MATCH = URIRef(_SKOS + "closeMatch")
+_ALT_LABEL = URIRef(_SKOS + "altLabel")
+_IS_MAPPED = URIRef(VOCAB_URI + "isMapped")
+# The annotation generations a re-accept retired: shown as history, never as an edge.
+_HISTORY_PREDICATES = {
+    URIRef(VOCAB_URI + "supersededComment"): "comments",
+    URIRef(VOCAB_URI + "supersededDefinition"): "definitions",
+    URIRef(VOCAB_URI + "supersededAltLabel"): "altLabels",
+    URIRef(VOCAB_URI + "supersededGlossaryTerm"): "glossaryTerms",
+    URIRef(VOCAB_URI + "supersededTag"): "tags",
+}
 _CLASS_TYPES = frozenset({str(OWL.Class), str(RDFS.Class)})
 _PROPERTY_TYPES = frozenset(
     {str(OWL.ObjectProperty), str(OWL.DatatypeProperty), str(RDF.Property), str(OWL.AnnotationProperty)}
@@ -201,23 +216,49 @@ class ActiveTtlExplorerReader(TtlOnlyGraphStore):
     ) -> dict | None:
         """Every class and property of the served ontology, as the native overview groups them.
 
-        Raises:
-            NotImplementedError: ``sample`` is the Graph view's bounded seed, which
-                this reader does not serve.
+        With ``sample`` the answer is the Graph view's bounded taxonomy seed
+        instead: the largest-subtree roots and a capped set of their descendants,
+        with no properties and no edge leaving the seed.
         """
-        if sample:
-            raise NotImplementedError("the active-TTL Explorer does not serve the Graph view's sample overview")
         self._require_namespace(namespace)
         served = self._resolve()
         graph_uri = _ontology_graph_uri(ontology_id, self._namespace)
-        if ontology_id == served.ontology_id:
-            overview = self._overview(ontology_id, graph_uri, _preference(label_preference))
-        else:
+        preference = _preference(label_preference)
+        if ontology_id != served.ontology_id:
             # The namespace serves one ontology; another id names a graph that
             # holds nothing, which is what the native reader answers for it.
             overview = _empty_overview(ontology_id, graph_uri)
+        elif sample:
+            overview = self._sample_overview(ontology_id, graph_uri, preference)
+        else:
+            overview = self._overview(ontology_id, graph_uri, preference)
         self._confirm(served)
         return overview
+
+    def get_vertex(
+        self,
+        vertex_uri: str,
+        namespace: str | None = None,
+        *,
+        label_preference: LabelPreference | None = None,
+    ) -> dict | None:
+        """One vertex of the served release, in the native record's shape.
+
+        Returns ``None`` when the release states nothing about the URI in either
+        direction, which is what the routes turn into their 404.
+
+        Raises:
+            ValueError: ``vertex_uri`` is not an IRI the native lookup accepts;
+                the routes answer 400 for it, as they do for the graph backend.
+            ExplorerUnavailable: the release could not be resolved, verified or
+                re-confirmed for this request.
+        """
+        self._require_namespace(namespace)
+        _iri(vertex_uri)
+        served = self._resolve()
+        record = self._vertex(vertex_uri, served, _preference(label_preference))
+        self._confirm(served)
+        return record
 
     # ── Resolution ─────────────────────────────────────────────────────
 
@@ -305,28 +346,128 @@ class ActiveTtlExplorerReader(TtlOnlyGraphStore):
             "graph_uris": [served.graph_uri],
         }
 
+    # ── Vertex ─────────────────────────────────────────────────────────
+
+    def _vertex(self, vertex_uri: str, served: _Served, preference: LabelPreference) -> dict | None:
+        """Project one URI's triples into the native vertex record.
+
+        The release's own triples are the whole namespace, so a neighbour is
+        named and classified from what the file states about it; an IRI the file
+        only references keeps the native unknown kind and no label, and is never
+        dereferenced.
+        """
+        outgoing: list[tuple[Any, Any]] = []
+        incoming: list[tuple[Any, Any]] = []
+        for subject, predicate, obj in served.snapshot.graphs[0].triples:
+            if isinstance(subject, URIRef) and str(subject) == vertex_uri:
+                outgoing.append((predicate, obj))
+            if isinstance(obj, URIRef) and str(obj) == vertex_uri:
+                incoming.append((subject, predicate))
+        if not outgoing and not incoming:
+            return None
+
+        types: list[str] = []
+        labels: list[tuple[str, str | None]] = []
+        comments: list[tuple[str, str | None]] = []
+        alt_labels: list[tuple[str, str | None]] = []
+        superseded: dict[str, list[str]] = {}
+        is_mapped = False
+        edges: list[tuple[str, str, Any]] = []
+        for predicate, obj in outgoing:
+            if predicate == RDF.type and isinstance(obj, URIRef):
+                if str(obj) not in types:
+                    types.append(str(obj))
+            elif predicate == RDFS.label and isinstance(obj, Literal):
+                labels.append((str(obj), obj.language))
+            elif predicate == RDFS.comment and isinstance(obj, Literal):
+                comments.append((str(obj), obj.language))
+            elif predicate == _ALT_LABEL and isinstance(obj, Literal):
+                alt_labels.append((str(obj), obj.language))
+            elif predicate in _HISTORY_PREDICATES and isinstance(obj, Literal):
+                bucket = superseded.setdefault(_HISTORY_PREDICATES[predicate], [])
+                if str(obj) not in bucket:
+                    bucket.append(str(obj))
+            elif predicate == _IS_MAPPED:
+                is_mapped = str(obj).lower() == "true"
+            else:
+                edges.append((str(predicate), "outgoing", obj))
+        for subject, predicate in incoming:
+            # An anonymous subject (a restriction or an RDF list cell) has no IRI
+            # to name, and something typed as this vertex is not a schema edge.
+            if not isinstance(subject, URIRef) or predicate == RDF.type:
+                continue
+            edges.append((str(predicate), "incoming", subject))
+
+        facts = self._facts or {}
+        neighbor_uris = {str(term) for _p, _d, term in edges if isinstance(term, URIRef)}
+        neighbor_labels = _neighbor_labels(facts, neighbor_uris, preference)
+        neighbor_kinds = _neighbor_kinds(facts, neighbor_uris)
+
+        out_edges: list[dict] = []
+        seen: set[tuple[str, str, str, str]] = set()
+        for predicate, direction, term in edges:
+            if isinstance(term, URIRef):
+                uri = str(term)
+                neighbor_uri, neighbor_label = uri, neighbor_labels.get(uri)
+                neighbor_kind = neighbor_kinds.get(uri, "unknown")
+            elif isinstance(term, Literal):
+                neighbor_uri = neighbor_label = str(term)
+                neighbor_kind = "literal"
+            else:
+                neighbor_uri, neighbor_label, neighbor_kind = str(term), None, "blank-node"
+            key = (predicate, direction, neighbor_uri, neighbor_kind)
+            if key in seen:
+                continue
+            seen.add(key)
+            out_edges.append(
+                {
+                    "predicate": predicate,
+                    "predicate_label": _local_name(predicate),
+                    "direction": direction,
+                    "neighbor": {"uri": neighbor_uri, "label": neighbor_label, "kind": neighbor_kind},
+                }
+            )
+
+        return {
+            "uri": vertex_uri,
+            "graph_uris": [served.graph_uri],
+            "types": types,
+            "labels": preference.order(labels),
+            "comments": preference.order(comments),
+            "alt_labels": preference.order(alt_labels),
+            "superseded": superseded,
+            "is_mapped": is_mapped,
+            "edges": out_edges,
+        }
+
     # ── Overview ───────────────────────────────────────────────────────
+
+    def _class_summaries(self, preference: LabelPreference) -> dict[str, dict]:
+        """Every class the release declares, keyed by URI, in the native summary shape."""
+        summaries: dict[str, dict] = {}
+        for uri, entry in (self._facts or {}).items():
+            if not set(entry.types) & _CLASS_TYPES:
+                continue
+            summaries[uri] = {
+                "uri": uri,
+                "label": preference.pick(entry.labels) or None,
+                "comment": preference.pick(entry.comments) or None,
+                "grounded_to": entry.grounded_to or entry.exact or entry.close,
+                "match_type": "exact" if entry.exact else ("close" if entry.close else None),
+                "sub_class_of": list(entry.parents),
+            }
+        return summaries
 
     def _overview(self, ontology_id: str, graph_uri: str, preference: LabelPreference) -> dict:
         """The served ontology's classes and properties, deduplicated and ordered."""
         facts = self._facts or {}
-        classes: list[dict] = []
         object_properties: list[dict] = []
         datatype_properties: list[dict] = []
         for uri, entry in facts.items():
             types = set(entry.types)
             if types & _CLASS_TYPES:
-                classes.append(
-                    {
-                        "uri": uri,
-                        "label": preference.pick(entry.labels) or None,
-                        "comment": preference.pick(entry.comments) or None,
-                        "grounded_to": entry.grounded_to or entry.exact or entry.close,
-                        "match_type": "exact" if entry.exact else ("close" if entry.close else None),
-                        "sub_class_of": list(entry.parents),
-                    }
-                )
-            elif types & _PROPERTY_TYPES:
+                continue
+            if types & _PROPERTY_TYPES:
                 bucket = _property_bucket(types, entry.ranges)
                 if bucket is None:
                     continue
@@ -340,10 +481,99 @@ class ActiveTtlExplorerReader(TtlOnlyGraphStore):
         return {
             "ontology_id": ontology_id,
             "graph_uri": graph_uri,
-            "classes": sorted(classes, key=lambda item: (item["label"] or item["uri"]).lower()),
+            "classes": sorted(
+                self._class_summaries(preference).values(), key=lambda item: (item["label"] or item["uri"]).lower()
+            ),
             "object_properties": sorted(object_properties, key=lambda item: (item["label"] or item["uri"]).lower()),
             "datatype_properties": sorted(datatype_properties, key=lambda item: (item["label"] or item["uri"]).lower()),
         }
+
+    def _sample_overview(self, ontology_id: str, graph_uri: str, preference: LabelPreference) -> dict:
+        """The Graph view's bounded taxonomy seed, chosen as the native store chooses it.
+
+        The largest-subtree roots seed the canvas and their descendants are walked
+        breadth-first up to the native cap; an edge leaving the seed is dropped so a
+        seeded root stays a root, and no property is returned.
+        """
+        classes = self._class_summaries(preference)
+        children_of: dict[str, list[str]] = {uri: [] for uri in classes}
+        for uri, entry in classes.items():
+            for parent in entry["sub_class_of"]:
+                if parent in classes:
+                    children_of[parent].append(uri)
+
+        def subtree_size(root: str) -> int:
+            seen: set[str] = set()
+            stack = [root]
+            while stack:
+                for child in children_of.get(stack.pop(), ()):
+                    if child not in seen:
+                        seen.add(child)
+                        stack.append(child)
+            return len(seen)
+
+        roots = [uri for uri, entry in classes.items() if not any(p in classes for p in entry["sub_class_of"])]
+        roots.sort(key=lambda root: (-subtree_size(root), (classes[root]["label"] or root).lower()))
+        seed_roots = roots[:_SAMPLE_ROOTS]
+
+        included: dict[str, None] = {root: None for root in seed_roots}
+        frontier = list(seed_roots)
+        while frontier and len(included) - len(seed_roots) < _SAMPLE_MAX_DESCENDANTS:
+            nxt: list[str] = []
+            for uri in frontier:
+                for child in children_of.get(uri, ()):
+                    if child in included:
+                        continue
+                    included[child] = None
+                    nxt.append(child)
+                    if len(included) - len(seed_roots) >= _SAMPLE_MAX_DESCENDANTS:
+                        break
+                if len(included) - len(seed_roots) >= _SAMPLE_MAX_DESCENDANTS:
+                    break
+            frontier = nxt
+
+        sampled: list[dict] = []
+        for uri in included:
+            entry = dict(classes[uri])
+            entry["sub_class_of"] = [parent for parent in entry["sub_class_of"] if parent in included]
+            sampled.append(entry)
+        sampled.sort(key=lambda entry: (entry["label"] or entry["uri"]).lower())
+
+        return {
+            "ontology_id": ontology_id,
+            "graph_uri": graph_uri,
+            "classes": sampled,
+            "object_properties": [],
+            "datatype_properties": [],
+        }
+
+
+def _neighbor_labels(facts: dict[str, _Subject], uris: set[str], preference: LabelPreference) -> dict[str, str]:
+    """The best label the release states for each neighbour URI, empties dropped."""
+    rows = [(uri, text, language) for uri in uris for text, language in _labels_of(facts, uri)]
+    return {uri: label for uri, label in preference.pick_by_resource(rows).items() if label}
+
+
+def _labels_of(facts: dict[str, _Subject], uri: str) -> list[tuple[str, str | None]]:
+    """What the release states as this URI's labels, or nothing when it only references it."""
+    entry = facts.get(uri)
+    return entry.labels if entry is not None else []
+
+
+def _neighbor_kinds(facts: dict[str, _Subject], uris: set[str]) -> dict[str, str]:
+    """Each neighbour's most specific kind, from the types the release states for it."""
+    kinds: dict[str, str] = {}
+    for uri in uris:
+        entry = facts.get(uri)
+        if entry is None:
+            continue
+        kind = "unknown"
+        for type_uri in entry.types:
+            candidate = _kind_from_type(type_uri)
+            if candidate and _kind_specificity(candidate) > _kind_specificity(kind):
+                kind = candidate
+        kinds[uri] = kind
+    return kinds
 
 
 def _preference(label_preference: LabelPreference | None) -> LabelPreference:

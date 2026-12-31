@@ -114,19 +114,22 @@ def _graph(namespace: str | None) -> GraphStore:
 def _explorer_graph(namespace: str | None) -> GraphStore:
     """The active-TTL Explorer reader when the extension is on, else the configured backend.
 
-    Only the list/search and overview reads route through it; every other route
-    keeps calling :func:`_graph`, so turning the extension off restores the
-    backend's own behaviour for all of them.
+    Only the list/search, overview and vertex-lookup reads route through it; every
+    other route keeps calling :func:`_graph`, so turning the extension off restores
+    the backend's own behaviour for all of them.
     """
     reader = explorer_reader(namespace)
     return reader if reader is not None else _graph(namespace)
 
 
 def _lookup(vertex_uri: str, namespace: str, kind: str) -> GraphVertex:
-    graph = _graph(namespace)
+    graph = _explorer_graph(namespace)
     preference = label_preference_for(namespace)
     try:
         record = graph.get_vertex(vertex_uri, namespace=namespace, label_preference=preference)
+    except ExplorerUnavailable as e:
+        log.warning("vertex lookup refused by the active-TTL Explorer: %s", type(e).__name__)
+        raise HTTPException(503, _MSG_EXPLORER_UNAVAILABLE) from e
     except NotImplementedError as e:
         log.warning("graph lookup unsupported by backend: %s", e)
         raise HTTPException(501, _MSG_LOOKUP_UNSUPPORTED) from e
@@ -390,10 +393,13 @@ def _matches_class_filter(uri: str, prefix: str) -> bool:
 @router.get("/vertex", response_model=GraphVertex)
 def get_vertex(uri: str, namespace: str = "default"):
     """Look up any vertex by IRI — no kind validation."""
-    graph = _graph(namespace)
+    graph = _explorer_graph(namespace)
     preference = label_preference_for(namespace)
     try:
         record = graph.get_vertex(uri, namespace=namespace, label_preference=preference)
+    except ExplorerUnavailable as e:
+        log.warning("vertex lookup refused by the active-TTL Explorer: %s", type(e).__name__)
+        raise HTTPException(503, _MSG_EXPLORER_UNAVAILABLE) from e
     except NotImplementedError as e:
         log.warning("graph lookup unsupported by backend: %s", e)
         raise HTTPException(501, _MSG_LOOKUP_UNSUPPORTED) from e

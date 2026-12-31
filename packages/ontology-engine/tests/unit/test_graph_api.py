@@ -684,14 +684,56 @@ class TestActiveTtlExplorer:
         _patch_build_stores.mock_graph.search_entities.assert_not_called()
         _patch_build_stores.mock_graph.get_ontology_overview.assert_not_called()
 
-    def test_the_extension_on_leaves_every_other_route_on_the_backend(self, _patch_build_stores, monkeypatch):
+    def test_the_extension_on_routes_lookups_to_the_reader(self, _patch_build_stores, monkeypatch):
         monkeypatch.setenv("COA_EXPLORER_BACKEND", "active_ttl")
-        _patch_build_stores.mock_graph.get_vertex.return_value = SAMPLE_CLASS_VERTEX
+        reader = self._reader()
+        reader.get_vertex.return_value = dict(SAMPLE_CLASS_VERTEX)
+        with patch("coa_ontology.catalog.routers.graph.explorer_reader", return_value=reader):
+            klass = client.get(
+                "/graph/class/", params={"uri": "https://example.org/onto#Claim", "namespace": "insurance"}
+            )
+            vertex = client.get(
+                "/graph/vertex", params={"uri": "https://example.org/onto#Claim", "namespace": "insurance"}
+            )
+
+        assert klass.status_code == 200
+        assert klass.json()["kind"] == "class"
+        assert vertex.status_code == 200
+        assert vertex.json()["kind"] == "unknown" and vertex.json()["namespace"] == "insurance"
+        assert reader.get_vertex.call_count == 2
+        _patch_build_stores.mock_graph.get_vertex.assert_not_called()
+
+    def test_the_extension_on_keeps_the_lookup_kind_and_uri_contracts(self, monkeypatch):
+        monkeypatch.setenv("COA_EXPLORER_BACKEND", "active_ttl")
+        reader = self._reader()
+        reader.get_vertex.return_value = SAMPLE_OBJ_PROP_VERTEX
+        with patch("coa_ontology.catalog.routers.graph.explorer_reader", return_value=reader):
+            wrong_kind = client.get(
+                "/graph/class/", params={"uri": "https://example.org/onto#claim_policyId", "namespace": "default"}
+            )
+        reader.get_vertex.return_value = None
+        with patch("coa_ontology.catalog.routers.graph.explorer_reader", return_value=reader):
+            absent = client.get(
+                "/graph/vertex", params={"uri": "https://example.org/onto#Gone", "namespace": "default"}
+            )
+        reader.get_vertex.side_effect = ValueError("URI scheme must be http/https/urn")
+        with patch("coa_ontology.catalog.routers.graph.explorer_reader", return_value=reader):
+            malformed = client.get("/graph/vertex", params={"uri": "not an iri", "namespace": "default"})
+
+        assert wrong_kind.status_code == 404
+        assert (
+            absent.status_code == 404 and absent.json()["detail"] == "No triples found for this URI in the namespace."
+        )
+        assert malformed.status_code == 400 and malformed.json()["detail"] == "Invalid vertex URI."
+
+    def test_the_extension_on_leaves_the_schema_route_on_the_backend(self, _patch_build_stores, monkeypatch):
+        monkeypatch.setenv("COA_EXPLORER_BACKEND", "active_ttl")
+        _patch_build_stores.mock_graph.get_namespace_schema.return_value = {"classes": []}
         with patch("coa_ontology.catalog.routers.graph.explorer_reader", return_value=self._reader()):
-            resp = client.get("/graph/class/", params={"uri": "https://example.org/onto#Claim", "namespace": "default"})
+            resp = client.get("/graph/schema", params={"namespace": "default"})
 
         assert resp.status_code == 200
-        _patch_build_stores.mock_graph.get_vertex.assert_called_once()
+        _patch_build_stores.mock_graph.get_namespace_schema.assert_called_once()
 
     def test_a_refused_release_is_a_503_without_internals(self, monkeypatch):
         monkeypatch.setenv("COA_EXPLORER_BACKEND", "active_ttl")
@@ -699,18 +741,30 @@ class TestActiveTtlExplorer:
         reader.search_entities.side_effect = ExplorerUnavailable("release /srv/releases/abc digest deadbeef")
         reader.count_entities.side_effect = ExplorerUnavailable("release /srv/releases/abc digest deadbeef")
         reader.get_ontology_overview.side_effect = ExplorerUnavailable("release /srv/releases/abc digest deadbeef")
+        reader.get_vertex.side_effect = ExplorerUnavailable("release /srv/releases/abc digest deadbeef")
         with patch("coa_ontology.catalog.routers.graph.explorer_reader", return_value=reader):
             search = client.get("/graph/search", params={"q": "Claim", "namespace": "default"})
             overview = client.get(
                 "/graph/ontology-overview",
                 params={"ontology_id": "https://example.org/onto#", "namespace": "default"},
             )
+            klass = client.get(
+                "/graph/class/", params={"uri": "https://example.org/onto#Claim", "namespace": "default"}
+            )
+            vertex = client.get(
+                "/graph/vertex", params={"uri": "https://example.org/onto#Claim", "namespace": "default"}
+            )
 
         assert search.status_code == 503
         assert overview.status_code == 503
+        assert klass.status_code == 503
+        assert vertex.status_code == 503
         assert search.json()["detail"] == "The active TTL release cannot be read."
         assert overview.json()["detail"] == "The active TTL release cannot be read."
+        assert klass.json()["detail"] == "The active TTL release cannot be read."
+        assert vertex.json()["detail"] == "The active TTL release cannot be read."
         assert "deadbeef" not in search.text and "/srv/releases" not in overview.text
+        assert "deadbeef" not in klass.text and "/srv/releases" not in vertex.text
 
     def test_a_reserved_ontology_id_is_refused_before_the_reader_is_built(self, monkeypatch):
         monkeypatch.setenv("COA_EXPLORER_BACKEND", "active_ttl")
@@ -723,10 +777,14 @@ class TestActiveTtlExplorer:
         assert resp.status_code == 400
         build.assert_not_called()
 
-    def test_the_graph_view_sample_stays_a_501(self, monkeypatch):
+    def test_the_sample_seed_is_served_by_the_reader(self, monkeypatch):
         monkeypatch.setenv("COA_EXPLORER_BACKEND", "active_ttl")
         reader = self._reader()
-        reader.get_ontology_overview.side_effect = NotImplementedError("sample overview")
+        reader.get_ontology_overview.return_value = {
+            **SAMPLE_OVERVIEW,
+            "object_properties": [],
+            "datatype_properties": [],
+        }
         with patch("coa_ontology.catalog.routers.graph.explorer_reader", return_value=reader):
             resp = client.get(
                 "/graph/ontology-overview",
@@ -736,5 +794,20 @@ class TestActiveTtlExplorer:
                     "sample": "true",
                 },
             )
+
+        assert resp.status_code == 200
+        assert resp.json()["totalObjectProperties"] == 0
+        assert reader.get_ontology_overview.call_args[1]["sample"] is True
+
+    def test_a_backend_that_cannot_sample_stays_a_501(self, _patch_build_stores):
+        _patch_build_stores.mock_graph.get_ontology_overview.side_effect = NotImplementedError("sample overview")
+        resp = client.get(
+            "/graph/ontology-overview",
+            params={
+                "ontology_id": "https://example.org/onto#",
+                "namespace": "default",
+                "sample": "true",
+            },
+        )
 
         assert resp.status_code == 501

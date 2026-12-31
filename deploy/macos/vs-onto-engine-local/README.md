@@ -199,14 +199,15 @@ uv run --no-sync python scripts/vs-onto-engine-local/case_e2e.py close-extension
 - **队列持久性**：`sqs` 端点使用回环内存队列，进程重启时未消费消息不保留；数据源状态仍以 ExtendDB 为准，重试 `Approve source` / `Reject source` 可恢复。未实现真实 AWS SQS 的 FIFO、死信队列或跨进程高可用。
 - **其他连接器与流水线组件**：不实现 Step Functions、ECS enrichment 与 Glue / Databricks / Custom connector / SPARQL / Documents 数据源；SQS 兼容端点仅服务批量评审队列，不替代扫描 SQS。
 
-## Explorer 浏览（vs-ontology-016）
+## Explorer 浏览（vs-ontology-016 / vs-ontology-017）
 
-`VS_ONTO_ENGINE_EXPLORER=1` 让引擎在路线 B（`VS_ONTO_ENGINE_TTL_DEPLOY=1`）下，用命名空间的 ACTIVE TTL 发布回答 Explorer 的列表、搜索与本体概览读取（`GET /namespaces/{namespaceId}/graph/search`、`GET /namespaces/{namespaceId}/graph/ontology-overview`）。该开关默认关闭，关闭时这两个读取沿用路线 B 的原生拒绝。
+`VS_ONTO_ENGINE_EXPLORER=1` 让引擎在路线 B（`VS_ONTO_ENGINE_TTL_DEPLOY=1`）下，用命名空间的 ACTIVE TTL 发布回答 Explorer 的列表、搜索、本体概览与顶点读取（`GET /namespaces/{namespaceId}/graph/search`、`GET /namespaces/{namespaceId}/graph/ontology-overview`、`GET /namespaces/{namespaceId}/graph/vertex`、`/graph/class`、`/graph/object-property`、`/graph/datatype-property`）。该开关默认关闭，关闭时这些读取沿用路线 B 的原生拒绝。
 
 - **装配**：只向引擎进程注入 `COA_EXPLORER_BACKEND=active_ttl`；入口、控制台与图服务不变。开关要求路线 B 已启用，否则脚本直接失败；引擎自身在 `COA_EXPLORER_BACKEND` 与 `ONTOLOGY_DEPLOY_BACKEND` / `WORKBENCH_BACKEND` 的组合不成立时拒绝启动。
-- **只读边界**：不构造图存储，进程仍报告无图能力；写入与其余 `/graph` 读取（schema、vertex、class、object-property、datatype-property）保持 TTL-only 的原生拒绝；Graph 视图的 `sample=true` 返回 501（属 VS-ONTOLOGY-017）。
+- **只读边界**：不构造图存储，进程仍报告无图能力；写入与 `/graph/schema` 保持 TTL-only 的原生拒绝。顶点读取与 Graph 视图的 `sample=true` 自 vs-ontology-017 起由读取器回答。
 - **每次请求一个快照**：按 ACTIVE 行 → 已发布版本 → 已登记本体解析并校验一次清单与文件，页与总数取自同一快照，交付前复核 ACTIVE 指针；解析失败、摘要不符、文件越界、读中切换一律拒绝并返回脱敏 503，不返回空页。仅有效快照的无匹配查询返回成功空页。
-- **行为对齐**：匹配规则（本地名或任一标签的大小写不敏感子串，`*`/空/空白匹配全部）、排序、命中字段、命名图 URI、概览分桶与排序沿用原生图存储；空白节点主语不入列表（rdflib 每次解析的标识不稳定，会破坏分页稳定性）。
+- **行为对齐**：匹配规则（本地名或任一标签的大小写不敏感子串，`*`/空/空白匹配全部）、排序、命中字段、命名图 URI、概览分桶与排序沿用原生图存储；空白节点主语不入列表（rdflib 每次解析的标识不稳定，会破坏分页稳定性）。顶点记录沿用原生字段（`uri`、`graph_uris`、`types`、`labels`、`comments`、`alt_labels`、`superseded`、`is_mapped`、`edges`），邻居标签按命名空间语言选取，邻居 `kind` 取最具体的类型，重复边按 `(predicate, direction, 邻居 URI, 邻居 kind)` 去重。
+- **并列类型**：一个资源同时声明两个等特异度类型（同时是 `owl:ObjectProperty` 与 `owl:DatatypeProperty`）时，`kind` 取解析顺序中先出现的一个；原生 SPARQL 结果顺序同样不保证，因此跨请求不保证同一取值。
 - **关闭**：取消该变量重启引擎即可，`/graph` 读取恢复路线 B 的原生拒绝，已发布制品与 ACTIVE 指针不受影响。
 
 ```bash

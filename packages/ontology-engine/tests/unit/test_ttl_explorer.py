@@ -58,6 +58,9 @@ ex:Document a owl:Class ;
 ex:Order a owl:Class ;
     rdfs:label "Order" ;
     rdfs:comment "An order." ;
+    skos:altLabel "Purchase Order"@en ;
+    coa:isMapped "true"^^xsd:boolean ;
+    coa:supersededComment "An old description." ;
     rdfs:subClassOf ex:Document , [ a owl:Restriction ;
         owl:onProperty ex:hasLine ;
         owl:someValuesFrom ex:Order ] .
@@ -79,6 +82,7 @@ ex:Note a owl:Class ;
 
 ex:orderId a owl:DatatypeProperty , rdf:Property ;
     rdfs:label "Order ID" ;
+    coa:isMapped "false" ;
     rdfs:domain ex:Order ;
     rdfs:range xsd:string .
 
@@ -97,6 +101,51 @@ ex:relatedTo a rdf:Property ;
 
 ex:matchConfidence a owl:AnnotationProperty ;
     rdfs:label "match confidence" .
+"""
+
+# A taxonomy that exercises the Graph view's topology: a cycle, a class with two
+# parents (one asserted twice), an isolated class, and a root that stays outside
+# the sample seed while one of its children is inside it.
+TOPOLOGY_TURTLE = f"""
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix coa: <{VOCAB_URI}> .
+@prefix ex: <{EX}> .
+
+ex:Alpha a owl:Class ;
+    rdfs:label "Alpha" .
+
+ex:A1 a owl:Class ; rdfs:label "A1" ; rdfs:subClassOf ex:Alpha .
+ex:A2 a owl:Class ; rdfs:label "A2" ; rdfs:subClassOf ex:Alpha .
+ex:A3 a owl:Class ; rdfs:label "A3" ; rdfs:subClassOf ex:Alpha .
+
+ex:Bravo a owl:Class ; rdfs:label "Bravo" .
+ex:B1 a owl:Class ; rdfs:label "B1" ; rdfs:subClassOf ex:Bravo .
+
+ex:Charlie a owl:Class ; rdfs:label "Charlie" .
+ex:C1 a owl:Class ; rdfs:label "C1" ; rdfs:subClassOf ex:Charlie .
+
+ex:Delta a owl:Class ; rdfs:label "Delta" .
+ex:Shared a owl:Class ;
+    rdfs:label "Shared" ;
+    rdfs:subClassOf ex:Alpha , ex:Delta , ex:Alpha .
+
+ex:Echo a owl:Class ; rdfs:label "Echo" .
+
+ex:CycleA a owl:Class ;
+    rdfs:label "Cycle A" ;
+    rdfs:subClassOf ex:Alpha , ex:CycleB .
+
+ex:CycleB a owl:Class ;
+    rdfs:label "Cycle B" ;
+    rdfs:subClassOf ex:CycleA .
+
+ex:joins a owl:ObjectProperty ;
+    rdfs:label "joins" ;
+    rdfs:domain ex:CycleA ;
+    rdfs:range ex:CycleA .
 """
 
 # The native order of every entity of the fixture: lowest lowercased label, then IRI.
@@ -125,11 +174,13 @@ class Release:
     artifact: Path
 
 
-def _commit(root: Path, table: Any, *, deployment: str = DEPLOYMENT, version: int = VERSION) -> Path:
+def _commit(
+    root: Path, table: Any, *, deployment: str = DEPLOYMENT, version: int = VERSION, turtle: str = TURTLE
+) -> Path:
     """Write one deployment whose two models share one TTL file, then point ACTIVE at it."""
     artifact = root / NS / deployment
     artifact.mkdir(parents=True, exist_ok=True)
-    data = TURTLE.encode()
+    data = turtle.encode()
     (artifact / "ontology.ttl").write_bytes(data)
     digest = hashlib.sha256(data).hexdigest()
     doc = {
@@ -211,6 +262,33 @@ def release(tmp_path: Path, versions_aws: Any, monkeypatch: pytest.MonkeyPatch) 
 @pytest.fixture()
 def reader(release: Release) -> ActiveTtlExplorerReader:
     return ActiveTtlExplorerReader(NS)
+
+
+@pytest.fixture()
+def topology_reader(tmp_path: Path, versions_aws: Any, monkeypatch: pytest.MonkeyPatch) -> ActiveTtlExplorerReader:
+    """A reader over the cycle / multi-parent / isolated-class taxonomy."""
+    root = tmp_path / "releases"
+    monkeypatch.setenv("COA_TTL_RELEASE_ROOT", str(root))
+    monkeypatch.delenv("NDB_GRAPH_URI_BASE", raising=False)
+    monkeypatch.delenv("NDB_GRAPH_URI", raising=False)
+    _commit(root, versions_aws.table, turtle=TOPOLOGY_TURTLE)
+    _seed_rows(versions_aws.table)
+    return ActiveTtlExplorerReader(NS)
+
+
+def _edges(record: dict) -> list[tuple[str, str, str, str]]:
+    """``(predicate, direction, neighbour IRI, neighbour kind)`` per edge, in answer order."""
+    return [(e["predicate"], e["direction"], e["neighbor"]["uri"], e["neighbor"]["kind"]) for e in record["edges"]]
+
+
+_SUBCLASS_OF = "http://www.w3.org/2000/01/rdf-schema#subClassOf"
+_DOMAIN = "http://www.w3.org/2000/01/rdf-schema#domain"
+_RANGE = "http://www.w3.org/2000/01/rdf-schema#range"
+_OWL_CLASS = "http://www.w3.org/2002/07/owl#Class"
+_OWL_OBJECT_PROPERTY = "http://www.w3.org/2002/07/owl#ObjectProperty"
+_OWL_DATATYPE_PROPERTY = "http://www.w3.org/2002/07/owl#DatatypeProperty"
+_RDF_PROPERTY = "http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"
+_XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
 
 
 # ── Search ──────────────────────────────────────────────────────────────
@@ -387,9 +465,181 @@ def test_another_ontology_id_reads_as_an_empty_graph(reader: ActiveTtlExplorerRe
     }
 
 
-def test_the_graph_view_sample_is_not_served(reader: ActiveTtlExplorerReader) -> None:
-    with pytest.raises(NotImplementedError):
-        reader.get_ontology_overview(SERVED, namespace=NS, sample=True)
+def test_the_sample_seed_is_the_graph_view_s_bounded_taxonomy(reader: ActiveTtlExplorerReader) -> None:
+    sample = reader.get_ontology_overview(SERVED, namespace=NS, sample=True)
+
+    assert sample is not None
+    assert sample["ontology_id"] == SERVED
+    assert sample["graph_uri"] == _native_graph_uri(SERVED)
+    # The three largest-subtree roots plus their descendants, not the whole ontology.
+    assert _uris(sample["classes"]) == [BROKER, f"{EX}Claim", f"{EX}Document", f"{EX}Order"]
+    assert sample["object_properties"] == [] and sample["datatype_properties"] == []
+    by_uri = {entry["uri"]: entry for entry in sample["classes"]}
+    assert by_uri[f"{EX}Order"]["sub_class_of"] == [f"{EX}Document"]
+
+
+def test_the_sample_of_another_ontology_reads_as_an_empty_graph(reader: ActiveTtlExplorerReader) -> None:
+    assert reader.get_ontology_overview("http://coa.local/other#", namespace=NS, sample=True) == {
+        "ontology_id": "http://coa.local/other#",
+        "graph_uri": _native_graph_uri("http://coa.local/other#"),
+        "classes": [],
+        "object_properties": [],
+        "datatype_properties": [],
+    }
+
+
+# ── Vertex ──────────────────────────────────────────────────────────────
+
+
+def test_a_class_vertex_carries_the_native_record(reader: ActiveTtlExplorerReader) -> None:
+    record = reader.get_vertex(f"{EX}Order", namespace=NS)
+
+    assert record is not None
+    assert record["uri"] == f"{EX}Order"
+    assert record["graph_uris"] == [_native_graph_uri(SERVED)]
+    assert record["types"] == [_OWL_CLASS]
+    assert record["labels"] == ["Order"]
+    assert record["comments"] == ["An order."]
+    assert record["alt_labels"] == ["Purchase Order"]
+    assert record["superseded"] == {"comments": ["An old description."]}
+    assert record["is_mapped"] is True
+    # rdf:type, the annotations and the history predicate are fields, not edges.
+    assert {edge for edge in _edges(record) if edge[0] != _SUBCLASS_OF} == {
+        (_DOMAIN, "incoming", f"{EX}hasLine", "object-property"),
+        (_RANGE, "incoming", f"{EX}hasLine", "object-property"),
+        (_DOMAIN, "incoming", f"{EX}orderId", "datatype-property"),
+        (_RANGE, "incoming", f"{EX}relatedTo", "property"),
+    }
+    parents = [e for e in record["edges"] if e["predicate"] == _SUBCLASS_OF and e["direction"] == "outgoing"]
+    assert {e["neighbor"]["kind"] for e in parents} == {"class", "blank-node"}
+    assert [e for e in parents if e["neighbor"]["kind"] == "class"][0]["neighbor"]["label"] == "Document"
+    assert [e for e in parents if e["neighbor"]["kind"] == "blank-node"][0]["neighbor"]["label"] is None
+    # A neighbour is named from what the release states about it.
+    by_neighbor = {e["neighbor"]["uri"]: e["neighbor"] for e in record["edges"] if e["direction"] == "incoming"}
+    assert by_neighbor[f"{EX}hasLine"] == {"uri": f"{EX}hasLine", "label": "has line", "kind": "object-property"}
+    assert by_neighbor[f"{EX}orderId"] == {"uri": f"{EX}orderId", "label": "Order ID", "kind": "datatype-property"}
+    assert by_neighbor[f"{EX}relatedTo"] == {"uri": f"{EX}relatedTo", "label": "related to", "kind": "property"}
+
+
+def test_a_property_vertex_states_its_domain_and_range(reader: ActiveTtlExplorerReader) -> None:
+    datatype = reader.get_vertex(f"{EX}orderId", namespace=NS)
+    obj = reader.get_vertex(f"{EX}hasLine", namespace=NS)
+
+    assert datatype is not None and obj is not None
+    assert set(datatype["types"]) == {_OWL_DATATYPE_PROPERTY, _RDF_PROPERTY}
+    assert datatype["labels"] == ["Order ID"]
+    assert datatype["is_mapped"] is False
+    assert set(_edges(datatype)) == {
+        (_DOMAIN, "outgoing", f"{EX}Order", "class"),
+        (_RANGE, "outgoing", _XSD_STRING, "unknown"),
+    }
+    assert set(_edges(obj)) == {
+        (_DOMAIN, "outgoing", f"{EX}Order", "class"),
+        (_RANGE, "outgoing", f"{EX}Order", "class"),
+    }
+    # The restriction that names this property has no IRI, so it is not an edge.
+    assert all(e["predicate"] != "http://www.w3.org/2002/07/owl#onProperty" for e in obj["edges"])
+
+
+def test_a_referenced_iri_is_named_only_by_what_the_release_states(reader: ActiveTtlExplorerReader) -> None:
+    external = reader.get_vertex("https://schema.org/Invoice", namespace=NS)
+
+    assert external is not None
+    assert external["types"] == [] and external["labels"] == []
+    assert set(_edges(external)) == {(f"{VOCAB_URI}groundedTo", "incoming", f"{EX}Invoice", "class")}
+    invoice = reader.get_vertex(f"{EX}Invoice", namespace=NS)
+    assert invoice is not None
+    grounded = [e for e in invoice["edges"] if e["predicate"] == f"{VOCAB_URI}groundedTo"]
+    assert grounded[0]["neighbor"] == {"uri": "https://schema.org/Invoice", "label": None, "kind": "unknown"}
+    # Every label the vertex carries is kept, best first.
+    assert invoice["labels"] == ["Invoice", "請求書"]
+
+
+def test_a_uri_the_release_says_nothing_about_is_absent(reader: ActiveTtlExplorerReader) -> None:
+    assert reader.get_vertex(f"{EX}Nothing", namespace=NS) is None
+
+
+def test_a_malformed_iri_is_refused_before_the_release_is_read(
+    release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads: list[str] = []
+    real = explorer_module.read_explorer_snapshot
+
+    def counting(namespace: str, *, release_root: Path):
+        reads.append(namespace)
+        return real(namespace, release_root=release_root)
+
+    monkeypatch.setattr(explorer_module, "read_explorer_snapshot", counting)
+
+    with pytest.raises(ValueError):
+        ActiveTtlExplorerReader(NS).get_vertex("not an iri", namespace=NS)
+    assert reads == []
+
+
+# ── Topology ────────────────────────────────────────────────────────────
+
+
+def test_parent_and_child_edges_follow_the_direction_the_file_states(
+    topology_reader: ActiveTtlExplorerReader,
+) -> None:
+    alpha = topology_reader.get_vertex(f"{EX}Alpha", namespace=NS)
+    shared = topology_reader.get_vertex(f"{EX}Shared", namespace=NS)
+
+    assert alpha is not None and shared is not None
+    # Alpha is a root: every edge naming it comes from a subclass.
+    assert set(_edges(alpha)) == {
+        (_SUBCLASS_OF, "incoming", f"{EX}A1", "class"),
+        (_SUBCLASS_OF, "incoming", f"{EX}A2", "class"),
+        (_SUBCLASS_OF, "incoming", f"{EX}A3", "class"),
+        (_SUBCLASS_OF, "incoming", f"{EX}Shared", "class"),
+        (_SUBCLASS_OF, "incoming", f"{EX}CycleA", "class"),
+    }
+    # Shared states both parents outgoing; the repeated assertion is one edge.
+    assert set(_edges(shared)) == {
+        (_SUBCLASS_OF, "outgoing", f"{EX}Alpha", "class"),
+        (_SUBCLASS_OF, "outgoing", f"{EX}Delta", "class"),
+    }
+    assert len(shared["edges"]) == 2
+
+
+def test_an_isolated_class_is_still_a_vertex(topology_reader: ActiveTtlExplorerReader) -> None:
+    echo = topology_reader.get_vertex(f"{EX}Echo", namespace=NS)
+
+    assert echo is not None
+    assert echo["types"] == [_OWL_CLASS]
+    assert echo["labels"] == ["Echo"]
+    assert echo["edges"] == []
+
+
+def test_a_cycle_keeps_both_directions_and_no_duplicate_edge(
+    topology_reader: ActiveTtlExplorerReader,
+) -> None:
+    cycle = topology_reader.get_vertex(f"{EX}CycleA", namespace=NS)
+
+    assert cycle is not None
+    edges = _edges(cycle)
+    assert len(edges) == len(set(edges))
+    assert (_SUBCLASS_OF, "outgoing", f"{EX}CycleB", "class") in edges
+    assert (_SUBCLASS_OF, "incoming", f"{EX}CycleB", "class") in edges
+    assert (_SUBCLASS_OF, "outgoing", f"{EX}Alpha", "class") in edges
+    # One property whose domain and range are the same class is two edges.
+    assert (_DOMAIN, "incoming", f"{EX}joins", "object-property") in edges
+    assert (_RANGE, "incoming", f"{EX}joins", "object-property") in edges
+
+
+def test_the_sample_walks_a_cycle_once_and_drops_an_edge_that_leaves_the_seed(
+    topology_reader: ActiveTtlExplorerReader,
+) -> None:
+    sample = topology_reader.get_ontology_overview(SERVED, namespace=NS, sample=True)
+
+    assert sample is not None
+    sampled = {entry["uri"]: entry for entry in sample["classes"]}
+    assert len(sampled) == len(sample["classes"]) == 11
+    # Delta and Echo are roots outside the seed; Shared is inside it through Alpha.
+    assert f"{EX}Delta" not in sampled and f"{EX}Echo" not in sampled
+    assert sampled[f"{EX}Shared"]["sub_class_of"] == [f"{EX}Alpha"]
+    assert set(sampled[f"{EX}CycleA"]["sub_class_of"]) == {f"{EX}Alpha", f"{EX}CycleB"}
+    assert sampled[f"{EX}CycleB"]["sub_class_of"] == [f"{EX}CycleA"]
 
 
 # ── Refusals ────────────────────────────────────────────────────────────
@@ -416,6 +666,8 @@ def test_a_deployment_that_switches_during_the_request_refuses(
         reader.search_entities("", namespace=NS)
     with pytest.raises(ExplorerUnavailable):
         reader.get_ontology_overview(SERVED, namespace=NS)
+    with pytest.raises(ExplorerUnavailable):
+        reader.get_vertex(f"{EX}Order", namespace=NS)
 
     # The refusal carries no artifact path, deployment id, digest or namespace.
     assert DEPLOYMENT not in str(search_refusal.value)
@@ -476,6 +728,8 @@ def test_a_foreign_namespace_refuses_before_any_file_is_read(release: Release, m
 
     with pytest.raises(ExplorerUnavailable):
         ActiveTtlExplorerReader(NS).search_entities("", namespace=OTHER_NS)
+    with pytest.raises(ExplorerUnavailable):
+        ActiveTtlExplorerReader(NS).get_vertex(f"{EX}Order", namespace=OTHER_NS)
     assert reads == []
 
 
@@ -488,10 +742,11 @@ def test_writes_and_the_graph_capability_stay_off(
         reader.store_class(SERVED, f"{EX}Order")
     assert not isinstance(refusal.value, ExplorerUnavailable)
     with pytest.raises(GraphStoreUnavailable):
-        reader.get_vertex(f"{EX}Order", namespace=NS)
+        reader.get_namespace_schema(NS)
     assert factory.graph_store_enabled() is False
-    # The read the extension does serve still works on that backend.
+    # The reads the extension does serve still work on that backend.
     assert _uris(reader.search_entities("order", namespace=NS)) == [f"{EX}Order", f"{EX}orderId"]
+    assert reader.get_vertex(f"{EX}Order", namespace=NS) is not None
 
 
 # ── Configuration ───────────────────────────────────────────────────────
