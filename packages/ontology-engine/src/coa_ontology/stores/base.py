@@ -33,6 +33,14 @@ class GraphStoreUnavailable(RuntimeError):
     """
 
 
+class ExplorerUnavailable(GraphStoreUnavailable):
+    """The active-TTL Explorer reader cannot serve this request.
+
+    Raised only by the read-only Explorer extension, so the routes can answer a
+    controlled 503 for it while a plain TTL-only backend keeps its own behaviour.
+    """
+
+
 # ── Vector store ────────────────────────────────────────────────────────
 
 

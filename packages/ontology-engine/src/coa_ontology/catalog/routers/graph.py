@@ -54,7 +54,8 @@ from coa_ontology.catalog.namespace_language import label_preference_for
 from coa_ontology.catalog.reserved import refuse_reserved
 from coa_ontology.query_params import require_enum_value
 from coa_ontology.stores import build_stores
-from coa_ontology.stores.base import GraphStore
+from coa_ontology.stores.base import ExplorerUnavailable, GraphStore
+from coa_ontology.stores.factory import explorer_reader
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -100,10 +101,25 @@ _MAX_OVERVIEW_OFFSET = 1_000_000
 _MSG_LOOKUP_UNSUPPORTED = "Graph lookup is not supported on this backend."
 _MSG_INVALID_VERTEX_URI = "Invalid vertex URI."
 _MSG_VERTEX_NOT_FOUND = "No triples found for this URI in the namespace."
+# The active-TTL Explorer refused: the release could not be resolved, verified or
+# re-confirmed. The reason is logged, never returned, so no artifact path,
+# deployment id or digest reaches the caller.
+_MSG_EXPLORER_UNAVAILABLE = "The active TTL release cannot be read."
 
 
 def _graph(namespace: str | None) -> GraphStore:
     return build_stores(namespace)[0]
+
+
+def _explorer_graph(namespace: str | None) -> GraphStore:
+    """The active-TTL Explorer reader when the extension is on, else the configured backend.
+
+    Only the list/search and overview reads route through it; every other route
+    keeps calling :func:`_graph`, so turning the extension off restores the
+    backend's own behaviour for all of them.
+    """
+    reader = explorer_reader(namespace)
+    return reader if reader is not None else _graph(namespace)
 
 
 def _lookup(vertex_uri: str, namespace: str, kind: str) -> GraphVertex:
@@ -187,7 +203,7 @@ def search_entities(
     if not 1 <= limit <= _MAX_SEARCH_LIMIT:
         raise HTTPException(400, f"limit must be between 1 and {_MAX_SEARCH_LIMIT}")
 
-    graph = _graph(namespace)
+    graph = _explorer_graph(namespace)
     preference = label_preference_for(namespace)
     try:
         results = graph.search_entities(
@@ -210,6 +226,9 @@ def search_entities(
             ontology_id=ontology_id,
             exclude_ontology_id=exclude_ontology_id,
         )
+    except ExplorerUnavailable as e:
+        log.warning("entity search refused by the active-TTL Explorer: %s", type(e).__name__)
+        raise HTTPException(503, _MSG_EXPLORER_UNAVAILABLE) from e
     except (NotImplementedError, AttributeError) as e:
         log.warning("entity search unsupported by backend: %s", e)
         raise HTTPException(501, "Entity search is not supported on this backend.") from e
@@ -255,12 +274,15 @@ def get_ontology_overview(
     if limit is not None and not 1 <= limit <= _MAX_OVERVIEW_LIMIT:
         raise HTTPException(400, f"limit must be between 1 and {_MAX_OVERVIEW_LIMIT}")
     refuse_reserved(ontology_id)
-    graph = _graph(namespace)
+    graph = _explorer_graph(namespace)
     preference = label_preference_for(namespace)
     try:
         overview = graph.get_ontology_overview(
             ontology_id, namespace=namespace, sample=sample, label_preference=preference
         )
+    except ExplorerUnavailable as e:
+        log.warning("ontology overview refused by the active-TTL Explorer: %s", type(e).__name__)
+        raise HTTPException(503, _MSG_EXPLORER_UNAVAILABLE) from e
     except NotImplementedError as e:
         log.warning("ontology overview unsupported by backend: %s", e)
         raise HTTPException(501, "Ontology overview is not supported on this backend.") from e

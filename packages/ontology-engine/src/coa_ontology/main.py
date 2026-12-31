@@ -51,6 +51,7 @@ from coa_ontology.rules_store import RuleConcurrencyError
 from coa_ontology.stores import build_stores
 from coa_ontology.stores.adapters import StoreOntologyCatalogAdapter
 from coa_ontology.stores.neptune_db_graph import NeptuneMemoryLimitError
+from coa_ontology.stores.ttl_explorer import validate_explorer_backend
 
 # ── Ontology designer ───────────────────────────────────────────────────
 from coa_ontology.studio import router as studio_router
@@ -271,6 +272,10 @@ app.state.vector_store = _vector_store
 # Select the deployment backend once at assembly: an unknown value or a missing TTL
 # configuration fails here, before the service accepts a deploy request.
 select_deploy_backend()
+
+# Refuse to start on an Explorer backend this assembly cannot serve: the read-only
+# active-TTL reader only exists on a TTL deployment with a graph-less workbench.
+validate_explorer_backend()
 
 
 def _patched_build_pipeline(config: dict):

@@ -36,6 +36,13 @@ log = logging.getLogger(__name__)
 
 DEFAULT_BACKEND = "opensearch_neptune"
 
+# Opt-in read-only Explorer extension (VS-ONTOLOGY-016). Unset means every graph
+# route keeps using the pair :func:`build_stores` returns; ``active_ttl`` serves
+# the list, search and overview reads of a TTL-only process from the namespace's
+# ACTIVE release instead. Nothing else changes: no graph store is constructed
+# and :func:`graph_store_enabled` still reports the backend as graph-less.
+EXPLORER_BACKEND_ENV = "COA_EXPLORER_BACKEND"
+
 _store_cache: dict[str | None, tuple[GraphStore, VectorStore]] = {}
 
 
@@ -46,6 +53,20 @@ def _selected_backend() -> str:
 def graph_store_enabled() -> bool:
     """Whether this process's backend has a graph store to read or write."""
     return _selected_backend() not in {"ttl_only", "ttl_release_only"}
+
+
+def explorer_reader(namespace: str | None) -> GraphStore | None:
+    """The active-TTL Explorer reader for one request, or ``None`` when the extension is off.
+
+    A reader is bound to one namespace and one request, so it never serves a
+    snapshot it did not resolve itself. An unknown ``COA_EXPLORER_BACKEND`` value
+    refuses here as well as at startup.
+    """
+    if not os.getenv(EXPLORER_BACKEND_ENV, "").strip():
+        return None
+    from coa_ontology.stores.ttl_explorer import build_reader
+
+    return build_reader(namespace)
 
 
 class UnavailableVectorStore:

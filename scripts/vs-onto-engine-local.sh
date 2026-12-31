@@ -364,6 +364,13 @@ COA_TTL_READER_VERIFY_URLS=$TTL_READER_VERIFY_URLS
 SDM_BINDING_MANIFEST=$TTL_BINDING_MANIFEST
 EOF
   fi
+  # vs-ontology-016: the Explorer backend follows its own gate, so a caller that
+  # sources this env reaches the same reader the engine process serves.
+  if [ "${VS_ONTO_ENGINE_EXPLORER:-0}" = "1" ]; then
+    cat <<EOF
+COA_EXPLORER_BACKEND=active_ttl
+EOF
+  fi
 }
 
 # ExtendDB fixture pair; the native clients use it for every phase-2 endpoint
@@ -531,6 +538,21 @@ else
   TTL_DEPLOY_ENV=()
 fi
 
+# vs-ontology-016: OFF by default — without VS_ONTO_ENGINE_EXPLORER=1 the engine
+# answers every /graph read from its configured backend, so a route B stack keeps
+# refusing them. When enabled the engine serves the Explorer's list, search and
+# overview reads from the namespace's ACTIVE TTL release: read-only, one verified
+# snapshot per request, no graph store constructed, writes still refusing and the
+# process still reporting itself graph-less. It needs the route B deployment
+# above; the engine refuses to start on any other combination.
+if [ "${VS_ONTO_ENGINE_EXPLORER:-0}" = "1" ]; then
+  [ "${VS_ONTO_ENGINE_TTL_DEPLOY:-0}" = "1" ] ||
+    fail "VS_ONTO_ENGINE_EXPLORER=1 needs VS_ONTO_ENGINE_TTL_DEPLOY=1"
+  EXPLORER_ENV=(COA_EXPLORER_BACKEND=active_ttl)
+else
+  EXPLORER_ENV=()
+fi
+
 # vs-ontology-012 (4.2): the dedicated SDM scan-task table and connector
 # catalog table are separate from the generic assembly's (task-table
 # isolation is re-checked at sdm-worker startup), and every Lambda/Athena
@@ -651,6 +673,7 @@ cmd_engine() {
   ${CATALOG_ENV[@]:+"${CATALOG_ENV[@]}"} \
   ${prefix_binding_env[@]:+"${prefix_binding_env[@]}"} \
   ${TTL_DEPLOY_ENV[@]:+"${TTL_DEPLOY_ENV[@]}"} \
+  ${EXPLORER_ENV[@]:+"${EXPLORER_ENV[@]}"} \
   uv run "${engine_target[@]}"
 }
 

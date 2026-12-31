@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from coa_common.constants import URN_PREFIX
 from coa_ontology.main import app
+from coa_ontology.stores.base import ExplorerUnavailable
 from fastapi.testclient import TestClient
 
 client = TestClient(app)
@@ -626,3 +627,114 @@ class TestNamespaceSchema:
             "https://example.org/onto#Claim",
             "https://example.org/onto#Policy",
         ]
+
+
+@pytest.mark.unit
+class TestActiveTtlExplorer:
+    """The opt-in read-only Explorer extension (VS-ONTOLOGY-016) and its off switch."""
+
+    @pytest.fixture(autouse=True)
+    def _hermetic(self, monkeypatch):
+        monkeypatch.delenv("COA_EXPLORER_BACKEND", raising=False)
+        monkeypatch.delenv("NAMESPACES_TABLE", raising=False)
+
+    @staticmethod
+    def _reader(**kwargs):
+        reader = MagicMock()
+        reader.search_entities.return_value = SAMPLE_SEARCH_RESULTS[:1]
+        reader.count_entities.return_value = 1
+        reader.get_ontology_overview.return_value = SAMPLE_OVERVIEW
+        for name, value in kwargs.items():
+            setattr(reader, name, value)
+        return reader
+
+    def test_the_extension_off_keeps_the_configured_backend(self, _patch_build_stores):
+        _patch_build_stores.mock_graph.search_entities.return_value = SAMPLE_SEARCH_RESULTS
+        _patch_build_stores.mock_graph.count_entities.return_value = 3
+        _patch_build_stores.mock_graph.get_ontology_overview.return_value = SAMPLE_OVERVIEW
+
+        search = client.get("/graph/search", params={"q": "Claim", "namespace": "default"})
+        overview = client.get(
+            "/graph/ontology-overview", params={"ontology_id": "https://example.org/onto#", "namespace": "default"}
+        )
+
+        assert search.status_code == 200 and search.json()["total_count"] == 3
+        assert overview.status_code == 200
+        _patch_build_stores.mock_graph.search_entities.assert_called_once()
+        _patch_build_stores.mock_graph.get_ontology_overview.assert_called_once()
+
+    def test_the_extension_on_routes_search_and_overview_to_the_reader(self, _patch_build_stores, monkeypatch):
+        monkeypatch.setenv("COA_EXPLORER_BACKEND", "active_ttl")
+        reader = self._reader()
+        with patch("coa_ontology.catalog.routers.graph.explorer_reader", return_value=reader) as build:
+            search = client.get("/graph/search", params={"q": "Claim", "namespace": "insurance"})
+            overview = client.get(
+                "/graph/ontology-overview",
+                params={"ontology_id": "https://example.org/onto#", "namespace": "insurance"},
+            )
+
+        assert search.status_code == 200
+        assert search.json()["hits"][0]["uri"] == "https://example.org/onto#Claim"
+        assert search.json()["total_count"] == 1
+        assert overview.status_code == 200
+        assert overview.json()["totalClasses"] == 2
+        assert build.call_args[0] == ("insurance",)
+        # The page and its total come from one reader, so they cannot mix releases.
+        reader.count_entities.assert_called_once()
+        _patch_build_stores.mock_graph.search_entities.assert_not_called()
+        _patch_build_stores.mock_graph.get_ontology_overview.assert_not_called()
+
+    def test_the_extension_on_leaves_every_other_route_on_the_backend(self, _patch_build_stores, monkeypatch):
+        monkeypatch.setenv("COA_EXPLORER_BACKEND", "active_ttl")
+        _patch_build_stores.mock_graph.get_vertex.return_value = SAMPLE_CLASS_VERTEX
+        with patch("coa_ontology.catalog.routers.graph.explorer_reader", return_value=self._reader()):
+            resp = client.get("/graph/class/", params={"uri": "https://example.org/onto#Claim", "namespace": "default"})
+
+        assert resp.status_code == 200
+        _patch_build_stores.mock_graph.get_vertex.assert_called_once()
+
+    def test_a_refused_release_is_a_503_without_internals(self, monkeypatch):
+        monkeypatch.setenv("COA_EXPLORER_BACKEND", "active_ttl")
+        reader = self._reader()
+        reader.search_entities.side_effect = ExplorerUnavailable("release /srv/releases/abc digest deadbeef")
+        reader.count_entities.side_effect = ExplorerUnavailable("release /srv/releases/abc digest deadbeef")
+        reader.get_ontology_overview.side_effect = ExplorerUnavailable("release /srv/releases/abc digest deadbeef")
+        with patch("coa_ontology.catalog.routers.graph.explorer_reader", return_value=reader):
+            search = client.get("/graph/search", params={"q": "Claim", "namespace": "default"})
+            overview = client.get(
+                "/graph/ontology-overview",
+                params={"ontology_id": "https://example.org/onto#", "namespace": "default"},
+            )
+
+        assert search.status_code == 503
+        assert overview.status_code == 503
+        assert search.json()["detail"] == "The active TTL release cannot be read."
+        assert overview.json()["detail"] == "The active TTL release cannot be read."
+        assert "deadbeef" not in search.text and "/srv/releases" not in overview.text
+
+    def test_a_reserved_ontology_id_is_refused_before_the_reader_is_built(self, monkeypatch):
+        monkeypatch.setenv("COA_EXPLORER_BACKEND", "active_ttl")
+        with patch("coa_ontology.catalog.routers.graph.explorer_reader") as build:
+            resp = client.get(
+                "/graph/ontology-overview",
+                params={"ontology_id": f"urn:{URN_PREFIX}:vocab#GovernedMetrics", "namespace": "default"},
+            )
+
+        assert resp.status_code == 400
+        build.assert_not_called()
+
+    def test_the_graph_view_sample_stays_a_501(self, monkeypatch):
+        monkeypatch.setenv("COA_EXPLORER_BACKEND", "active_ttl")
+        reader = self._reader()
+        reader.get_ontology_overview.side_effect = NotImplementedError("sample overview")
+        with patch("coa_ontology.catalog.routers.graph.explorer_reader", return_value=reader):
+            resp = client.get(
+                "/graph/ontology-overview",
+                params={
+                    "ontology_id": "https://example.org/onto#",
+                    "namespace": "default",
+                    "sample": "true",
+                },
+            )
+
+        assert resp.status_code == 501
