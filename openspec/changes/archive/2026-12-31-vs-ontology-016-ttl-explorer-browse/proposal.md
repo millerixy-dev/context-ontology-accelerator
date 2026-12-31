@@ -24,7 +24,7 @@
 
 ## Dependencies
 
-[总体规划](../../../docs/vertical-slices/ttl-explorer.md)由 [ttl-explorer-delivery](../ttl-explorer-delivery/proposal.md) 总体覆盖。本项实施 016，基于已归档 012，017 为后续。
+[总体规划](../../../../docs/vertical-slices/ttl-explorer.md)由 [ttl-explorer-delivery](../../ttl-explorer-delivery/proposal.md) 总体覆盖。本项实施 016，基于已归档 012，017 为后续。
 
-- [VS-ONTOLOGY-016](../../../docs/vertical-slices/registry.md#vs-ontology-016) · [规划](../../../docs/vertical-slices/ttl-explorer.md#vs-ontology-016) · 实施 [vs-ontology-016-ttl-explorer-browse](../vs-ontology-016-ttl-explorer-browse/proposal.md)
-- [VS-ONTOLOGY-017](../../../docs/vertical-slices/registry.md#vs-ontology-017) · [规划](../../../docs/vertical-slices/ttl-explorer.md#vs-ontology-017) · 实施 [vs-ontology-017-ttl-explorer-graph](../vs-ontology-017-ttl-explorer-graph/proposal.md)
+- [VS-ONTOLOGY-016](../../../../docs/vertical-slices/registry.md#vs-ontology-016) · [规划](../../../../docs/vertical-slices/ttl-explorer.md#vs-ontology-016) · 实施 [vs-ontology-016-ttl-explorer-browse](./proposal.md)
+- [VS-ONTOLOGY-017](../../../../docs/vertical-slices/registry.md#vs-ontology-017) · [规划](../../../../docs/vertical-slices/ttl-explorer.md#vs-ontology-017) · 实施 [vs-ontology-017-ttl-explorer-graph](../../vs-ontology-017-ttl-explorer-graph/proposal.md)

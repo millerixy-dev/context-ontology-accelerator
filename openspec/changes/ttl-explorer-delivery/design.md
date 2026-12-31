@@ -10,7 +10,7 @@
 
 ## Decisions
 
-016 对外提供原生搜索页、概览和内部快照。017 在同一图读取器补齐详情与展开，沿用相同 URI 和授权。分别见 [016 设计](../vs-ontology-016-ttl-explorer-browse/design.md) 与 [017 设计](../vs-ontology-017-ttl-explorer-graph/design.md)。总体只检查边界及证据，不复制实施任务。
+016 对外提供原生搜索页、概览和内部快照。017 在同一图读取器补齐详情与展开，沿用相同 URI 和授权。分别见 [016 设计](../archive/2026-12-31-vs-ontology-016-ttl-explorer-browse/design.md) 与 [017 设计](../vs-ontology-017-ttl-explorer-graph/design.md)。总体只检查边界及证据，不复制实施任务。
 
 每次请求先沿用原生身份、Cedar 和命名空间约束，交付前复核部署 ID 与清单摘要。未部署的 PUBLISHED 版本不参与浏览。拒绝故障回退，原有 Fuseki、Neptune 适配及默认路由逻辑保持不变。
 

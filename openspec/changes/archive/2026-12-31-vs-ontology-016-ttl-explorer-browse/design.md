@@ -2,7 +2,7 @@
 
 ## Context
 
-见[现场复核](../../../docs/vertical-slices/ttl-explorer.md)。原生 GraphSearch 通过注册表选择本体，图接口负责内容。ttl_only 的 TtlOnlyGraphStore 主动拒绝图操作，单独改文件路径无法恢复浏览。
+见[现场复核](../../../../docs/vertical-slices/ttl-explorer.md)。原生 GraphSearch 通过注册表选择本体，图接口负责内容。ttl_only 的 TtlOnlyGraphStore 主动拒绝图操作，单独改文件路径无法恢复浏览。
 
 ## Goals / Non-Goals
 
@@ -10,7 +10,7 @@
 
 ## Decisions
 
-[图路由](../../../packages/ontology-engine/src/coa_ontology/catalog/routers/graph.py) 的 _graph 当前直接取 build_stores(namespace)[0]。全局工厂缓存后端，且图能力开关还控制发布和 Studio。仅在 _graph 处接入通用的按请求读取工厂，默认仍调用原装配。显式 COA_EXPLORER_BACKEND=active_ttl 仅允许 TTL 部署和 ttl_only 或 ttl_release_only，非法组合拒绝启动。新读取器复用拒写行为，保持 graph_store_enabled() 为假。开关不进入原生处理器。保留既有路由异常映射，为新后端不可用统一返回脱敏 503，缺失实体沿用 404。
+[图路由](../../../../packages/ontology-engine/src/coa_ontology/catalog/routers/graph.py) 的 _graph 当前直接取 build_stores(namespace)[0]。全局工厂缓存后端，且图能力开关还控制发布和 Studio。仅在 _graph 处接入通用的按请求读取工厂，默认仍调用原装配。显式 COA_EXPLORER_BACKEND=active_ttl 仅允许 TTL 部署和 ttl_only 或 ttl_release_only，非法组合拒绝启动。新读取器复用拒写行为，保持 graph_store_enabled() 为假。开关不进入原生处理器。保留既有路由异常映射，为新后端不可用统一返回脱敏 503，缺失实体沿用 404。
 
 复用 coa_model_runtime.active 的 read_active 和 confirm_active。从服务端发布根校验命名空间、部署 ID、版本、清单摘要，按版本 get_version 读取 ontology_id。核对版本归属及清单 release。仅接收已知单模型与 v2 格式。复用 ttl.py 的路径和图校验逻辑及 graphs.parse_single_graph。旧 read_release 强制 model 且压缩属性，不能直接消费 v2 的 models。只解析已验证的本体字节，限制文件大小和三元组数，禁止网络解析、越界和未知格式。
 

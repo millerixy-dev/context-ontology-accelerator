@@ -311,12 +311,12 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 ### VS-ONTOLOGY-016　Explorer 活动本体列表与搜索
 
 - 编号状态　暂定（分支）
-- VS 状态　规划中
+- VS 状态　已完成
 - 负责人或分配来源　用户指定 Explorer 需求，见[规划](./ttl-explorer.md#vs-ontology-016)
 - 交付目标与验收范围　从 ACTIVE 安全解析只读图，恢复 Classes 列表、筛选、分页和概览。
 - 前置依赖　012 已归档的 ACTIVE 能力
-- 关联 change　实施 [vs-ontology-016-ttl-explorer-browse](../../openspec/changes/vs-ontology-016-ttl-explorer-browse/proposal.md)（活动），总体覆盖 [ttl-explorer-delivery](../../openspec/changes/ttl-explorer-delivery/proposal.md)（活动）
-- 后续与历史关系　为 017 提供按请求读取的后端。
+- 关联 change　已归档实施 [vs-ontology-016-ttl-explorer-browse](../../openspec/changes/archive/2026-12-31-vs-ontology-016-ttl-explorer-browse/proposal.md)，总体覆盖 [ttl-explorer-delivery](../../openspec/changes/ttl-explorer-delivery/proposal.md)（活动）
+- 后续与历史关系　真实控制台与 v10 制品的开关前后回放已验收（[验收记录](../../openspec/changes/archive/2026-12-31-vs-ontology-016-ttl-explorer-browse/acceptance.md)）；读中切换、摘要错误、越界与解析失败等拒绝路径仅单元测试覆盖，017 的图视图与 sample 未启用。为 017 提供按请求读取的后端。
 - 多 change 的 tag 主题　无
 
 <a id="vs-ontology-017"></a>
@@ -327,7 +327,7 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 - VS 状态　规划中
 - 负责人或分配来源　用户指定 Explorer 需求，见[规划](./ttl-explorer.md#vs-ontology-017)
 - 交付目标与验收范围　沿用 016 的快照，恢复图展开、类和属性详情，完成真实浏览器与图后端回归。
-- 前置依赖　016 实施归档
+- 前置依赖　[016](#vs-ontology-016) 实施 change 已归档
 - 关联 change　实施 [vs-ontology-017-ttl-explorer-graph](../../openspec/changes/vs-ontology-017-ttl-explorer-graph/proposal.md)（活动），总体覆盖 [ttl-explorer-delivery](../../openspec/changes/ttl-explorer-delivery/proposal.md)（活动）
 - 后续与历史关系　承接 016，仅扩展图读取。
 - 多 change 的 tag 主题　无

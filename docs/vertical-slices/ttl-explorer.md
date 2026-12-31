@@ -14,7 +14,7 @@
 
 ### VS-ONTOLOGY-016　Explorer 活动本体列表与搜索
 
-实施 [vs-ontology-016-ttl-explorer-browse](../../openspec/changes/vs-ontology-016-ttl-explorer-browse/proposal.md)，总体覆盖 [ttl-explorer-delivery](../../openspec/changes/ttl-explorer-delivery/proposal.md)，见[台账](./registry.md#vs-ontology-016)。前置为 012 已归档的 ACTIVE 能力。从 ACTIVE 安全解析只读图，恢复 Classes 列表、筛选、分页和概览。
+实施 [vs-ontology-016-ttl-explorer-browse](../../openspec/changes/archive/2026-12-31-vs-ontology-016-ttl-explorer-browse/proposal.md)（已归档），总体覆盖 [ttl-explorer-delivery](../../openspec/changes/ttl-explorer-delivery/proposal.md)，见[台账](./registry.md#vs-ontology-016)。前置为 012 已归档的 ACTIVE 能力。从 ACTIVE 安全解析只读图，恢复 Classes 列表、筛选、分页和概览。
 
 <a id="vs-ontology-017"></a>
 
