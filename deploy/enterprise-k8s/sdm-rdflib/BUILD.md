@@ -135,9 +135,11 @@ cd "$WORKSPACE"
 bash deploy/enterprise-k8s/sdm-rdflib/prepare-images.sh
 ```
 
+在前置 Shell 步骤的执行环境中检查工具。若默认 `codeci/shell` 镜像缺少工具，请选择包含 4.1 所列工具和 curl 的企业构建镜像，或将已安装工具的目录加入该步骤的 PATH。脚本会一次列出所有找不到的必需命令。Docker 步骤使用独立镜像，其工具无法供前置 Shell 使用。
+
 用上述命令替换原有前置 Shell 脚本。构建节点缺少 uv 时，脚本依次使用 pip 默认索引、华为云镜像和 PyPI 安装 uv 0.13.4。全部失败会停止构建。依赖同步优先使用 `UV_DEFAULT_INDEX`，其次是 `PIP_INDEX_URL` 和 pip 的 `global.index-url`，均为空时使用 uv 默认索引。
 
-脚本执行 `make generate`，按锁文件安装依赖并构建 shared 和 Web。SDM + RDFLib 使用 `uv sync --locked --all-packages --python 3.12`，省略 Neo4j 可选依赖。生成产物检查通过后，执行全仓 Ruff 格式和静态检查、common、ontology-engine、mcp-server、context-manager 四组单测、Web lint 和测试及 SDM 回归测试。
+脚本直接调用 `bash scripts/smithy-generate.sh`，与 Makefile 的 generate 目标等效，按锁文件安装依赖并构建 shared 和 Web。SDM + RDFLib 使用 `uv sync --locked --all-packages --python 3.12`，省略 Neo4j 可选依赖。生成产物检查通过后，执行全仓 Ruff 格式和静态检查、common、ontology-engine、mcp-server、context-manager 四组单测、Web lint 和测试及 SDM 回归测试。
 
 后端 COPY 报 `/smithy-generated/control-plane-python-server` 缺失时，检查 Shell 步骤是否已生成 Python 服务端和 OpenAPI 文件。若 Docker 步骤使用独立工作空间，需先恢复相同提交生成的 `smithy-generated/` 和 `packages/web-app/dist/`，保持相对路径。脚本会检查关键文件，后端和前端均从仓库根目录构建。
 

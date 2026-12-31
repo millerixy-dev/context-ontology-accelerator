@@ -3,9 +3,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
-for tool in make python3 java node pnpm kubectl; do
-  command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 1; }
+missing=()
+for tool in python3 java node pnpm kubectl curl; do
+  if ! command -v "$tool" >/dev/null; then
+    missing+=("$tool")
+  fi
 done
+if (( ${#missing[@]} > 0 )); then
+  echo "Missing build tools in the Shell step: ${missing[*]}" >&2
+  exit 1
+fi
 echo "--- CI env diagnostics ---"
 python3 --version
 node --version
@@ -36,7 +43,7 @@ if [[ -z "${UV_DEFAULT_INDEX:-}" ]]; then
   fi
 fi
 
-make generate
+bash scripts/smithy-generate.sh
 pnpm install --frozen-lockfile
 uv sync --locked --all-packages --python 3.12
 pnpm --filter @coa/shared build
