@@ -324,12 +324,12 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 ### VS-ONTOLOGY-017　Explorer 图视图与实体详情
 
 - 编号状态　暂定（分支）
-- VS 状态　规划中
+- VS 状态　已完成
 - 负责人或分配来源　用户指定 Explorer 需求，见[规划](./ttl-explorer.md#vs-ontology-017)
 - 交付目标与验收范围　沿用 016 的快照，恢复图展开、类和属性详情，完成真实浏览器与图后端回归。
 - 前置依赖　[016](#vs-ontology-016) 实施 change 已归档
-- 关联 change　实施 [vs-ontology-017-ttl-explorer-graph](../../openspec/changes/vs-ontology-017-ttl-explorer-graph/proposal.md)（活动），总体覆盖 [ttl-explorer-delivery](../../openspec/changes/ttl-explorer-delivery/proposal.md)（活动）
-- 后续与历史关系　承接 016，仅扩展图读取。
+- 关联 change　已归档实施 [vs-ontology-017-ttl-explorer-graph](../../openspec/changes/archive/2026-12-31-vs-ontology-017-ttl-explorer-graph/proposal.md)，总体覆盖 [ttl-explorer-delivery](../../openspec/changes/ttl-explorer-delivery/proposal.md)（活动）
+- 后续与历史关系　承接 016，仅扩展图读取。真实控制台、真实 v10 制品与真实 ACTIVE 切换的开关前后回放已验收（[验收记录](../../openspec/changes/archive/2026-12-31-vs-ontology-017-ttl-explorer-graph/acceptance.md)）；真实图服务未启动，原图路径仅以关闭态原生拒绝回放覆盖，浏览器未触发 `sample=true`，Expand 目标页内容未断言。
 - 多 change 的 tag 主题　无
 
 ## 新 VS 台账模板

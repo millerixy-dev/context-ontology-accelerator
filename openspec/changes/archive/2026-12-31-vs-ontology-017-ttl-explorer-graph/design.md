@@ -2,7 +2,7 @@
 
 ## Context
 
-见[现场复核](../../../docs/vertical-slices/ttl-explorer.md)。原生 GraphSearch 通过注册表选择本体，图接口负责内容。ttl_only 的 TtlOnlyGraphStore 主动拒绝图操作，单独改文件路径无法恢复浏览。
+见[现场复核](../../../../docs/vertical-slices/ttl-explorer.md)。原生 GraphSearch 通过注册表选择本体，图接口负责内容。ttl_only 的 TtlOnlyGraphStore 主动拒绝图操作，单独改文件路径无法恢复浏览。
 
 ## Goals / Non-Goals
 

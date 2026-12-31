@@ -20,4 +20,4 @@
 
 ### VS-ONTOLOGY-017　Explorer 图视图与实体详情
 
-实施 [vs-ontology-017-ttl-explorer-graph](../../openspec/changes/vs-ontology-017-ttl-explorer-graph/proposal.md)，总体覆盖 [ttl-explorer-delivery](../../openspec/changes/ttl-explorer-delivery/proposal.md)，见[台账](./registry.md#vs-ontology-017)。前置为 016 实施归档。沿用 016 的快照，恢复图展开、类和属性详情，完成真实浏览器与图后端回归。
+实施 [vs-ontology-017-ttl-explorer-graph](../../openspec/changes/archive/2026-12-31-vs-ontology-017-ttl-explorer-graph/proposal.md)（已归档），总体覆盖 [ttl-explorer-delivery](../../openspec/changes/ttl-explorer-delivery/proposal.md)，见[台账](./registry.md#vs-ontology-017)。前置为 016 实施归档。沿用 016 的快照，恢复图展开、类和属性详情，完成真实浏览器与图后端回归。
