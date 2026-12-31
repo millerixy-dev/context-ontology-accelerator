@@ -82,6 +82,7 @@ def verified_executor(state, driver, *, factory=None):
         query_proof=query,
         credentials=lambda env: "secret",
         driver_factory=factory or (lambda uri, auth, **kwargs: driver),
+        driver_available=lambda: True,
     )
 
 

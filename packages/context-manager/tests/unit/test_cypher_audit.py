@@ -60,6 +60,7 @@ def verified_executor(state, driver, *, audit):
         query_proof=query,
         credentials=lambda env: "secret",
         driver_factory=lambda uri, auth, **kwargs: driver,
+        driver_available=lambda: True,
         audit_sink=audit.append if isinstance(audit, list) else audit,
     )
     return executor, activation, report

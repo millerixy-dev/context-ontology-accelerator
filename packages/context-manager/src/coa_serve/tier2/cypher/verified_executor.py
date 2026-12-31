@@ -439,7 +439,14 @@ class VerifiedNeo4jExecutor:
         decorated callable carries ``timeout`` so a controlled stand-in can
         assert what the real driver would apply.
         """
-        return self._bounded(budget, self._read)
+        if budget is None:
+            return self._read
+
+        # A bound method cannot carry the timeout attribute used by stand-ins.
+        def work(tx: Any, plan: ControlledPlan) -> list[dict[str, Any]]:
+            return self._read(tx, plan)
+
+        return self._bounded(budget, work)
 
     def _emit_audit(
         self,

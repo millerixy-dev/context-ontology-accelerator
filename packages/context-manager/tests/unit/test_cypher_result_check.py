@@ -119,6 +119,7 @@ class TestExecutorsValidateBeforeDelivery:
             query_proof=query,
             credentials=lambda env: "secret",
             driver_factory=lambda uri, auth, **kwargs: driver,
+            driver_available=lambda: True,
         )
         with pytest.raises(QueryIncompleteError, match="incomplete.duplicate_key"):
             executor.execute(status_plan(), domain=DOMAIN, graph_source=SOURCE)

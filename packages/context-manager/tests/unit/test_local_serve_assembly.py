@@ -732,7 +732,7 @@ def _audited_formal_executor(state, driver, audit: list[Any], *, driver_availabl
         query_proof=query,
         credentials=lambda name: "secret",
         driver_factory=lambda uri, auth, **kwargs: driver,
-        driver_available=driver_available,
+        driver_available=driver_available or (lambda: True),
         audit_sink=audit.append,
     )
 

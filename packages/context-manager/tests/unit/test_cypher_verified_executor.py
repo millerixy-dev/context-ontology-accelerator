@@ -65,7 +65,7 @@ def make_executor(state, *, activation_proof, query_proof, driver, credentials=N
         query_proof=query_proof,
         credentials=credentials or recording_credentials,
         driver_factory=factory,
-        driver_available=driver_available,
+        driver_available=driver_available or (lambda: True),
     )
     return executor, factory_calls, credential_calls
 
@@ -312,6 +312,7 @@ class TestDeliveryGate:
             query_proof=query,
             credentials=lambda env: "secret",
             driver_factory=factory,
+            driver_available=lambda: True,
         )
         with pytest.raises(ExecutionRefusedError, match="binding_changed"):
             executor.execute(PLAN(), domain=DOMAIN, graph_source=SOURCE)
