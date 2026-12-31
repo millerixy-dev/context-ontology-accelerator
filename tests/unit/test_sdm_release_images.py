@@ -48,6 +48,16 @@ def build_sandbox(tmp_path):
     return script, log, env
 
 
+def test_rpm_mirror_reaches_both_backend_builds(build_sandbox):
+    script, log, env = build_sandbox
+    subprocess.run(
+        ["bash", str(script), "mirror"], env={**env, "AL2023_RPM_BASEURL": "https://rpm.test/al2023"}, check=True
+    )
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    targets = [call[call.index("-t") + 1] for call in calls if "AL2023_RPM_BASEURL" in call]
+    assert targets == ["coa-serve:mirror", "coa-sdm-backend:mirror"]
+
+
 def test_build_defaults_to_amd64_with_only_two_release_images(build_sandbox):
     script, log, env = build_sandbox
     subprocess.run(["bash", str(script), "release-123"], env=env, check=True)

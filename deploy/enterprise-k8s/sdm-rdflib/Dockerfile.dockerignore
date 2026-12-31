@@ -2,6 +2,7 @@
 !uv.lock
 !scripts/
 !scripts/uv_lock_constraints.py
+!scripts/install-al2023-rpms.sh
 !deploy/
 !deploy/enterprise-k8s/
 !deploy/enterprise-k8s/sdm-rdflib/

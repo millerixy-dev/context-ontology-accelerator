@@ -19,7 +19,7 @@ test -f packages/web-app/dist/index.html
 test -f deploy/enterprise-k8s/sdm-rdflib/unified_api.py
 route=deploy/enterprise-k8s/sdm-rdflib
 build_args=(--platform "$platform")
-for argument in AMAZONLINUX_IMAGE PIP_INDEX_URL UV_DEFAULT_INDEX; do
+for argument in AMAZONLINUX_IMAGE AL2023_RPM_BASEURL PIP_INDEX_URL UV_DEFAULT_INDEX; do
   if [[ -n "${!argument:-}" ]]; then build_args+=(--build-arg "$argument"); fi
 done
 docker build "${build_args[@]}" -f packages/context-manager/Dockerfile \

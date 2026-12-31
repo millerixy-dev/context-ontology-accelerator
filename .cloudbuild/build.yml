@@ -21,22 +21,7 @@ steps:
           command: |
             set -eu
             cd "$WORKSPACE"
-            command -v uv
-            command -v pnpm
-            command -v kubectl
-            test "$(pnpm --version)" = 10.34.5
-            make generate
-            pnpm install --frozen-lockfile
-            uv sync --frozen --all-packages --python 3.12
-            pnpm --filter @coa/shared build
-            pnpm --filter coa-web-app build
-            pnpm --filter coa-web-app lint
-            pnpm --filter coa-web-app test
-            uv run --frozen ruff check deploy/enterprise-k8s/sdm-rdflib/release.py deploy/enterprise-k8s/sdm-rdflib/unified_api.py tests/unit/test_sdm_release_images.py
-            uv run --frozen ruff format --check deploy/enterprise-k8s/sdm-rdflib/release.py deploy/enterprise-k8s/sdm-rdflib/unified_api.py tests/unit/test_sdm_release_images.py
-            uv run --frozen pytest -q tests/unit/test_enterprise_k8s_layout.py tests/unit/test_sdm_release_images.py
-            uv run --frozen pytest -q tests/unit/test_vs_onto_engine_local_data_catalog.py tests/unit/test_vs_onto_engine_local_inducible_wiring.py tests/unit/test_vs_ontology_012_sdm_dispatch.py tests/unit/test_vs_sdm_01_registration_flow.py tests/unit/test_vs_sdm_02_discovery_flow.py tests/unit/test_vs_sdm_02_worker_entry.py
-            uv run --frozen pytest -q packages/ontology-engine/tests/unit/test_versions_backend.py tests/unit/test_vs_ontology_012_reader_active.py tests/unit/test_vs_ontology_012_ttl_release_builder.py tests/unit/test_vs_sdm_05_route_matrix.py tests/unit/test_vs_sdm_13_execution_routing.py
+            bash deploy/enterprise-k8s/sdm-rdflib/prepare-images.sh
   BUILD:
     - docker:
         name: 构建并发布 x86 后端和前端两个镜像
@@ -55,7 +40,7 @@ steps:
               docker tag "$image:$COMMIT_ID" "$target"
               docker push "$target"
             done
-            uv run --frozen python deploy/enterprise-k8s/sdm-rdflib/release.py --tag "$COMMIT_ID" --registry-prefix "registry-3rd.xhszjs.com/$REGISTRY_NS" --output release
+            .venv/bin/python deploy/enterprise-k8s/sdm-rdflib/release.py --tag "$COMMIT_ID" --registry-prefix "registry-3rd.xhszjs.com/$REGISTRY_NS" --output release
             for image in coa-sdm-backend coa-sdm-web; do
               docker save -o "release/$image.tar" "registry-3rd.xhszjs.com/$REGISTRY_NS/$image:$COMMIT_ID"
               gzip -1 "release/$image.tar"

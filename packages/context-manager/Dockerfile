@@ -23,17 +23,13 @@ WORKDIR /app
 # `--releasever=latest` is what makes the upgrade effective: AL2023 locks dnf to
 # the repo snapshot the base image was cut from, so without it a stale pin
 # freezes the OS patch level exactly as it did on the Debian base.
-# Allow slow transfers from the Amazon Linux CDN and retry failed RPM transactions once.
-RUN run_rpm_transaction() { \
-      dnf --setopt=amazonlinux.timeout=120 "$@" || \
-      (sleep 5 && dnf --setopt=amazonlinux.timeout=120 "$@"); \
-    } && \
-    run_rpm_transaction upgrade -y --releasever=latest && \
-    run_rpm_transaction install -y --releasever=latest python3.12 python3.12-pip shadow-utils && \
+ARG AL2023_RPM_BASEURL
+COPY scripts/install-al2023-rpms.sh /tmp/
+RUN sh /tmp/install-al2023-rpms.sh --upgrade python3.12 python3.12-pip shadow-utils && \
+    rm /tmp/install-al2023-rpms.sh && \
     ln -sf /usr/bin/python3.12 /usr/local/bin/python && \
     ln -sf /usr/bin/python3.12 /usr/local/bin/python3 && \
-    ln -sf /usr/bin/pip3.12 /usr/local/bin/pip && \
-    dnf clean all && rm -rf /var/cache/dnf
+    ln -sf /usr/bin/pip3.12 /usr/local/bin/pip
 
 RUN useradd --no-create-home --shell /bin/false appuser
 

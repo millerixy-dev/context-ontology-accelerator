@@ -74,30 +74,52 @@ flowchart LR
 
 在同一个 x86 Docker 任务中按顺序执行，构建上下文均为仓库根目录。先执行下文 4.2 的合约生成和前端构建。“执行Docker命令”步骤的参数白名单拒绝 `--platform`，报错 `DEV.CB.0210088`。请使用原生 Linux x86_64 Docker 构建节点，确认默认构建平台为 linux/amd64，且支持 Dockerfile 专用 `.dockerignore`。如需显式指定平台，使用可执行完整 Docker CLI 的 Shell 步骤调用 `build-images.sh`。
 
-第 1 行登录后，在“参数”栏分别填写下列内容。第 2 行生成临时基础镜像，第 3 行通过 `SERVE_IMAGE` 引用它。仅推送第 3、4 行的产物。删除原第 7 行的 VKG 推送，最后执行 logout。
+#### 构建参数
 
-| 原序号 | 命令 | 参数 |
+在 CodeArts 的“构建参数”中按下表配置。手工 Docker 任务与仓库流水线 `.cloudbuild/build.yml` 共用仓库登录参数。
+
+| 参数名称 | 默认值或来源 | 用途 |
 |---|---|---|
-| 2 | build | `-f packages/context-manager/Dockerfile --build-arg AMAZONLINUX_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/amazonlinux@sha256:fe18d1ee02440b6480eb4a045be052e9aeaf9bf5029368f09d3425ddab2bfa0a -t coa-serve:${COMMIT_ID} .` |
-| 3 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Dockerfile --build-arg SERVE_IMAGE=coa-serve:${COMMIT_ID} -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID} .` |
+| `codeBranch` | `dev/v0.4.0` | CodeHub 检出分支 |
+| `REGISTRY_NS` | `szcx_yypt` | 镜像仓库命名空间 |
+| `REGISTRY_USER` | `a_tc_wangzhipeng` | 仓库登录账号 |
+| `REGISTRY_PASSWORD` | 机密变量，绑定仓库密码 | Docker 登录，关闭命令回显 |
+| `COMMIT_ID` | 构建任务注入的完整 Git 提交 SHA | 临时镜像和两个发布镜像的统一标签 |
+| `AL2023_RPM_BASEURL` | 可选，内网 AL2023 x86_64 RPM 仓库根地址 | 配置后按下方排障说明传给第 2、3 行 |
+
+先将现有 `PASSWORD` 对应的仓库凭据绑定到机密变量 `REGISTRY_PASSWORD`，再更新第 1 行。若构建环境缺少 `COMMIT_ID`，在检出后用 `git rev-parse HEAD` 获取提交号并传给 Docker 任务。
+
+截图中的 `BUILD_VERSION`、`releaseVersion`、`swrinmager`、`rancherService`、`rancherNamespace`、`rancherUrl` 和 `rancherToken` 可供其他发布步骤使用。下列 COA 构建和推送命令只使用上表参数。
+
+#### Docker 命令
+
+按顺序选择命令，将对应内容粘贴到“参数”栏。第 2 行生成临时基础镜像，第 3 行通过 `SERVE_IMAGE` 引用它。仅推送第 3、4 行的产物。第 7 行退出仓库。
+
+| 行号 | 命令 | 参数 |
+|---|---|---|
+| 1 | login | `registry-3rd.xhszjs.com -u ${REGISTRY_USER} -p ${REGISTRY_PASSWORD}` |
+| 2 | build | `-f packages/context-manager/Dockerfile --build-arg AMAZONLINUX_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/amazonlinux@sha256:fe18d1ee02440b6480eb4a045be052e9aeaf9bf5029368f09d3425ddab2bfa0a --build-arg PIP_INDEX_URL=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ -t coa-serve:${COMMIT_ID} .` |
+| 3 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Dockerfile --build-arg SERVE_IMAGE=coa-serve:${COMMIT_ID} --build-arg PIP_INDEX_URL=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID} .` |
 | 4 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Web.Dockerfile -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID} .` |
 | 5 | push | `registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID}` |
 | 6 | push | `registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID}` |
+| 7 | logout | `registry-3rd.xhszjs.com` |
 
-第 2 行使用内网 Amazon Linux 镜像，构建前需登录该仓库。第 2、3 行按需保留包源参数 `PIP_INDEX_URL` 和 `UV_DEFAULT_INDEX`。前端基础镜像由 Web.Dockerfile 固定，内网需能拉取该镜像或使用对应镜像代理。手工配置直接使用仓库标签。若需自动冒烟、摘要清单及离线归档，使用仓库 CodeArts 流水线。
+第 2 行使用内网 Amazon Linux 镜像。第 2、3 行直接使用清华 PyPI 镜像地址，构建池需能访问该地址。RPM 仓库另行配置，见下方排障说明。前端基础镜像由 Web.Dockerfile 固定，内网需能拉取该镜像或使用对应镜像代理。手工配置直接使用仓库标签。若需自动冒烟、摘要清单及离线归档，使用仓库 CodeArts 流水线。
+
 
 ### 构建池排障
 
 - `COCT.1140009.400` 表示 CodeArts 在解析参数时找不到任务变量。使用 `${PIP_INDEX_URL}` 前，在任务参数中定义同名变量并填入实际可访问的 Python Simple 索引地址。仅在前置 Shell 中 export 变量无法保证后续 Docker 步骤可见。
-- 核对构建任务绑定的 CodeHub 分支。若 GitHub 与 CodeHub 分支同名但提交不同，先同步目标提交，再核对检出日志。旧任务遇到 uv 安装失败会跳过质量检查及生成步骤。构建池需预置 Python 3.12 和 uv 0.13.4，并按 4.2 生成合约及 Web dist。
+- 核对构建任务绑定的 CodeHub 分支。若 GitHub 与 CodeHub 分支同名但提交不同，先同步目标提交，再核对检出日志。旧任务遇到 uv 安装失败会跳过质量检查及生成步骤。构建池需预置 Python 3.12 和 uv 或可用的 pip，并按 4.2 生成合约及 Web dist。
 
 - 若 `coa-serve` 在 `pip install uv==0.13.4` 报 `from versions: none`，检查 Docker 构建网络能否访问 Python 包索引，以及镜像源是否已同步该版本的 Linux x86_64 wheel。第 2、3 行都传入 `--build-arg PIP_INDEX_URL=${PIP_INDEX_URL} --build-arg UV_DEFAULT_INDEX=${PIP_INDEX_URL}`，将任务变量指向已验证的内网 Simple 索引。使用无凭据的地址，避免把密钥写入构建参数。pip 安装 uv，uv 再从索引解析应用依赖。
 - 若随后出现 `No such image: coa-serve`，先检查第 2 行是否成功生成基础镜像。核对 `git rev-parse HEAD`、`COMMIT_ID` 与预期发布提交，确认仓库包含 `deploy/enterprise-k8s/sdm-rdflib/unified_api.py`。
-- Amazon Linux 的 dnf 使用独立的 RPM 源。即使基础镜像来自内网，构建仍会访问 RPM 仓库。若 CDN 超时，检查构建网络或配置可用的企业 RPM 镜像源。
+- Amazon Linux 的 dnf 使用独立的 RPM 源。即使基础镜像来自内网，构建仍会访问 RPM 仓库。若 CDN 超时，在 CodeArts 任务中定义 `AL2023_RPM_BASEURL` 为企业 AL2023 x86_64 RPM 仓库的 HTTPS 根地址，目录下应有 `repodata/repomd.xml`，且包含 Python 3.12、Corretto 21 和依赖包。手工任务在第 2、3 行各加入 `--build-arg AL2023_RPM_BASEURL=${AL2023_RPM_BASEURL}`。脚本模式通过同名环境变量传递。未配置时使用原仓库。两种模式均校验 RPM 签名，仓库刷新失败时终止构建。
 
 ### 4.1 工具与输入
 
-构建节点准备 Python 3.12、uv 0.13.4、Node 22.23.4、pnpm 10.34.5、JDK 17、kubectl/Kustomize，以及可运行项目 Dockerfile 的 Docker/BuildKit。Dockerfile 自身用到的 JRE/工具按镜像定义提供；此 SDM 路线不构建 Athena connector，因此不需要为它执行 Maven 连接器流程。
+构建节点准备 Python 3.12、uv 0.13.4 或可用的 pip、Node 22.23.4、pnpm 10.34.5、JDK 17、kubectl/Kustomize，以及可运行项目 Dockerfile 的 Docker/BuildKit。Dockerfile 自身用到的 JRE/工具按镜像定义提供；此 SDM 路线不构建 Athena connector，因此不需要为它执行 Maven 连接器流程。
 
 截图中的工具版本名称不能证明实际 Docker 服务端兼容性，先执行 `docker version` 和 `docker info` 确认；如旧环境无法解析现有 Dockerfile，升级构建服务端后再用，不能绕过项目构建步骤。
 
@@ -105,17 +127,19 @@ flowchart LR
 
 ### 4.2 合约、前端和 Python 环境
 
-在仓库根目录、已校准工具版本后顺序执行：
+在 CodeArts 的“执行Docker命令”之前增加“执行 Shell 命令”步骤，两个步骤使用同一检出目录和工作空间。将失败后继续执行设为关闭，确保生成失败时停止构建和发布。仓库流水线已在 PRE_BUILD 调用同一脚本。
 
 ```sh
-set -euo pipefail
-make generate
-pnpm install --frozen-lockfile
-uv sync --frozen --all-packages --python 3.12
-pnpm --filter @coa/shared build
-pnpm --filter coa-web-app build
-test -f packages/web-app/dist/index.html
+set -eu
+cd "$WORKSPACE"
+bash deploy/enterprise-k8s/sdm-rdflib/prepare-images.sh
 ```
+
+用上述命令替换原有前置 Shell 脚本。构建节点缺少 uv 时，脚本依次使用 pip 默认索引、华为云镜像和 PyPI 安装 uv 0.13.4。全部失败会停止构建。依赖同步优先使用 `UV_DEFAULT_INDEX`，其次是 `PIP_INDEX_URL` 和 pip 的 `global.index-url`，均为空时使用 uv 默认索引。
+
+脚本执行 `make generate`，按锁文件安装依赖并构建 shared 和 Web。SDM + RDFLib 使用 `uv sync --locked --all-packages --python 3.12`，省略 Neo4j 可选依赖。生成产物检查通过后，执行全仓 Ruff 格式和静态检查、common、ontology-engine、mcp-server、context-manager 四组单测、Web lint 和测试及 SDM 回归测试。
+
+后端 COPY 报 `/smithy-generated/control-plane-python-server` 缺失时，检查 Shell 步骤是否已生成 Python 服务端和 OpenAPI 文件。若 Docker 步骤使用独立工作空间，需先恢复相同提交生成的 `smithy-generated/` 和 `packages/web-app/dist/`，保持相对路径。脚本会检查关键文件，后端和前端均从仓库根目录构建。
 
 Smithy 客户端由生成脚本构建。Web prebuild 同时生成 MCP proxy 源码下载包，该文件不是一个额外的集群服务；如客户需要离线 stdio 客户端，另作客户端交付并测试，不把浏览器静态 zip 当作已可离线运行的二进制。
 

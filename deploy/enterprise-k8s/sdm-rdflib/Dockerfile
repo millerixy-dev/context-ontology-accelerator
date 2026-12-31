@@ -7,8 +7,10 @@ ARG PIP_INDEX_URL
 ARG UV_DEFAULT_INDEX
 
 # Reuse Serve/MCP and their locked dependencies; add Model's Java reasoner.
-RUN dnf --setopt=amazonlinux.timeout=120 install -y --releasever=latest \
-      java-21-amazon-corretto-headless findutils && dnf clean all
+ARG AL2023_RPM_BASEURL
+COPY scripts/install-al2023-rpms.sh /tmp/
+RUN sh /tmp/install-al2023-rpms.sh java-21-amazon-corretto-headless findutils && \
+    rm /tmp/install-al2023-rpms.sh
 COPY uv.lock scripts/uv_lock_constraints.py /tmp/lock/
 RUN python /tmp/lock/uv_lock_constraints.py /tmp/lock/uv.lock > /tmp/constraints.txt && rm -rf /tmp/lock/
 COPY smithy-generated/control-plane-python-server/ /tmp/backend/control-plane-server/
