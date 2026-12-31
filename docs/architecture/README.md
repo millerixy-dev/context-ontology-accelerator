@@ -26,6 +26,8 @@
 
 **企业 K8s 拓扑**　[SDM + RDFLib、SDM + Fuseki、Neo4j + Fuseki 三路线](./coa-enterprise-k8s-topologies.md) · 应用 Pod、语义读取与业务执行边界、目录迁移和待实施工作。
 
+**SDM 接口合并设计**　企业 K8s 完整部署将四个接口合并到 API 进程，保留六个后端容器。详见[改造方案、影响范围与验收](./coa-sdm-api-consolidation.md)。
+
 **原生 Scan 与 Model**　[资产发现、语义建模与发布](./coa-native-scan-model.md) · Scan 发现技术结构，Model 形成经审核并发布的业务语义。
 
 **原生阶段交割**　[Scan、Model、Serve 的边界与交割](./coa-native-scan-model-serve-contracts.md) · 关系源发现、本体发布和 SQL / SPARQL 查询。

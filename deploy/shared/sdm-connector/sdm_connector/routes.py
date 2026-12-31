@@ -13,6 +13,7 @@ fails loudly here instead of silently bypassing the guard.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -29,9 +30,12 @@ from sdm_connector.registry import ConnectorRegistry  # noqa: E402
 class SdmSourceRoutes(SourceRoutes):
     """Every sources template dispatches through the trusted-binding guard."""
 
-    def __init__(self, registry: ConnectorRegistry, spec_dir: Path | None = None) -> None:
+    def __init__(
+        self, registry: ConnectorRegistry, spec_dir: Path | None = None, *, scan_table: str | None = None
+    ) -> None:
         """Wrap every sources handler with the guard; refuse any unwrapped seam."""
         self._registry = registry
+        self._scan_table = scan_table
         super().__init__(spec_dir) if spec_dir is not None else super().__init__()
         unwrapped = sorted(
             template
@@ -46,4 +50,11 @@ class SdmSourceRoutes(SourceRoutes):
         # class; the guard in front of it is the whole point of this subclass.
         from coa_sources.api import sources_handler
 
-        return BindingGuard(self._registry, sources_handler.handler)
+        native = sources_handler.handler
+        if self._scan_table is not None:
+            from coa_common.dao import DynamoDBDAO
+
+            native = sources_handler.handler_with_scan_dao(
+                DynamoDBDAO(self._scan_table, region=os.environ["AWS_REGION"])
+            )
+        return BindingGuard(self._registry, native)

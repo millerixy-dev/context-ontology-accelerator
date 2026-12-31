@@ -1,13 +1,20 @@
-"""Run in the scan/model image on an isolated network for startup validation."""
+"""Run API, SDM entry and Engine in the unified backend on an isolated network."""
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
 import time
+from importlib.resources import files
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+# Installed resources must be present without any source-tree bind mount.
+assert files("coa_ontology.inducer.strategies").joinpath("prompts/rigor_system.prompt").is_file()
+assert any(files("coa_authorization").joinpath("seed").iterdir())
 
 with tempfile.TemporaryDirectory() as folder:
     registry = Path(folder) / "registry.json"
@@ -57,15 +64,17 @@ with tempfile.TemporaryDirectory() as folder:
         SOURCES_TABLE="fixture-sources",
         IDEMPOTENCY_TABLE="fixture-idempotency",
         BUCKET_NAME="fixture-artifacts",
+        ONTOLOGY_ARTIFACTS_BUCKET="fixture-artifacts",
         RESOURCE_PREFIX="fixture-",
+        SDM_SCAN_JOBS_TABLE="fixture-sdm-jobs",
+        SDM_CONNECTOR_CATALOGS_TABLE="fixture-catalogs",
         SDM_CONNECTOR_REGISTRY=str(registry),
     )
     processes = []
     try:
-        for module, port, settings in (
-            ("sdm_connector.entry", 8345, {"SOURCE_SCAN_JOBS_TABLE": "fixture-sdm-jobs"}),
+        for module, port, settings, path, extra in (
             (
-                "api_entry",
+                "unified_api",
                 8337,
                 dict(
                     SOURCE_SCAN_JOBS_TABLE="fixture-generic-jobs",
@@ -76,18 +85,46 @@ with tempfile.TemporaryDirectory() as folder:
                     SDM_DISPATCH="1",
                     SDM_DISPATCH_ENTRY="http://127.0.0.1:8345",
                 ),
+                "/ping",
+                [],
+            ),
+            (
+                "uvicorn",
+                8001,
+                {"WORKBENCH_BACKEND": "ttl_release_only"},
+                "/health",
+                ["coa_ontology.main:app", "--host", "127.0.0.1", "--port", "8001"],
             ),
         ):
+            command = [sys.executable, "-m", module, *extra]
+            if module == "unified_api":
+                # Only storage checks need a live backend. Exercise the real socket lifecycle.
+                command = [
+                    sys.executable,
+                    "-c",
+                    """
+from unittest.mock import patch
+import unified_api
+with (
+    patch("datazone_endpoint.AssetStore.ensure_table"),
+    patch("datazone_endpoint.self_check"),
+    patch("data_catalog_endpoint.self_check"),
+):
+    unified_api.main()
+""",
+                ]
             child = subprocess.Popen(
-                [sys.executable, "-m", module],
+                command,
                 env={**env, **settings, "API_ENTRY_PORT": str(port)},
             )
             processes.append(child)
-            for _ in range(80):
+            for _ in range(160):
+                if child.poll() is not None:
+                    raise SystemExit(f"{module} exited before startup")
                 try:
-                    with urlopen(f"http://127.0.0.1:{port}/ping", timeout=1) as response:
+                    with urlopen(f"http://127.0.0.1:{port}{path}", timeout=1) as response:
                         if response.status == 200:
-                            print(f"{module} started and passed /ping")
+                            print(f"{module} started and passed {path}")
                             break
                 except OSError:
                     if child.poll() is not None:
@@ -95,8 +132,33 @@ with tempfile.TemporaryDirectory() as folder:
                     time.sleep(0.25)
             else:
                 raise SystemExit(f"{module} did not start")
+            if child.poll() is not None:
+                raise SystemExit(f"{module} exited during startup")
+            if module == "unified_api":
+                for internal in (8338, 8340, 8341, 8343, 8345):
+                    with socket.create_connection(("127.0.0.1", internal), timeout=2):
+                        pass
+                with urlopen("http://127.0.0.1:8345/ping", timeout=2) as response:
+                    assert response.status == 200
+                # Only the public listener has the control-plane namespace routes.
+                headers = {"Origin": env["ALLOWED_ORIGIN"], "Access-Control-Request-Method": "GET"}
+                for address, expected in ((8337, 200), (8345, 403)):
+                    request = Request(f"http://127.0.0.1:{address}/namespaces", headers=headers, method="OPTIONS")
+                    try:
+                        with urlopen(request, timeout=2) as response:
+                            status = response.status
+                    except HTTPError as exc:
+                        status = exc.code
+                    if status != expected:
+                        raise SystemExit(f"Unexpected namespace preflight on {address}: {status}")
     finally:
         for child in reversed(processes):
             if child.poll() is None:
                 child.terminate()
-            child.wait(timeout=5)
+            child.wait(timeout=10)
+    if processes[0].returncode != 0:
+        raise SystemExit("Unified API did not shut down cleanly")
+    for port in (8337, 8338, 8340, 8341, 8343, 8345):
+        with socket.socket() as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("127.0.0.1", port))

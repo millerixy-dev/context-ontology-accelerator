@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - '.github/workflows/enterprise-sdm.yml'
+      - '.cloudbuild/**'
+      - 'tests/unit/test_sdm_release_images.py'
+      - 'tests/unit/test_enterprise_k8s_layout.py'
       - 'deploy/**'
       - 'packages/**'
       - 'libs/**'
@@ -28,7 +31,9 @@ permissions:
 jobs:
   images:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 90
+    env:
+      COA_BUILD_PLATFORM: linux/amd64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -50,34 +55,30 @@ jobs:
           corepack prepare pnpm@10.34.5 --activate
           ./scripts/smithy-generate.sh
           pnpm install --frozen-lockfile
+          pnpm --filter @coa/shared build
           pnpm --filter coa-web-app build
       - name: Fixture acceptance
         run: |
-          uv run --frozen pytest -q tests/unit/test_enterprise_k8s_layout.py
-          uv run --frozen pytest -q tests/unit/test_vs_ontology_012_sdm_dispatch.py tests/unit/test_vs_sdm_01_registration_flow.py
+          uv run --frozen ruff check deploy/enterprise-k8s/sdm-rdflib/release.py deploy/enterprise-k8s/sdm-rdflib/unified_api.py deploy/enterprise-k8s/sdm-rdflib/full/smoke-scan-image.py tests/unit/test_sdm_release_images.py
+          uv run --frozen ruff format --check deploy/enterprise-k8s/sdm-rdflib/release.py deploy/enterprise-k8s/sdm-rdflib/unified_api.py deploy/enterprise-k8s/sdm-rdflib/full/smoke-scan-image.py tests/unit/test_sdm_release_images.py
+          uv run --frozen pytest -q tests/unit/test_enterprise_k8s_layout.py tests/unit/test_sdm_release_images.py
+          uv run --frozen pytest -q tests/unit/test_vs_onto_engine_local_data_catalog.py tests/unit/test_vs_onto_engine_local_inducible_wiring.py tests/unit/test_vs_ontology_012_sdm_dispatch.py tests/unit/test_vs_sdm_01_registration_flow.py
           uv run --frozen pytest -q tests/unit/test_vs_sdm_02_discovery_flow.py tests/unit/test_vs_sdm_02_worker_entry.py
           uv run --frozen pytest -q packages/ontology-engine/tests/unit/test_versions_backend.py tests/unit/test_vs_ontology_012_reader_active.py tests/unit/test_vs_ontology_012_ttl_release_builder.py tests/unit/test_vs_sdm_05_route_matrix.py tests/unit/test_vs_sdm_13_execution_routing.py
       - name: Build and smoke check the release images
         run: |
           bash deploy/enterprise-k8s/sdm-rdflib/build-images.sh "$GITHUB_SHA"
-          docker run --rm --network none -i "coa-sdm-ttl-engine:$GITHUB_SHA" python - < deploy/enterprise-k8s/sdm-rdflib/full/smoke-scan-image.py
-          docker run --rm --network none "coa-sdm-ttl-query:$GITHUB_SHA" python -m sdm_connector.sql_serve --help
-          docker run --rm -d --name coa-web-smoke --add-host coa-sdm-api:127.0.0.1 -p 127.0.0.1:18088:8080 "coa-sdm-web:$GITHUB_SHA"
-          trap 'docker stop coa-web-smoke >/dev/null' EXIT
-          curl --retry 10 --retry-connrefused --fail --silent http://127.0.0.1:18088/ >/dev/null
+          bash deploy/enterprise-k8s/sdm-rdflib/smoke-images.sh "$GITHUB_SHA"
       - name: Render the full overlay
         run: |
-          mkdir -p release
-          kubectl kustomize deploy/enterprise-k8s/sdm-rdflib/full > release/manifest.yaml
-          kubectl kustomize deploy/enterprise-k8s/sdm-rdflib/scan-tables > release/scan-tables.yaml
-          sed -i -E "s/(image: coa-sdm-(ttl-engine|ttl-query|web)):local$/\1:$GITHUB_SHA/" release/*.yaml
+          uv run --frozen python deploy/enterprise-k8s/sdm-rdflib/release.py --tag "$GITHUB_SHA"
       - name: Export the release images
         if: github.event_name == 'workflow_dispatch'
         run: |
-          for image in coa-sdm-ttl-engine coa-sdm-ttl-query coa-sdm-web; do
+          for image in coa-sdm-backend coa-sdm-web; do
             docker save "$image:$GITHUB_SHA" | gzip -1 > "release/$image.tar.gz"
           done
-          (cd release && sha256sum *.yaml *.tar.gz > SHA256SUMS)
+          (cd release && sha256sum *.yaml *.json *.tar.gz > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'
         with:

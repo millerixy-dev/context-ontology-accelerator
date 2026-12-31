@@ -203,10 +203,14 @@ def build_catalog(sources, namespaces, read_assets, datasource_id: str, domain_i
     }
 
 
+class _CatalogHTTPServer(ThreadingHTTPServer):
+    server_ref: CatalogServer
+
+
 class Handler(BaseHTTPRequestHandler):
     """Serve GET /api/v1/catalogs/{id}; JSON errors, no body logging."""
 
-    server_ref: CatalogServer
+    server: _CatalogHTTPServer
 
     def do_GET(self) -> None:  # noqa: N802 — http.server API
         """Route the catalog read; unknown paths and storage failures are JSON."""
@@ -214,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
         if not match:
             self._respond(404, {"error": "Unknown route"})
             return
-        server = self.server_ref
+        server = self.server.server_ref
         try:
             catalog = build_catalog(
                 server.sources,
@@ -263,9 +267,9 @@ class CatalogServer:
         self.sources = resource.Table(SOURCES_TABLE)
         self.namespaces = resource.Table(NAMESPACES_TABLE)
         self.read_assets = read_assets_for_datasource
-        self.httpd = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
+        self.httpd = _CatalogHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
         self.httpd.daemon_threads = True
-        Handler.server_ref = self  # type: ignore[attr-defined]
+        self.httpd.server_ref = self
         logger.info(
             "data_catalog_listening endpoint=http://%s:%s sources=%s datazone_env=%s",
             LISTEN_HOST,

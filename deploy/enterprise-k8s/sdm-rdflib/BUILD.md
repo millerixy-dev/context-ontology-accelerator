@@ -1,0 +1,219 @@
+# x86_64：前后端 Scan → Model → Serve 全流程构建方案
+
+状态：已实现两镜像构建、流水线与清单；本机构建/冒烟与生产 amd64/目标集群验收分别记录。本次未执行仓库推送或集群部署。基线 `dev/v0.4.0` / `0ff829f`，目标为企业 x86_64 K8s，平台固定 `linux/amd64`。架构、制品和验收以实际发行记录为准。
+
+[路线与部署输入](README.md) · [已有镜像脚本](build-images.sh) · [完整 overlay](full/kustomization.yaml) · [已有 CI](../../../.github/workflows/enterprise-sdm.yml)
+
+## 1. 交付目标与现有边界
+
+目标用户流程：Web 登录 → 登记 SDM 源 → 扫描元数据 → 审核 → Start induction → 查看/修改候选本体与映射 → 接受并发布版本 → 显式部署 → MCP 发现 → 自然语言转 SQL → SDM 执行 → 返回获准结果。
+
+**现有 full overlay 不是该目标全部能力已经完成的证明。** 当前已有 Scan、通用 API、Web、已发布修订的 TTL 部署、MCP/SQL 装配；当前使用 `WORKBENCH_BACKEND=ttl_release_only`，关闭图/向量工作台。不能把预置修订上线的验收当作从 SDM 已批目录归纳产物的验收。
+
+| 环节 | 当前构建物 | 全流程发布前的工作 |
+|---|---|---|
+| 前端 | 生产 Web 静态文件和 Nginx 镜像已有 | 验证 SDM 源、归纳任务、候选查看/修改、审核与部署所有页面和 API |
+| Scan | SDM entry/worker、动态已批目录代码已有 | 在目标环境验证真实源、审核、重扫漂移和持久任务 |
+| Model | Engine、原生归纳模块、提案/版本代码已入包，TTL 发布代码已有 | 完成 VS-ONTOLOGY-014 的 SDM 目录接入、产物审核、发布、多模型清单和读端兼容，不用测试修订替代 |
+| Serve | MCP、SQL Serve、模型客户端与正式 SDM SQL 已入包 | 真实单模型生成/执行对账；VS-ONTOLOGY-015 承担自然语言/真实关联扩展 |
+
+[014 任务](../../../openspec/changes/vs-ontology-014-sdm-model-induction/tasks.md)、[015 任务](../../../openspec/changes/vs-ontology-015-sdm-mcp-natural-query/tasks.md)目前未完成。单模型显式 SQL 发布版与完整业务域归纳/关联版分别记录能力状态，不因镜像包含模块就宣称可用。
+
+## 2. 镜像边界、模块和进程
+
+最终发布 **2 个应用镜像**：`coa-sdm-backend` 与 `coa-sdm-web`。后端同一镜像在六个容器中分别启动不同主进程，初始化 Job 也复用它。应用、Web 与 Job 的 nodeSelector 固定 Linux/amd64；其他平台开发验证需同步覆盖。
+
+| 最终镜像 | 包含模块 | 当前 full 启动 |
+|---|---|---|
+| `coa-sdm-backend` | common/授权、model-runtime、Engine/归纳/提案/版本/TTL 发布、control-plane、sources、SDM connector、Serve、MCP、RDFLib、SQL 生成/防火墙/执行、目录/资产/评审、Smithy 合约/OpenAPI、Java/HermiT | 6 个主进程为 api、sdm-worker、review-worker、engine、mcp、sql。api 内含 SDM Entry、Assets、Catalog |
+| `coa-sdm-web` | React 生产 dist、Nginx 与同源 API 代理配置 | 1 个 Web 容器；Nginx 有 master/worker |
+
+内部构建基础为 `coa-serve`，包含已锁定的 Serve/MCP/common/model-runtime；统一 Dockerfile 再按同一 uv.lock 安装 Model、控制面、Sources 和生成合约，并加入 Java/HermiT。构建共生成 3 个标签，最终只发布 2 个，不再构建独立 Engine 基础镜像。
+
+`full` 保留一个 8 容器的应用 Pod（6 后端 + 2 socat），另有一个 Web Pod，共 9 个常驻容器。初始化 Job 为临时任务；探针、Nginx worker 和推理子进程另计。统一 API 使用扫描存储身份，各 worker 和查询端分别挂载所需凭据。
+
+ExtendDB、OIDC、S3、持久评审队列、模型和 SDM 另行提供。两个自建镜像以外仍有 socat 等运行镜像，不表示整个环境只有两种镜像。Model 014、Serve 015 的能力边界仍按上一节验收，镜像合并不自动完成这些业务专项。
+
+## 3. 构建拓扑
+
+```mermaid
+flowchart LR
+    Source[同一源码提交与锁文件] --> Gen[Smithy 生成]
+    Gen --> Clients[Python 合约 / TS 客户端 / OpenAPI]
+    Clients --> Front[共享 TS + Web dist]
+    Front --> Web[coa-sdm-web]
+    Source --> ServeBase[coa-serve 内部基础镜像]
+    ServeBase --> Backend[coa-sdm-backend：Scan / Model / Serve]
+    Clients --> Backend
+    Backend --> Verify[平台 / 依赖 / 入口 / 容器冒烟]
+    Web --> Verify
+    Verify --> Release[两镜像 + images.json + 渲染清单与证据]
+```
+
+生产流水线在 X86 池/ubuntu x86 runner 运行，`COA_BUILD_PLATFORM=linux/amd64`。构建脚本对每次 build 传 `--platform`，并检查最终镜像架构；默认即为 amd64。ARM 开发机可显式设置 `COA_BUILD_PLATFORM=linux/arm64` 做本机冒烟，但不能将结果标为生产 x86 验收。
+
+## 4. CodeArts 流水线分步方案
+
+[CodeArts x86 流水线](../../../.cloudbuild/build.yml)现已改为前端构建、失败即停的质量门禁、两镜像构建/冒烟、推送和摘要清单导出。[GitHub SDM 校验](../../../.github/workflows/enterprise-sdm.yml)使用相同构建/冒烟/清单脚本，手动运行导出两个离线归档。旧图路线若要发布，按其 Dockerfile 独立构建，不再由该默认 SDM 流水线产出。CodeArts 在工作目录生成 `release/`，需要在任务中将该目录配置为平台归档产物；本 YAML 不假设镜像推送会自动上传这些文件。
+
+| 步骤 | 操作 | 失败处理 |
+|---|---|---|
+| S0 检出与预检 | 同一提交，检查干净工作树、锁定工具、Docker amd64、所需内部包源/基础镜像 | 失败即终止，不跳过门禁 |
+| S1 合约与依赖 | Smithy 生成、冻结 pnpm/uv 安装 | 不自动重写锁文件或手工伪造生成文件 |
+| S2 前端 | 构建共享 TS、Web；检查生产 dist 和路由 | 失败不打 Web 镜像 |
+| S3 检查与测试 | 前端、后端静态检查；Scan/Model/Serve 相关回归 | 测试失败不进入发布 |
+| S4 镜像 | Serve 内部基础 → 统一后端 → Web | 统一版本，禁止混用不同提交的基础镜像 |
+| S5 冒烟 | 两镜像架构、完整入口/资源、API/Engine/SDM Entry、SQL CLI 与 Web 启动 | 仅导入成功不能替代业务验收 |
+| S6 清单 | 渲染 full 和建表 Job；检查镜像替换和外置配置契约 | 不允许 `:local` / `IMAGE_TAG` 残留于环境发布清单 |
+| S7 集成验收 | 先候选仓库，再在已授权隔离环境验真实全流程 | 未完成 014/015 时标明能力缺口，不能发布“完整流程已验收”声明 |
+| S8 发布 | 推送/晋级同一批镜像，记录 digest、归档和证据 | 晋级不重新构建，失败不部署生产 |
+
+发布命令与凭据只在指定 CI 运行，下面是拟配置的流水线内容，不表示本次执行或授权对外推送。
+
+### CodeArts 控制台逐行配置
+
+在同一个 x86 Docker 任务中按顺序执行，构建上下文均为仓库根目录。先执行下文 4.2 的合约生成和前端构建。使用支持 `docker build --platform linux/amd64` 和 Dockerfile 专用 `.dockerignore` 的 Docker/BuildKit。若旧工具无法识别这些选项，请切换构建工具版本。
+
+第 1 行登录后，在“参数”栏分别填写下列内容。第 2 行生成临时基础镜像，第 3 行通过 `SERVE_IMAGE` 引用它。仅推送第 3、4 行的产物。删除原第 7 行的 VKG 推送，最后执行 logout。
+
+| 原序号 | 命令 | 参数 |
+|---|---|---|
+| 2 | build | `--platform linux/amd64 -f packages/context-manager/Dockerfile -t coa-serve:${COMMIT_ID} .` |
+| 3 | build | `--platform linux/amd64 -f deploy/enterprise-k8s/sdm-rdflib/Dockerfile --build-arg SERVE_IMAGE=coa-serve:${COMMIT_ID} -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID} .` |
+| 4 | build | `--platform linux/amd64 -f deploy/enterprise-k8s/sdm-rdflib/Web.Dockerfile -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID} .` |
+| 5 | push | `registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID}` |
+| 6 | push | `registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID}` |
+
+内网构建时，在第 2 行保留现有 `--build-arg AMAZONLINUX_IMAGE=...` 完整镜像地址。第 2、3 行按需保留包源参数 `PIP_INDEX_URL` 和 `UV_DEFAULT_INDEX`。前端基础镜像由 Web.Dockerfile 固定，内网需能拉取该镜像或使用对应镜像代理。手工配置直接使用仓库标签。若需自动冒烟、摘要清单及离线归档，使用仓库 CodeArts 流水线。
+
+### 4.1 工具与输入
+
+构建节点准备 Python 3.12、uv 0.13.4、Node 22.23.4、pnpm 10.34.5、JDK 17、kubectl/Kustomize，以及可运行项目 Dockerfile 的 Docker/BuildKit。Dockerfile 自身用到的 JRE/工具按镜像定义提供；此 SDM 路线不构建 Athena connector，因此不需要为它执行 Maven 连接器流程。
+
+截图中的工具版本名称不能证明实际 Docker 服务端兼容性，先执行 `docker version` 和 `docker info` 确认；如旧环境无法解析现有 Dockerfile，升级构建服务端后再用，不能绕过项目构建步骤。
+
+变量：`COMMIT_ID` 为完整源码提交；`REGISTRY_NS`、`REGISTRY_USER`、`REGISTRY_PASSWORD` 由 CI 注入，密码使用机密变量并关闭命令回显；`COA_REGISTRY` 为目标仓库。构建开始记录各工具实际版本与 `linux/amd64` 平台。
+
+### 4.2 合约、前端和 Python 环境
+
+在仓库根目录、已校准工具版本后顺序执行：
+
+```sh
+set -euo pipefail
+make generate
+pnpm install --frozen-lockfile
+uv sync --frozen --all-packages --python 3.12
+pnpm --filter @coa/shared build
+pnpm --filter coa-web-app build
+test -f packages/web-app/dist/index.html
+```
+
+Smithy 客户端由生成脚本构建。Web prebuild 同时生成 MCP proxy 源码下载包，该文件不是一个额外的集群服务；如客户需要离线 stdio 客户端，另作客户端交付并测试，不把浏览器静态 zip 当作已可离线运行的二进制。
+
+Web 的 `runtime-config.json` 由环境 ConfigMap 提供，当前 Web Docker ignore 已排除该文件。不将环境 issuer、密钥、用户、源 UUID、模型绑定和业务状态编译到 JS 或镜像中。
+
+### 4.3 镜像构建
+
+确认 Docker 服务端为 Linux amd64 后，复用现有脚本：
+
+```sh
+bash deploy/enterprise-k8s/sdm-rdflib/build-images.sh "$COMMIT_ID"
+for image in coa-sdm-backend coa-sdm-web; do
+  test "$(docker image inspect "$image:$COMMIT_ID" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
+done
+```
+
+该脚本负责 3 个标签的依赖顺序（一个内部基础、两个最终镜像）。不要再单独构建 `coa-vkg`，也不传 `SERVE_EXTRAS=lpg-cypher`。若基础镜像已经由其他流水线提供，必须按同一快照和已核验摘要引用，不能直接使用 latest。
+
+统一后端的 Python 安装使用 uv.lock 导出的约束并执行 pip check，不拼接两个镜像的 site-packages；依赖冲突会阻止构建。基础系统更新、构建工具和额外数据库驱动仍需记录精确版本/SBOM，不能把统一依赖环境理解为已经完全可复现。
+
+### 4.4 镜像冒烟与清单
+
+现有入口可直接复用：
+
+```sh
+bash deploy/enterprise-k8s/sdm-rdflib/smoke-images.sh "$COMMIT_ID"
+uv run --frozen python deploy/enterprise-k8s/sdm-rdflib/release.py --tag "$COMMIT_ID" --output release
+```
+
+还要补充真实容器的 Engine、worker/评审、MCP、SQL、Web 启动检查；断网冒烟使用隔离配置，不作为生产身份/模型/SDM 可用证明。Web 检查 SPA 页面回退、挂载运行配置和同源 API 代理，不仅访问首页。所有需要的数据文件、Cedar seed、prompt、推理资源、合约和映射模板要在各自运行镜像检查，不能依赖宿主源码挂载补齐。
+
+### 4.5 仓库发布
+
+安全登录一次，推送后端和前端两个镜像，退出登录。基础镜像按企业复用政策可另行保存，但不是此发行必交付的运行项。
+
+```sh
+printf '%s' "$REGISTRY_PASSWORD" | docker login "$COA_REGISTRY" \
+  --username "$REGISTRY_USER" --password-stdin
+for image in coa-sdm-backend coa-sdm-web; do
+  target="$COA_REGISTRY/$REGISTRY_NS/$image:$COMMIT_ID"
+  docker tag "$image:$COMMIT_ID" "$target"
+  docker push "$target"
+done
+docker logout "$COA_REGISTRY"
+```
+
+推送后执行以下命令；`release.py` 要求匹配仓库的 RepoDigest，按摘要渲染清单，缺失摘要或平台不符即失败：
+
+```sh
+uv run --frozen python deploy/enterprise-k8s/sdm-rdflib/release.py \
+  --tag "$COMMIT_ID" --registry-prefix "$COA_REGISTRY/$REGISTRY_NS" --output release
+```
+
+记录推送后的仓库 digest；本机 image ID 不是仓库 manifest digest。环境 overlay 用仓库地址与 digest 替换两个镜像，并固定 socat、中间件镜像摘要。渲染发布清单、执行目标集群 server dry-run 和部署都在获准发布阶段进行，不属于纯镜像构建。
+
+## 5. 发布包和中间件边界
+
+```text
+release/
+  images.json                  # 两个镜像引用、digest、amd64 平台、源码和锁文件摘要
+  images/                      # 离线场景 docker save 的两个 .tar.gz
+  manifest-template.yaml       # 未绑定环境的模板，不能直接当完整安装
+  scan-tables-template.yaml
+  environments/<env>/          # 环境 overlay / 渲染清单，不含明文 Secret
+  config/                      # JSON/TOML/env 与 schema 模板
+  evidence/                    # 静态检查、冒烟、amd64 平台验证和全流程证据
+  sbom/
+  README.md
+  SHA256SUMS
+```
+
+上例 evidence 应只记录本次 amd64 平台结果，不复用 ARM 实测结论。离线安装还须按企业依赖清单镜像化 socat 和自建中间件，或明确它们由现有平台提供；仅导出两个应用镜像不等于整套离线环境齐备。
+
+外置输入包括表/桶初始化、OIDC 角色与主体绑定、S3、持久评审队列、SDM AK/SK、生成模型密钥和 CA、已审核绑定/范围/放行流程。业务数据与 ACTIVE 不进入软件镜像。初始版本不存在时允许启动并完成扫描，不伪造 ACTIVE 或对账证据。
+
+## 6. 全流程质量门禁
+
+| 层次 | 检查 | 通过含义 |
+|---|---|---|
+| 静态/单元 | 前端 lint/test；Python lint；登记、任务隔离、动态目录、归纳/提案/版本、发布构建器、读端、路由与拒绝回归 | 代码契约通过，不证明真实服务可用 |
+| 镜像 | amd64、入口、资源、非 root、生产配置排除、容器启动、Web 路由/API | 镜像可安装和启动 |
+| 清单 | full/Job 渲染、最终 digest、必需 Secret/ConfigMap/PVC、就绪探针、初始化权限 | 资源结构和部署输入完整 |
+| Scan | 真实用户从 Web 登记、扫描、审核、重扫；元数据独立比对 | 数据源与审批链路成立，无 Model 业务行读取 |
+| Model | Start induction、TTL/R2RML 同修订、候选修改/拒绝/接受、PUBLISHED、显式部署和回滚 | 无人工预置修订替代，未部署候选不改变 ACTIVE |
+| Serve | MCP 发现、真实模型生成 SQL、SDM 正式 SQL，明细/计数/分组及获准关联独立对账 | 身份/版本/范围/放行一致；关联能力按 015 另证 |
+| 故障恢复 | 撤权、跨域、缺证据、活动漂移、断网、worker/Pod 重启与一致性恢复 | 先拒绝再读取或拒绝交付；不回退静态源/其他引擎 |
+
+已有 [full/verify.py](full/verify.py) 只读验证扫描、当前部署、MCP 和结果基准，不能替代从前端归纳任务到提案发布的浏览器验收。需要为 014/015 增加明确的 UI/真实链路验收，并把任务、提案、修订、版本、deployment ID 和输入摘要串联保存。
+
+## 7. 需要补齐的具体工作
+
+1. **x86 发布流水线**：当前已提供两镜像 CodeArts/GitHub 配置、平台检查和摘要清单；在企业 x86 池配置工具、机密变量和内网源，实际运行并保存证据。
+2. **Model 014**：完成已批目录 → 原生归纳 → 双产物候选 → 人工审核 → 发布 → 显式部署及多模型读端兼容；代码进入现有后端/前端镜像。
+3. **Serve 015**：真实 LLM 和批准关系执行、权限与对账；现有 SQL 客户端不等于该专项已完成。
+4. **模型/工作台配置**：明确仅 TTL 发布与全流程归纳的能力矩阵，接通实际内网生成/描述模型；如某流程需要嵌入/向量则显式依赖或改造，不能仅更换 `WORKBENCH_BACKEND` 字符串。
+5. **构建闭包与门禁**：Engine/派生安装统一锁约束、内网包源、SBOM、完整各进程启动和 Model 浏览器验收；质量门禁不得因依赖下载失败而跳过。
+6. **生产装配**：企业 HTTPS OIDC/外部 MCP、持久队列、通用表初始化、最小权限、配置与业务状态的备份恢复。已提供 SDM 两表 Job 不代表通用表和授权全部初始化。
+
+这套方案以两个应用镜像覆盖完整前后端软件边界；“全流程可交付”最终由上述业务门禁决定，不能只由构建两镜像成功决定。
+
+## 8. 九容器版本历史验证记录
+
+- 最终镜像 `coa-sdm-backend:two-image-x86-check`、`coa-sdm-web:two-image-x86-check` 已显式构建为 `linux/amd64`，架构检查通过。构建和容器检查在 ARM 开发机上跨平台执行，不代替企业 x86 节点验收。
+- 统一后端依赖 `pip check`、关键入口导入、Cedar/prompt 资源、API/SDM Entry `/ping`、Engine `/health`、SQL CLI 通过；Web 运行配置与 SPA 回退通过。未连接真实 SDM/OIDC/业务模型。
+- 两镜像发布/平台/初始化回归 12 项及已有 Scan/TTL/查询 fixture 回归 115 项通过，共 127 项。Shell、流水线 YAML/脚本语法、Ruff、Kustomize 渲染和文档引用检查通过。
+- 本机生成两镜像 `images.json`、应用清单与建表清单，未推送仓库、触发远端 CI 或部署集群；仓库 digest 发布分支有回归覆盖，实际推送在企业流水线执行。
+
+## 9. 六容器版本验证
+
+流水线检查统一 API 的六个监听端口、两个 /ping、SIGTERM 退出与端口释放。隔离冒烟模拟存储自检。任务表隔离由源登记回归验证，实际存储与授权链路在目标环境验收。

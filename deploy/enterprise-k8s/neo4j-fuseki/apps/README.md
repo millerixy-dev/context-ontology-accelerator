@@ -22,7 +22,7 @@
 
 ## 1. 准备镜像
 
-在仓库根目录生成同一提交的 Smithy 产物。使用已构建的 `coa-ontology-engine` 作为[扩展镜像](Dockerfile)的基础，`coa-serve` 必须包含 `lpg-cypher`。现有 [CodeArts 构建](../../../../.cloudbuild/build.yml)提供两个基础镜像，扩展镜像需要额外构建并由发布流水线推送。使用镜像仓库中实际可用的版本替换 `IMAGE_TAG`。
+在仓库根目录生成同一提交的 Smithy 产物。使用已构建的 `coa-ontology-engine` 作为[扩展镜像](Dockerfile)的基础，`coa-serve` 必须包含 `lpg-cypher`。当前默认 [CodeArts 构建](../../../../.cloudbuild/build.yml)已改为 SDM 两镜像；本图路线的 Engine、含 lpg-cypher 的 Serve 基础及扩展镜像需按其 Dockerfile 独立构建发布。使用镜像仓库中实际可用的版本替换 `IMAGE_TAG`。
 
 ```sh
 make generate

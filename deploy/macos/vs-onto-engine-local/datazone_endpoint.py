@@ -466,7 +466,7 @@ def self_check(store: AssetStore) -> None:
     logger.info("self_check_ok")
 
 
-def main() -> None:
+def build_assets() -> ThreadingHTTPServer:
     """Ensure the table, run the wire self-check, serve forever."""
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(name)s %(message)s")
     store = AssetStore(DDB_ENDPOINT, ASSETS_TABLE)
@@ -476,7 +476,12 @@ def main() -> None:
     httpd.store = store  # type: ignore[attr-defined]
     httpd.daemon_threads = True
     logger.info("datazone_assets_listening endpoint=http://%s:%d table=%s", LISTEN_HOST, LISTEN_PORT, ASSETS_TABLE)
-    with suppress(KeyboardInterrupt):
+    return httpd
+
+
+def main() -> None:
+    """Serve the standalone asset endpoint."""
+    with build_assets() as httpd, suppress(KeyboardInterrupt):
         httpd.serve_forever()
 
 

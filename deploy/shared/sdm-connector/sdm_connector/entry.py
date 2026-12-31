@@ -67,7 +67,7 @@ _SDM_ENV = (
 )
 
 
-def main() -> None:
+def build_entry(stack, address, *, scan_table=None):
     """Validate environment, bind the management endpoint, serve the entry."""
     from api_entry import ApiGatewayEventAdapter
 
@@ -94,22 +94,34 @@ def main() -> None:
         host=os.getenv("SDM_MANAGEMENT_HOST", "127.0.0.1"),
         port=int(os.getenv("SDM_MANAGEMENT_PORT", "8343")),
     )
-    management.start()
+    stack.callback(management.httpd.server_close)
 
-    adapter = ApiGatewayEventAdapter([SdmSourceRoutes(registry)])
-    from api_entry import LISTEN_HOST, LISTEN_PORT, ThreadingHTTPServer, _Handler
+    adapter = ApiGatewayEventAdapter([SdmSourceRoutes(registry, scan_table=scan_table)])
+    from api_entry import bind_api
 
-    _Handler.adapter = adapter
     _log.info(
         "sdm_entry_listening host=%s port=%s management=%s scan_jobs_table=%s connectors=%d",
-        LISTEN_HOST,
-        LISTEN_PORT,
+        *address,
         management.endpoint,
-        os.environ["SOURCE_SCAN_JOBS_TABLE"],
+        scan_table or os.environ["SOURCE_SCAN_JOBS_TABLE"],
         len(registry.bindings),
     )
-    server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), _Handler)
-    server.serve_forever()
+    server = bind_api(address, adapter)
+    stack.callback(server.server_close)
+    return server, management
+
+
+def main() -> None:
+    """Run the standalone SDM entry."""
+    from contextlib import ExitStack
+
+    from api_entry import LISTEN_HOST, LISTEN_PORT
+
+    with ExitStack() as stack:
+        server, management = build_entry(stack, (LISTEN_HOST, LISTEN_PORT))
+        management.start()
+        stack.callback(management.httpd.shutdown)
+        server.serve_forever()
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ from urllib.request import ProxyHandler, build_opener
 from sdm_connector.worker_entry import boto3_dynamodb_client, ensure_task_table_isolation
 
 role = sys.argv[1]
-if role not in {"api", "entry", "worker"}:
+if role not in {"api", "worker"}:
     raise SystemExit("Unknown scan probe role")
 
 if role == "worker":
@@ -24,12 +24,12 @@ if role == "worker":
     )
 
 http = build_opener(ProxyHandler({}))
-port = 8337 if role == "api" else 8345
-with http.open(f"http://127.0.0.1:{port}/ping", timeout=2) as response:
-    if response.status != 200:
-        raise SystemExit("Scan HTTP endpoint is not healthy")
+ports = (8337, 8345) if role == "api" else (8345,)
+for port in ports:
+    with http.open(f"http://127.0.0.1:{port}/ping", timeout=1) as response:
+        if response.status != 200:
+            raise SystemExit("Scan HTTP endpoint is not healthy")
 
-if role != "api":
-    for port in (8343, 8340):
-        with socket.create_connection(("127.0.0.1", port), timeout=1):
-            pass
+for port in (8338, 8343, 8340, 8341) if role == "api" else (8343, 8340):
+    with socket.create_connection(("127.0.0.1", port), timeout=1):
+        pass

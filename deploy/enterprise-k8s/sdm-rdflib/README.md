@@ -8,15 +8,21 @@
 
 依据：[连接器运行说明](../../shared/sdm-connector/README.md)、[SQL Serve 源码](../../shared/sdm-connector/sdm_connector/sql_serve.py)、[Engine 部署后端](../../../packages/ontology-engine/src/coa_ontology/versions/backend.py)、[MCP 扩展配置](../../../packages/mcp-server/src/coa_mcp/config.py)及 [VS 台账](../../../docs/vertical-slices/registry.md)。尚未验收的多模型 TTL、自然语言查询扩展与生产部署设计不视为现有能力。
 
+## x86_64 全流程构建
+
+[前后端 Scan → Model → Serve 构建方案](BUILD.md)定义 `linux/amd64` 的两镜像交付、CodeArts 分步构建、模块/进程、模型归纳缺口及全流程发布门禁。当前 full 的已发布修订上线与 014/015 待完成能力分别验收。
+
 ## 0. 基础 overlay
 
-先按仓库流程生成 Smithy Python 服务端模型。从仓库根目录使用已有 Engine 和 Serve Dockerfile 构建同一源码版本的 `coa-ontology-engine:local`、`coa-serve:local`，再构建基础版镜像。向目标集群发布时在上层 Kustomization 固定镜像摘要。
+先按 [BUILD.md](BUILD.md) 生成 Smithy 合约并构建 Web dist，再构建一个后端和一个前端镜像。默认目标为 `linux/amd64`，`coa-serve` 仅作为内部构建基础，不另部署。
 
 ```sh
-docker build -f deploy/enterprise-k8s/sdm-rdflib/Dockerfile --target engine -t coa-sdm-ttl-engine:local .
-docker build -f deploy/enterprise-k8s/sdm-rdflib/Dockerfile --target query -t coa-sdm-ttl-query:local .
-kubectl kustomize deploy/enterprise-k8s/sdm-rdflib/overlay
+bash deploy/enterprise-k8s/sdm-rdflib/build-images.sh "$COMMIT_ID"
+bash deploy/enterprise-k8s/sdm-rdflib/smoke-images.sh "$COMMIT_ID"
+uv run --frozen python deploy/enterprise-k8s/sdm-rdflib/release.py --tag "$COMMIT_ID"
 ```
+
+后端镜像为 `coa-sdm-backend`，Web 镜像为 `coa-sdm-web`。应用、Web 和建表 Job 默认调度到 Linux amd64 节点；开发 ARM 集群须同时覆盖镜像平台与 nodeSelector。镜像共用不合并进程，API/Scan/Model/MCP/SQL 仍独立运行。已安装环境保留原 ConfigMap、Secret、PVC 与 Deployment 名称，只更新镜像；旧镜像名称的上层 Kustomize 替换规则须改成 `coa-sdm-backend`。写端/读端身份与目录权限仍分别挂载。
 
 在应用命名空间预置以下资源。不同环境通过上层 Kustomization 提供资源和覆盖参数。
 
@@ -33,14 +39,13 @@ kubectl kustomize deploy/enterprise-k8s/sdm-rdflib/overlay
 
 部署到已选定的目标命名空间后，检查 `kubectl rollout status deployment/coa-sdm-ttl`，再以具有运维权限的身份端口转发 Engine `8001`、MCP `8000` 和身份端口 `8081`。在 Engine 调用 `POST /ontology/versions/{version}/deploy?namespace={uuid}`，轮询 `GET /ontology/deployments/{deploymentId}?namespace={uuid}` 到成功，并核对 ACTIVE 指向该次发布及两个读端的确认记录。随后用真实 OIDC 会话在 `/mcp` 执行 `describe_schema` 和 `query(mode=standard, tierOverride=2, strategy=nl_to_sql)`，对照同版模型的列定义及真实 SDM 明细和聚合，并以越权身份确认拒绝。Engine 端口转发只授予可信发布操作员。
 
-## 1. 完整 SDM 部署和三镜像流水线
+## 1. 完整 SDM 部署和两镜像流水线
 
-[Enterprise SDM images](../../../.github/workflows/enterprise-sdm.yml) 在 PR 上生成 Smithy 合约、构建前端、运行 fixture 回归、构建镜像及渲染清单。手动触发会额外交付当前提交标签的三个镜像归档、渲染清单和 SHA-256 校验文件。登记到企业镜像仓库后，用上层 Kustomization 替换镜像名称和摘要。部署入口为 `kubectl -n <命名空间> apply -k <环境 overlay>`。环境 overlay 继承 `deploy/enterprise-k8s/sdm-rdflib/full` 并提供下列输入。
+[GitHub 校验](../../../.github/workflows/enterprise-sdm.yml)与 [CodeArts x86 构建](../../../.cloudbuild/build.yml) 在 PR 上生成 Smithy 合约、构建前端、运行 fixture 回归、构建镜像及渲染清单。GitHub 手动触发额外交付两个镜像归档；CodeArts 推送两镜像后输出以 registry digest 固定的清单、images.json 和离线归档。登记到企业镜像仓库后，用上层 Kustomization 替换镜像名称和摘要。部署入口为 `kubectl -n <命名空间> apply -k <环境 overlay>`。环境 overlay 继承 `deploy/enterprise-k8s/sdm-rdflib/full` 并提供下列输入。
 
 | 发布镜像 | 进程 |
 | --- | --- |
-| `coa-sdm-ttl-engine` | 通用 API、SDM Entry、专用 Scan Worker、TTL Engine 四个核心进程。资产、目录和批量评审三个支持进程复用此镜像。 |
-| `coa-sdm-ttl-query` | 原生 MCP、SQL Serve 两个核心进程。 |
+| `coa-sdm-backend` | 六个主进程为统一 API、Scan Worker、批量评审、Engine、MCP、SQL Serve。API 包含 SDM Entry、资产和目录；初始化 Job 也复用此镜像。 |
 | `coa-sdm-web` | Web 静态资源服务，同源 `/local-api/` 转发到 API 的 ClusterIP。运行时配置由 ConfigMap 挂载。 |
 
 以下是基础 overlay 的通用、查询、身份和存储输入之外的完整部署输入：
@@ -54,7 +59,7 @@ kubectl kustomize deploy/enterprise-k8s/sdm-rdflib/overlay
 
 ### 已验证与待验收
 
-本机完成三个镜像构建，Scan/Model 镜像中的 API 和 SDM Entry 在隔离容器中通过 `/ping`。Web 容器验证了运行配置、页面路由回退和同源 API 转发。121 项分段 fixture 回归覆盖 SDM 注册、任务隔离和扫描、TTL 制品发布及 ACTIVE 提交、MCP 发现和 Tier 2 执行。完整 overlay 与建表 Job 已通过离线渲染。目标集群的真实业务链路仍需以下验收。
+当前后端统一为一个镜像，构建检查包括 pip check 和入口导入。隔离冒烟覆盖 API/SDM Entry `/ping`、Engine `/health`、SQL CLI、Web 运行配置及页面回退。统一入口冒烟使用模拟存储自检，检查命名空间路由隔离及退出后端口释放。生产 x86 镜像构建与目标集群验收以流水线记录为准。已有分段 fixture 回归覆盖 SDM 注册、任务隔离和扫描、TTL 制品发布及 ACTIVE 提交、MCP 发现和 Tier 2 执行。完整 overlay 与建表 Job 已通过离线渲染。目标集群的真实业务链路仍需以下验收。
 
 ### 目标集群验收
 
@@ -73,7 +78,7 @@ uv run python deploy/enterprise-k8s/sdm-rdflib/full/verify.py \
 
 ### Pod 边界与资源
 
-首版建议一个单副本应用 Deployment，使用 `Recreate`。把通用 API、SDM entry/worker、必要的资产/目录/凭据/评审适配器、Engine、MCP 和 SQL Serve 放在同一 Pod 的独立容器中。这样复用当前回环约束，并以一个 RWO PVC 持久化发布、修订和扫描清单。它是联调装配建议，不是高可用方案；升级会同时中断写入、发现与查询。
+首版建议一个单副本应用 Deployment，使用 `Recreate`。统一 API、扫描与评审 worker、Engine、MCP、SQL Serve 各占一个容器。发布、修订和扫描状态使用三个独立 PVC。它是联调装配建议，不是高可用方案；升级会同时中断写入、发现与查询。
 
 | 进程 / 依赖 | 地址或资源 | 部署要求 |
 | --- | --- | --- |
@@ -93,7 +98,7 @@ MCP 扩展及 SQL Serve 会拒绝非回环监听，因此 `COA_TTL_READER_VERIFY
 **基础部署无需 OpenSearch。** MCP `describe_schema` 与显式 Tier 2 `nl_to_sql` 使用当前域已审核、已绑定的单个 SDM 模型及同版 TTL 投影。基础 overlay 省去 OpenSearch 和 `SDM_SQL_VECTOR_FACTORY`。
 
 - **已验收。** 本机使用 Keycloak OIDC、原生 MCP、RDFLib TTL 与真实 SDM，核对单模型明细、计数和分组。SQL 生成使用测试替身或回环模拟端，验收亦覆盖授权拒绝及 TTL 生成、纠错零嵌入。[TTL 运行时验收](../../../openspec/changes/archive/2026-12-29-vs-ontology-010-ttl-runtime/acceptance.md) · [模型接口验收](../../../openspec/changes/archive/2026-12-29-vs-ontology-011-live-llm/acceptance.md)
-- **本次基础 overlay 验证。** Kustomize 可渲染，Engine 与查询镜像构建通过。禁用容器网络时，Engine 的回环 `/health` 返回 200，原生 MCP 在回环监听，SQL Serve CLI 可导入。自动化回归覆盖 TTL 发布与 ACTIVE 提交、活动版发现、Tier 2 SQL 执行和拒绝路径，依赖使用测试夹具。
+- **本次基础 overlay 验证。** Kustomize 可渲染，后端镜像构建通过。禁用容器网络时，Engine 的回环 `/health` 返回 200，原生 MCP 在回环监听，SQL Serve CLI 可导入。自动化回归覆盖 TTL 发布与 ACTIVE 提交、活动版发现、Tier 2 SQL 执行和拒绝路径，依赖使用测试夹具。
 - **待验证。** 在目标集群不部署 OpenSearch，使用基础 overlay 验证启动、TTL 发布激活、发现、真实生成模型与 SDM 查询、越权拒绝及恢复。
 - **可选向量召回。** 优先评估现有 PostgreSQL 实例上的 pgvector。先验证按命名空间和活动发布版本约束的精确检索，实测延迟需要时再评估 HNSW。适配并验证所启用的读写路径、版本切换、删除可见性、跨域隔离、中文召回和 P95 延迟。pgvector 尚未接入或通过 COA 验收。[pgvector 上游文档](https://github.com/pgvector/pgvector)
 
@@ -105,15 +110,15 @@ MCP 扩展及 SQL Serve 会拒绝非回环监听，因此 `COA_TTL_READER_VERIFY
 
 | 交付项 | 对现有模板需要的改动 |
 | --- | --- |
-| 应用镜像 | 包含 `deploy/shared/sdm-connector/sdm_connector`，保留相邻 `deploy/macos/vs-onto-engine-local` 布局及其适配器；调整 Dockerfile **和**专用 `.dockerignore`，后者目前排除 SDM 源码 |
-| Python 依赖 | Engine 镜像安装 TTL builder 依赖；查询镜像安装 `coa-mcp`、`coa-serve`、`coa-model-runtime`、RDFLib 及其锁定依赖。按现有包依赖构建，不在 Pod 启动时联网安装；SDM 不要求 `lpg-cypher` extra |
-| 应用容器 | 增加 SDM entry、专用 worker、SQL Serve 与原生 MCP；保留通用 API 和所选 Model 后端依赖。SQL Serve 不使用 `python -m coa_serve.main` 或旧 `coa-local-query-serve` 代替 |
+| 应用镜像 | 包含 `deploy/shared/sdm-connector/sdm_connector`，保留相邻 `deploy/macos/vs-onto-engine-local` 布局及其适配器；复用现有后端 Dockerfile 和专用 `.dockerignore` |
+| Python 依赖 | 后端镜像安装 TTL builder 依赖及 `coa-mcp`、`coa-serve`、`coa-model-runtime`、RDFLib 及其锁定依赖。按现有包依赖构建，不在 Pod 启动时联网安装；SDM 不要求 `lpg-cypher` extra |
+| 应用容器 | 沿用统一 API、专用 worker、SQL Serve 与原生 MCP；保留通用 API 和所选 Model 后端依赖。SQL Serve 不使用 `python -m coa_serve.main` 或旧 `coa-local-query-serve` 代替 |
 | 身份及回环转发 | 复用授权库、Keycloak 转发方式，配置独立身份文件和 `COA_AUTH_*`；不挂载图密码与 S2 证明 |
 | 初始化 | 在现有基础表之外初始化专用 SDM 任务/目录表、OIDC 绑定表，核对键、索引及原生 handler 所需结构；不能只运行 standalone 的 9 表初始化就放行 |
 | 持久化 | 持久修订目录、TTL 发布根、SDM 版本/绑定/就绪及范围证据；Engine 对发布根可写，两个读端只读挂载同一路径 |
 | 网络与探针 | 通用 API 对外，其他端点回环；放行应用到存储、Keycloak、已批准 SDM 与模型网关的连接。旧 NetworkPolicy 只覆盖旧组件，需重新核对 |
 
-构建时在**各自运行镜像**检查实际入口导入，例如写端检查 `sdm_connector.entry`、`sdm_connector.worker_entry`、`sdm_connector.ttl_release_builder`；查询镜像检查 `sdm_connector.sql_serve`、`coa_mcp`、`coa_model_runtime`、`rdflib` 和正式模型工厂。此检查不能替代容器启动测试。
+构建时在**统一后端镜像**检查实际入口导入，例如写端检查 `sdm_connector.entry`、`sdm_connector.worker_entry`、`sdm_connector.ttl_release_builder`；查询侧检查 `sdm_connector.sql_serve`、`coa_mcp`、`coa_model_runtime`、`rdflib` 和正式模型工厂。此检查不能替代容器启动测试。
 
 不要把凭据、验收脚本中的固定身份或模型模拟端打入镜像。`scripts/vs_ontology_010_acceptance.py` 的固定问句工厂只适用于隔离验收。
 
@@ -137,16 +142,18 @@ MCP 扩展及 SQL Serve 会拒绝非回环监听，因此 `COA_TTL_READER_VERIFY
 
 ### 通用 API、SDM entry 与 worker
 
+完整清单使用 [unified_api](unified_api.py) 统一管理六个 HTTP 监听器。API 进程启动时检查资产表并执行资产和目录自检。若依赖未就绪，入口退出后由 Kubernetes 重启。内部监听器仅绑定回环地址。升级时将后端镜像和完整清单一起切换，保存旧版配置及摘要用于回退。
+
 - 通用 API 设置 `CONTROL_PLANE_ROUTES=1`、`SOURCES_ROUTES=1`、`INDUCIBLE_PROJECTION=1`、`SDM_DISPATCH=1` 和 `SDM_DISPATCH_ENTRY=http://127.0.0.1:8345`。这些是容器直接读取的变量；`VS_ONTO_ENGINE_*` 是本机 shell 包装器变量，不能原样代替它们。
-- SDM entry 设置 `API_ENTRY_HOST=127.0.0.1`、`API_ENTRY_PORT=8345`、`SDM_MANAGEMENT_HOST=127.0.0.1`、`SDM_MANAGEMENT_PORT=8343`、`SDM_CONNECTOR_REGISTRY`。配置 `AWS_ENDPOINT_URL_LAMBDA`、`AWS_ENDPOINT_URL_ATHENA` 为 `http://127.0.0.1:8343`，缺少时拒绝启动。
-- SDM entry 与 worker 的 `SOURCE_SCAN_JOBS_TABLE` 使用同一专用表（例如 `coa-sdm-scan-jobs`），通用 API/worker 继续使用 `coa-source-scan-jobs`。SDM worker 同时设置 `GENERIC_SOURCE_SCAN_JOBS_TABLE=coa-source-scan-jobs`，启动时验证隔离；两张表不能同名。
+- 统一 API 监听 `0.0.0.0:8337`，内置 SDM entry 固定在 `127.0.0.1:8345`。配置`SDM_MANAGEMENT_HOST=127.0.0.1`、`SDM_MANAGEMENT_PORT=8343`、`SDM_CONNECTOR_REGISTRY`。配置 `AWS_ENDPOINT_URL_LAMBDA`、`AWS_ENDPOINT_URL_ATHENA` 为 `http://127.0.0.1:8343`，缺少时拒绝启动。
+- API 的 `SDM_SCAN_JOBS_TABLE` 与 SDM worker 的 `SOURCE_SCAN_JOBS_TABLE` 使用同一专用表（例如 `coa-sdm-scan-jobs`），通用 API 的 `SOURCE_SCAN_JOBS_TABLE` 使用 `coa-source-scan-jobs`。SDM worker 同时设置 `GENERIC_SOURCE_SCAN_JOBS_TABLE=coa-source-scan-jobs`，启动时验证隔离；两张表不能同名。
 - 设置 `SDM_CONNECTOR_CATALOGS_TABLE`、`SDM_VERSION_MANIFEST`，共用真实 `SOURCES_TABLE`、命名空间、资产、幂等表和桶。按 [worker 必填变量](../../shared/sdm-connector/sdm_connector/worker_entry.py)与[入口配置](../../shared/sdm-connector/README.md#环境变量)补齐区域、表名、管理及 DataZone/S3/ExtendDB 兼容地址。
 - 普通源与 SDM 源共享控制台基址。专用入口失联返回 502，不回退通用扫描表。给 worker 设置足够的 `terminationGracePeriodSeconds` 排空任务。
 
 ### Engine 的 TTL 部署
 
 ```text
-WORKBENCH_BACKEND=ttl_only
+WORKBENCH_BACKEND=ttl_release_only
 ONTOLOGY_DEPLOY_BACKEND=ttl
 COA_TTL_RELEASE_ROOT=/var/lib/coa/ttl-releases
 COA_TTL_MANIFEST_BUILDER=sdm_connector.ttl_release_builder:build_engine_release
@@ -181,12 +188,12 @@ SCL_MCPX_SQL_NAMESPACES=<获准的域 UUID>
 
 SQL Serve 设置 `SDM_SQL_LLM_FACTORY=coa_serve.clients.openai_compatible:create_client` 与 `COA_LLM_CONFIG_FILE=/etc/coa/llm.toml`。按[模型配置说明](../../shared/sdm-connector/llm.md)选择内网 HTTPS 模型、CA、预算和密钥；TTL 模式不需要向量工厂，但 Model 的生成与嵌入配置需独立准备。
 
-镜像保持部署目录布局、安装依赖并配置 Python 导入路径后，各容器使用以下实际入口；API 在 `deploy/macos/vs-onto-engine-local` 对应工作目录运行，其余模块通过镜像的 `PYTHONPATH` 或安装包解析：
+镜像保持部署目录布局、安装依赖并配置 Python 导入路径后，各容器使用以下实际入口；API 在 `/app` 运行，其余模块通过镜像的 `PYTHONPATH` 或安装包解析：
 
 ```sh
 # 每条命令分别作为一个容器的 command/args，不在单个 shell 后台启动。
-python api_entry.py
-python -m sdm_connector.entry
+python -m unified_api
+python -m bulk_review_worker
 python -m sdm_connector.worker_entry
 uvicorn coa_ontology.main:app --host 127.0.0.1 --port 8001
 python -m sdm_connector.sql_serve --host 127.0.0.1 --port 18892 \
@@ -223,7 +230,7 @@ Scan worker 与 SQL Serve 均设置 `SDM_API_KEYS_FILE=/run/secrets/coa/sdm-api-
 1. **冻结输入。** 准备实际 SDM 地址、域 UUID、源、模型 ID/发布编码、生成模型、镜像摘要和私有配置。盘点现有命名空间、卷、表与授权；禁止升级时重新生成全部密码或覆盖已有状态。
 2. **准备依赖。** 初始化存储、桶、基础表、SDM 专用表与 OIDC 绑定。准备 Keycloak 客户端与原生角色、主体绑定、最小权限授权。检查回环转发和 Model 的实际依赖；不要为 SDM 启用旧 Cypher。
 3. **补齐并渲染 overlay。** 在环境目录维护上述应用、ConfigMap、Secret 引用、PVC、网络和探针。执行 `kubectl kustomize <环境 overlay> > <受控输出文件>`，核对镜像摘要、卷权限、表名隔离、端口和必填文件，排除 `IMAGE_TAG`、`FILL_*`、`REPLACE_*`。用 `kubectl apply --dry-run=server -f <受控输出文件>` 验证后再按该环境发布流程应用。
-4. **完成 Scan。** 启动 API、SDM entry 与 worker。用真实 COA OIDC 用户创建 Custom Connector 源、扫描并审核；核对任务只落专用表，扫描只读元数据，只有获批资产可归纳。完成版本清单、行键/列映射、绑定、主体/凭据范围和就绪准备。
+4. **完成 Scan。** 启动统一 API 与 worker。用真实 COA OIDC 用户创建 Custom Connector 源、扫描并审核；核对任务只落专用表，扫描只读元数据，只有获批资产可归纳。完成版本清单、行键/列映射、绑定、主体/凭据范围和就绪准备。
 5. **启动读端并部署。** 先让 MCP/SQL Serve 的回环监听与候选确认可用，再通过控制台发布和部署本体。首次尚无 ACTIVE 时保持业务查询关闭；不要用“已有 ACTIVE”作为读端容器启动的前置条件。Engine 的 readers 步骤会访问两个 `POST /ops/deploy-verify`，确认摘要后用条件事务提交 ACTIVE；任一失败保持旧活动状态。
 6. **放行验收。** 完成当前候选的隔离对账并建立匹配的放行证据，再开放正常查询。通过 `kubectl -n <命名空间> port-forward deployment/<应用 Deployment> 8000:8000` 访问 `/mcp`，另开 Keycloak 的 `8081:8081` 转发；客户端限制为 `describe_schema` 与显式 SQL `query`。
 

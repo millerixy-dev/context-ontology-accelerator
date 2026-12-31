@@ -54,7 +54,7 @@ flowchart TB
 
 ## 应用镜像与 COA v0.4.0 基线
 
-**三个组件的拆分来自原生 COA v0.4.0。** 基线提交 `9318d98a` 已包含 Context Manager、Ontology Engine 和 VKG 的 Dockerfile 及各自的 AWS CDK 服务栈。当前仓库沿用这三个镜像的职责，CodeArts 从当前分支分别构建，以 `COMMIT_ID` 标记镜像，并为 Serve 启用 `lpg-cypher` 构建选项。部署时以具体构建提交和镜像摘要标识实际制品。Kubernetes 清单与 VS02A 的本地 Neo4j 路径属于当前仓库的部署扩展。[架构基线](../../../../docs/architecture/README.md) · [CodeArts 构建](../../../../.cloudbuild/build.yml#L56) · [AWS 服务栈](../../../../infra/lib/stacks/services)
+**三个组件的拆分来自原生 COA v0.4.0。** 基线提交 `9318d98a` 已包含 Context Manager、Ontology Engine 和 VKG 的 Dockerfile 及各自的 AWS CDK 服务栈。本参考沿用三个镜像职责。当前默认 CodeArts 已切换 SDM 两镜像，本历史路线需独立按 Dockerfile 构建，以 `COMMIT_ID` 标记并为 Serve 启用 `lpg-cypher`。部署时以具体构建提交和镜像摘要标识实际制品。Kubernetes 清单与 VS02A 的本地 Neo4j 路径属于当前仓库的部署扩展。[架构基线](../../../../docs/architecture/README.md) · [CodeArts 构建](../../../../.cloudbuild/build.yml) · [AWS 服务栈](../../../../infra/lib/stacks/services)
 
 | 镜像 | 职责与交接 |
 | --- | --- |

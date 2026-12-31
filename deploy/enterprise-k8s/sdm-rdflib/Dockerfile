@@ -1,23 +1,47 @@
-# Build from the repository root with the current COA engine and serve images.
-ARG ENGINE_IMAGE=coa-ontology-engine:local
-ARG QUERY_IMAGE=coa-serve:local
-
-FROM ${ENGINE_IMAGE} AS engine
+# One backend image, one foreground command per Kubernetes container.
+# Build context: repository root, after generating the Smithy contracts.
+ARG SERVE_IMAGE=coa-serve:local
+FROM ${SERVE_IMAGE} AS backend
 USER root
-RUN pip install --no-cache-dir pg8000==1.31.5 scramp==1.4.18 python-ulid==3.1.0 mypy-boto3-datazone==1.43.15
-COPY packages/control-plane/src/ packages/sources/src/ /app/src/
+ARG PIP_INDEX_URL
+ARG UV_DEFAULT_INDEX
+
+# Reuse Serve/MCP and their locked dependencies; add Model's Java reasoner.
+RUN dnf --setopt=amazonlinux.timeout=120 install -y --releasever=latest \
+      java-21-amazon-corretto-headless findutils && dnf clean all
+COPY uv.lock scripts/uv_lock_constraints.py /tmp/lock/
+RUN python /tmp/lock/uv_lock_constraints.py /tmp/lock/uv.lock > /tmp/constraints.txt && rm -rf /tmp/lock/
+COPY smithy-generated/control-plane-python-server/ /tmp/backend/control-plane-server/
+COPY packages/ontology-engine/pyproject.toml /tmp/backend/ontology/pyproject.toml
+COPY packages/ontology-engine/src/ /tmp/backend/ontology/src/
+COPY packages/control-plane/pyproject.toml /tmp/backend/control-plane/pyproject.toml
+COPY packages/control-plane/src/ /tmp/backend/control-plane/src/
+COPY packages/sources/pyproject.toml /tmp/backend/sources/pyproject.toml
+COPY packages/sources/src/ /tmp/backend/sources/src/
+RUN pip install --no-cache-dir uv==0.13.4 && \
+    uv pip install --system --python /usr/bin/python3.12 --no-cache --no-sources \
+      --constraint /tmp/constraints.txt /tmp/backend/control-plane-server/ \
+      /tmp/backend/ontology/ /tmp/backend/control-plane/ /tmp/backend/sources/ \
+      pg8000==1.31.5 scramp==1.4.18 && \
+    rm -rf /tmp/backend/ && \
+    pip uninstall -y uv && hash -r && ! command -v uv && ! command -v uvx
+# Preserve HermiT, but strip the unused Pellet binaries like the Engine image.
+RUN PELLET_DIR="$(python -c 'import owlready2, os; print(os.path.join(os.path.dirname(owlready2.__file__), "pellet"))')" && \
+    find "$PELLET_DIR" -mindepth 1 -delete && python -c 'import owlready2' && \
+    python -m pip check
 COPY smithy-generated/openapi/openapi/*.openapi.json /app/smithy-generated/openapi/openapi/
 COPY deploy/macos/vs-onto-engine-local/*.py /app/deploy/macos/vs-onto-engine-local/
 COPY deploy/shared/sdm-connector/sdm_connector/ /app/deploy/shared/sdm-connector/sdm_connector/
-ENV PYTHONPATH=/app/src:/app/deploy/shared/sdm-connector:/app/deploy/macos/vs-onto-engine-local
+COPY deploy/enterprise-k8s/sdm-rdflib/unified_api.py /app/unified_api.py
+ENV PYTHONPATH=/app/deploy/shared/sdm-connector:/app/deploy/macos/vs-onto-engine-local
+RUN mkdir -p /app/output /app/data && chown appuser:appuser /app/output /app/data
+WORKDIR /app
 USER appuser
-RUN ONTOLOGY_ENGINE_ENDPOINT=http://127.0.0.1:8001 python -c "import api_entry, scan_worker, sdm_connector.entry, sdm_connector.worker_entry, sdm_connector.ttl_release_builder"
-
-FROM ${QUERY_IMAGE} AS query
-# The K8s readiness probes target MCP and SDM SQL, not native Serve /ping.
+# No inherited /ping probe: each container has its own K8s readiness contract.
 HEALTHCHECK NONE
-COPY deploy/shared/sdm-connector/sdm_connector/ /app/sdm/sdm_connector/
-COPY packages/sources/src/coa_sources/ /app/sdm/coa_sources/
-COPY smithy-generated/control-plane-python-server/coa_control_plane_server/ /app/sdm/coa_control_plane_server/
-ENV PYTHONPATH=/app/sdm
-RUN python -c "import coa_mcp, rdflib, sdm_connector.sql_serve"
+RUN AWS_EC2_METADATA_DISABLED=true AWS_DEFAULT_REGION=us-east-1 \
+    ONTOLOGY_ENGINE_ENDPOINT=http://127.0.0.1:8001 WORKBENCH_BACKEND=ttl_release_only \
+    python -c 'import unified_api, api_entry, datazone_endpoint, data_catalog_endpoint, bulk_review_worker; import coa_ontology.main, coa_mcp, coa_serve, rdflib; import sdm_connector.entry, sdm_connector.worker_entry, sdm_connector.sql_serve, sdm_connector.ttl_release_builder' && \
+    python /tmp/pip_sbom_check.py
+EXPOSE 8337 8001 8000 18892
+CMD ["uvicorn", "coa_ontology.main:app", "--host", "127.0.0.1", "--port", "8001"]

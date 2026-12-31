@@ -363,6 +363,30 @@ def test_scan_job_lands_only_in_dedicated_table(guard: BindingGuard, moto_stack)
     assert f"SRC#{source_id}" not in {item["PK"] for item in sources}
 
 
+def test_shared_api_routes_use_distinct_scan_stores(tmp_path, moto_stack, monkeypatch):
+    from sdm_connector.routes import SdmSourceRoutes
+
+    dedicated = os.environ["SOURCE_SCAN_JOBS_TABLE"]
+    generic = "generic-scan-jobs"
+    client = boto3.client("dynamodb", region_name=REGION)
+    schema = client.describe_table(TableName=dedicated)["Table"]
+    client.create_table(
+        TableName=generic,
+        KeySchema=schema["KeySchema"],
+        AttributeDefinitions=schema["AttributeDefinitions"],
+        BillingMode="PAY_PER_REQUEST",
+    )
+    monkeypatch.setattr(sources_handler, "_SOURCE_SCAN_JOBS_TABLE", generic)
+    routes = SdmSourceRoutes(_registry(tmp_path), scan_table=dedicated)
+    response = routes._load_handler()(_create_event(_sdm_create_body(), "token-shared"), None)
+    assert response["statusCode"] == 202
+    assert len(_scan(_table(moto_stack, dedicated))) == 1
+    assert not _scan(_table(moto_stack, generic))
+    sources_handler._get_scan_dao().put({"PK": "generic", "SK": "job"})
+    assert len(_scan(_table(moto_stack, generic))) == 1
+    assert len(_scan(_table(moto_stack, dedicated))) == 1
+
+
 def test_same_client_token_replay_converges(guard: BindingGuard, moto_stack) -> None:
     event = _create_event(_sdm_create_body(), "token-replay-1")
     first = guard.handle(event, None)

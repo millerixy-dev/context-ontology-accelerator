@@ -610,8 +610,8 @@ class NamespaceCompatServer:
         host = os.getenv("NNI_COMPAT_HOST", "127.0.0.1")
         port = int(os.getenv("NNI_COMPAT_PORT", "8338"))
         adapter = _CompatHandler
-        adapter.server_ref = self
-        self.httpd = ThreadingHTTPServer((host, port), adapter)
+        self.httpd = _NamespaceHTTPServer((host, port), adapter)
+        self.httpd.server_ref = self
         self.endpoint = f"http://{host}:{port}"
         _log.info("namespace_compat_listening endpoint=%s", self.endpoint)
 
@@ -676,8 +676,12 @@ class _CompatError(Exception):
         self.message = message
 
 
-class _CompatHandler(BaseHTTPRequestHandler):
+class _NamespaceHTTPServer(ThreadingHTTPServer):
     server_ref: NamespaceCompatServer
+
+
+class _CompatHandler(BaseHTTPRequestHandler):
+    server: _NamespaceHTTPServer
     protocol_version = "HTTP/1.1"
     server_version = "coa-namespace-compat/1.0"
 
@@ -713,10 +717,10 @@ class _CompatHandler(BaseHTTPRequestHandler):
                 operation = self._OPERATIONS.get(target)
                 if operation is None:
                     raise _CompatError("UnknownOperationException", f"unsupported target {target}")
-                result = getattr(self.server_ref, operation)(json.loads(raw or "{}"))
+                result = getattr(self.server.server_ref, operation)(json.loads(raw or "{}"))
             else:
                 operation, payload = self._route_rest("POST", self.path, raw)
-                result = getattr(self.server_ref, operation)(payload)
+                result = getattr(self.server.server_ref, operation)(payload)
             self._respond(200, json.dumps(result))
         except _CompatError as exc:
             self._respond(
@@ -735,7 +739,7 @@ class _CompatHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:  # noqa: N802 — rest-json DeleteProject
         try:
             operation, payload = self._route_rest("DELETE", self.path, "")
-            result = getattr(self.server_ref, operation)(payload)
+            result = getattr(self.server.server_ref, operation)(payload)
             self._respond(200, json.dumps(result))
         except _CompatError as exc:
             self._respond(400, json.dumps({"__type": exc.code, "message": exc.message}), extra_type=exc.code)
@@ -968,8 +972,12 @@ def _json_headers() -> list[tuple[str, str]]:
     return headers
 
 
-class _Handler(BaseHTTPRequestHandler):
+class _ApiHTTPServer(ThreadingHTTPServer):
     adapter: ApiGatewayEventAdapter
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server: _ApiHTTPServer
     protocol_version = "HTTP/1.1"
     server_version = "coa-ontology-local-entry/1.0"
 
@@ -979,7 +987,7 @@ class _Handler(BaseHTTPRequestHandler):
             body = self.rfile.read(length).decode("utf-8") if length else ""
             headers = {k.lower(): v for k, v in self.headers.items()}
             split = urlsplit(self.path)
-            status, out_headers, resp_body = self.adapter.handle(
+            status, out_headers, resp_body = self.server.adapter.handle(
                 self.command.upper(), split.path, split.query, headers, body
             )
         except Exception:
@@ -1008,7 +1016,15 @@ class _Handler(BaseHTTPRequestHandler):
         _log.debug("http %s", format % args)
 
 
-def main() -> None:
+def bind_api(address, adapter):
+    """Keep the adapter private to this listener."""
+    server = _ApiHTTPServer(address, _Handler)
+    server.adapter = adapter
+    return server
+
+
+def build_api(stack):
+    """Build the generic listeners and register cleanup before serving."""
     """Validate required environment, bind optional groups, and serve the entry."""
     missing = [
         var
@@ -1044,8 +1060,7 @@ def main() -> None:
             raise SystemExit(f"api_entry: control-plane routes require environment: {', '.join(cp_missing)}")
         route_groups.append(ControlPlaneRoutes())
         compat = NamespaceCompatServer()
-        # The compat listener runs beside the entry's own accept loop.
-        threading.Thread(target=compat.httpd.serve_forever, name="namespace-compat", daemon=True).start()
+        stack.callback(compat.httpd.server_close)
 
     if os.getenv("SOURCES_ROUTES", "").lower() in {"1", "true", "yes"}:
         sources_missing = [
@@ -1084,8 +1099,8 @@ def main() -> None:
         route_groups.append(OntologyPrefixRoutes())
 
     adapter = ApiGatewayEventAdapter(route_groups)
-    _Handler.adapter = adapter
-    server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), _Handler)
+    server = bind_api((LISTEN_HOST, LISTEN_PORT), adapter)
+    stack.callback(server.server_close)
     _log.info(
         "api_entry_listening host=%s port=%s engine=%s issuer=%s compat=%s",
         LISTEN_HOST,
@@ -1094,7 +1109,19 @@ def main() -> None:
         os.getenv("JWKS_ISSUER", ""),
         compat.endpoint if compat else "disabled",
     )
-    server.serve_forever()
+    return server, compat.httpd if compat else None
+
+
+def main() -> None:
+    """Serve the standalone API and its optional compatibility listener."""
+    from contextlib import ExitStack
+
+    with ExitStack() as stack:
+        server, compat = build_api(stack)
+        if compat:
+            threading.Thread(target=compat.serve_forever, name="namespace-compat", daemon=True).start()
+            stack.callback(compat.shutdown)
+        server.serve_forever()
 
 
 if __name__ == "__main__":

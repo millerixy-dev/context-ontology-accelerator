@@ -8,7 +8,7 @@
 
 | 路线 | 业务执行 / 本体读取 | Pod 拓扑 | 当前状态 |
 |---|---|---|---|
-| **[SDM + RDFLib](sdm-rdflib/README.md)** | SDM 正式 SQL / 活动 TTL + RDFLib | 首版 API、SDM entry/worker、Engine、MCP、SQL Serve 和必要适配器同一应用 Pod；外部中间件独立 | 当前主线；已有运行代码与装配指南，基础和完整 SDM overlay 可渲染，目标集群验收待完成 |
+| **[SDM + RDFLib](sdm-rdflib/README.md)** | SDM 正式 SQL / 活动 TTL + RDFLib | 统一 API、扫描和评审 worker、Engine、MCP、SQL Serve同一应用 Pod；外部中间件独立 | 当前主线；已有运行代码与装配指南，基础和完整 SDM overlay 可渲染，目标集群验收待完成 |
 | **[SDM + Fuseki](sdm-fuseki/README.md)** | SDM 正式 SQL / Fuseki SPARQL 语义读端 | 规划同一应用 Pod + 独立 Fuseki；候选/活动读槽隔离 | 规划；部分图读写组件可复用，SDM 统一发布绑定、读端确认及 overlay 待实现 |
 | **[Neo4j + Fuseki](neo4j-fuseki/README.md)** | Neo4j Cypher / Fuseki 本体与映射 | 已有 Scan/Model Pod + MCP/Cypher Pod；Fuseki 写端、A/B 查询槽和 Neo4j 独立 | 已有可渲染联调清单；当前专项暂缓，未宣称生产集群验收 |
 
@@ -35,6 +35,8 @@ enterprise-k8s/
 ```
 
 顶层不再提供 `kustomization.yaml`，避免一次部署混合路线。旧 `sdm/`、`self-hosted/`、`standalone/`、`standalone-activated/` 路径已迁移，不保留兼容入口。通用运行代码继续位于 `deploy/shared/sdm-connector/`，暂不把历史图模板抽成三路线共同 base。
+
+SDM + RDFLib 自建应用统一发布 `coa-sdm-backend` 和 `coa-sdm-web` 两个镜像；六个后端进程仍由独立容器启动，socat/中间件另计。[x86 构建与发布](sdm-rdflib/BUILD.md)。
 
 ## 选择与部署
 

@@ -1,0 +1,127 @@
+"""Verify two-image builds, platform enforcement and deployment identity preservation."""
+
+import json
+import os
+import runpy
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+ROUTE = ROOT / "deploy/enterprise-k8s/sdm-rdflib"
+
+
+@pytest.fixture
+def build_sandbox(tmp_path):
+    """Run the real orchestrator against a fake Docker, without building or contacting a registry."""
+    route = tmp_path / "deploy/enterprise-k8s/sdm-rdflib"
+    route.mkdir(parents=True)
+    script = route / "build-images.sh"
+    shutil.copyfile(ROUTE / "build-images.sh", script)
+    for name in (
+        "smithy-generated/control-plane-python-server/pyproject.toml",
+        "smithy-generated/openapi/openapi/ControlPlaneService.openapi.json",
+        "packages/web-app/dist/index.html",
+        "deploy/enterprise-k8s/sdm-rdflib/unified_api.py",
+    ):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture")
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    fake = binary / "docker"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "with open(os.environ['DOCKER_CALLS'], 'a') as out: out.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "if sys.argv[1:3] == ['image', 'inspect']: print(os.environ.get('FAKE_PLATFORM', 'linux/amd64'))\n"
+    )
+    fake.chmod(0o755)
+    log = tmp_path / "calls.jsonl"
+    env = {"PATH": f"{binary}:{os.environ['PATH']}", "DOCKER_CALLS": str(log)}
+    env.pop("COA_BUILD_PLATFORM", None)
+    return script, log, env
+
+
+def test_build_defaults_to_amd64_with_only_two_release_images(build_sandbox):
+    script, log, env = build_sandbox
+    subprocess.run(["bash", str(script), "release-123"], env=env, check=True)
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    builds = [call for call in calls if call[0] == "build"]
+    assert len(builds) == 3  # One internal base, then backend and Web.
+    assert {call[call.index("-t") + 1] for call in builds} == {
+        "coa-serve:release-123",
+        "coa-sdm-backend:release-123",
+        "coa-sdm-web:release-123",
+    }
+    assert all(call[call.index("--platform") + 1] == "linux/amd64" for call in builds)
+    assert all(call[0] not in {"push", "login"} for call in calls)
+
+
+@pytest.mark.parametrize("tag,platform", [("bad/tag", "linux/amd64"), ("ok", "windows/amd64")])
+def test_bad_build_inputs_fail_before_docker(build_sandbox, tag, platform):
+    script, log, env = build_sandbox
+    result = subprocess.run(
+        ["bash", str(script), tag], env={**env, "COA_BUILD_PLATFORM": platform}, capture_output=True
+    )
+    assert result.returncode == 2
+    assert not log.exists()
+
+
+def test_wrong_architecture_prevents_successful_build_result(build_sandbox):
+    script, _, env = build_sandbox
+    result = subprocess.run(
+        ["bash", str(script), "ok"], env={**env, "FAKE_PLATFORM": "linux/arm64"}, capture_output=True, text=True
+    )
+    assert result.returncode == 1
+    assert "platform mismatch" in result.stderr
+
+
+def test_registry_manifest_uses_pushed_digest_not_image_id():
+    module = runpy.run_path(str(ROUTE / "release.py"))
+    info = {
+        "Os": "linux",
+        "Architecture": "amd64",
+        "Id": "sha256:local-image",
+        "RepoDigests": ["registry.test/team/coa-sdm-backend@sha256:remote-manifest"],
+    }
+    with patch("subprocess.check_output", return_value=json.dumps(info)):
+        record = module["image_metadata"]("coa-sdm-backend", "v1", "linux/amd64", "registry.test/team")
+    info["RepoDigests"].append("coa-sdm-backend@sha256:local-manifest")
+    with patch("subprocess.check_output", return_value=json.dumps(info)):
+        local = module["image_metadata"]("coa-sdm-backend", "v1", "linux/amd64", "")
+    assert local["image"] == "coa-sdm-backend:v1"
+    assert record["image"] == "registry.test/team/coa-sdm-backend@sha256:remote-manifest"
+    assert record["imageId"] != record["image"].split("@")[-1]
+    info["RepoDigests"] = []
+    with (
+        patch("subprocess.check_output", return_value=json.dumps(info)),
+        pytest.raises(ValueError, match="digest not found"),
+    ):
+        module["image_metadata"]("coa-sdm-backend", "v1", "linux/amd64", "registry.test/team")
+
+
+def test_release_render_changes_only_application_images():
+    kubectl = shutil.which("kubectl")
+    if kubectl is None:
+        pytest.skip("kubectl is required for overlay rendering")
+    module = runpy.run_path(str(ROUTE / "release.py"))
+    raw = subprocess.check_output([kubectl, "kustomize", str(ROUTE / "full")], text=True)
+    originals = list(yaml.safe_load_all(raw))
+    refs = {name: f"registry.test/team/{name}@sha256:fixture" for name in module["IMAGES"]}
+    rendered = list(yaml.safe_load_all(module["render"]("full", refs)))
+    assert len(originals) == len(rendered)
+    for old, new in zip(originals, rendered, strict=True):
+        containers = new.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
+        for container in containers:
+            for name, reference in refs.items():
+                if container["image"] == reference:
+                    container["image"] = name + ":local"
+        assert new == old
+    jobs = [obj for obj in yaml.safe_load_all(module["render"]("scan-tables", refs)) if obj["kind"] == "Job"]
+    assert jobs[0]["spec"]["template"]["spec"]["containers"][0]["image"] == refs["coa-sdm-backend"]

@@ -9,13 +9,16 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: prepare
-          image: coa-sdm-ttl-engine:local
+          image: coa-sdm-backend:local
           command: [python, /opt/coa/bootstrap/prepare_scan_tables.py]
           securityContext:
             allowPrivilegeEscalation: false

@@ -79,10 +79,13 @@ def test_full_sdm_overlay_preserves_release_mounts_and_bootstrap_access():
     objects = {obj["metadata"]["name"]: obj for obj in yaml.safe_load_all(rendered) if obj["kind"] != "Service"}
     containers = objects["coa-sdm-ttl"]["spec"]["template"]["spec"]["containers"]
     roles = {container["name"]: container for container in containers}
-    engine_roles = {"engine", "api", "sdm-entry", "sdm-worker", "assets", "catalog", "review-worker"}
-    assert all(roles[name]["image"] == "coa-sdm-ttl-engine:local" for name in engine_roles)
-    assert all(roles[name]["image"] == "coa-sdm-ttl-query:local" for name in ("sql", "mcp"))
+    assert objects["coa-sdm-ttl"]["spec"]["template"]["spec"]["nodeSelector"]["kubernetes.io/arch"] == "amd64"
+    assert len(containers) == 8
+    engine_roles = {"engine", "api", "sdm-worker", "review-worker"}
+    assert all(roles[name]["image"] == "coa-sdm-backend:local" for name in engine_roles)
+    assert all(roles[name]["image"] == "coa-sdm-backend:local" for name in ("sql", "mcp"))
     assert objects["coa-sdm-web"]["spec"]["template"]["spec"]["containers"][0]["image"] == "coa-sdm-web:local"
+    assert roles["api"]["command"] == ["python", "-m", "unified_api"]
     assert "--allowed-client" in roles["sql"]["args"]
     assert roles["sql"]["command"][-1].endswith("/wait-for-scan.py")
     for role, read_only in (("engine", True), ("sql", True), ("sdm-worker", False)):
@@ -102,7 +105,7 @@ def test_scan_table_bootstrap_is_idempotent(monkeypatch):
     import boto3
     from moto import mock_aws
 
-    prepare = ROOT / "deploy/enterprise-k8s/sdm-rdflib/scan-tables/prepare.py"
+    prepare = ROOT / "deploy/enterprise-k8s/sdm-rdflib/scan-tables/prepare_scan_tables.py"
     for name, value in {
         "SDM_SCAN_JOBS_TABLE": "test-sdm-jobs",
         "SOURCE_SCAN_JOBS_TABLE": "test-generic-jobs",

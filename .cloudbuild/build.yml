@@ -1,16 +1,12 @@
-# CodeArts Repo 默认构建路径 .cloudbuild/build.yml；产物镜像推 registry-3rd。
-# 任务参数（参数设置里配置，REGISTRY_PASSWORD 勾选私密）：
-#   REGISTRY_USER / REGISTRY_PASSWORD  registry-3rd 服务账号
-#   REGISTRY_NS                        registry-3rd 目标命名空间（如 azcx_yppt）
-# ontology-engine Dockerfile 在独立阶段生成 Smithy Python 包。
-# CICD 池的 Shell 步骤需要 uv（缺失时经华为云 PyPI 镜像自举）。
+# x86 SDM + RDFLib: one backend image, one Web image, separate runtime containers.
+# Pool prerequisites: .mise.toml toolchain, Docker/BuildKit and kubectl.
+# REGISTRY_USER / REGISTRY_PASSWORD (secret), REGISTRY_NS, COMMIT_ID, codeBranch.
 version: 2.0
 env:
   resource:
     type: custom
     arch: X86
     pool: CICD
-
 steps:
   PRE_BUILD:
     - checkout:
@@ -19,50 +15,48 @@ steps:
           scm: codehub
           url: git@codehub.roma-factory.cn-east-221.xhsceis.com:6a033c3984ef4e6d9f7ce42dbfb0cff3/ontologyMetadataService.git
           branch: ${codeBranch}
-
     - sh:
-        name: 同步依赖并执行质量门禁
+        name: 合约、前端和失败即停的质量门禁
         inputs:
           command: |
             set -eu
             cd "$WORKSPACE"
-            echo "--- CI env diagnostics ---"
-            python3 --version && python3 -m pip --version
-            echo "--- end diagnostics ---"
-            # 门禁尽力而为：私网池可能没有可用 PyPI 索引；拿不到 uv 时跳过门禁，
-            # 让流水线继续验证镜像构建。拿到内部镜像地址后恢复为失败即中断。
-            if command -v uv >/dev/null 2>&1 \
-               || python3 -m pip install --user "uv==0.13.4" \
-               || python3 -m pip install --user "uv==0.13.4" \
-                 --index-url https://mirrors.huaweicloud.com/repository/pypi/simple \
-               || python3 -m pip install --user "uv==0.13.4" \
-                 --index-url https://pypi.org/simple; then
-              export PATH="$HOME/.local/bin:$PATH"
-              # uv 不读 pip.conf；若环境预配了内部索引则透传给 uv
-              INTERNAL_INDEX="$(python3 -m pip config get global.index-url 2>/dev/null || true)"
-              export UV_DEFAULT_INDEX="${UV_DEFAULT_INDEX:-${INTERNAL_INDEX:-}}"
-              make generate
-              uv sync --locked --all-packages --extra lpg-cypher --python 3.12
-              .venv/bin/ruff format --check .
-              .venv/bin/ruff check .
-              for suite in libs/common packages/ontology-engine packages/mcp-server packages/context-manager; do
-                .venv/bin/python -m pytest "$suite/tests/unit" -q
-              done
-            else
-              echo "WARNING: uv unavailable (no reachable PyPI index); quality gate SKIPPED."
-              echo "Action: ask platform ops for the internal PyPI mirror URL, then pin it here."
-            fi
-
+            command -v uv
+            command -v pnpm
+            command -v kubectl
+            test "$(pnpm --version)" = 10.34.5
+            make generate
+            pnpm install --frozen-lockfile
+            uv sync --frozen --all-packages --python 3.12
+            pnpm --filter @coa/shared build
+            pnpm --filter coa-web-app build
+            pnpm --filter coa-web-app lint
+            pnpm --filter coa-web-app test
+            uv run --frozen ruff check deploy/enterprise-k8s/sdm-rdflib/release.py deploy/enterprise-k8s/sdm-rdflib/unified_api.py tests/unit/test_sdm_release_images.py
+            uv run --frozen ruff format --check deploy/enterprise-k8s/sdm-rdflib/release.py deploy/enterprise-k8s/sdm-rdflib/unified_api.py tests/unit/test_sdm_release_images.py
+            uv run --frozen pytest -q tests/unit/test_enterprise_k8s_layout.py tests/unit/test_sdm_release_images.py
+            uv run --frozen pytest -q tests/unit/test_vs_onto_engine_local_data_catalog.py tests/unit/test_vs_onto_engine_local_inducible_wiring.py tests/unit/test_vs_ontology_012_sdm_dispatch.py tests/unit/test_vs_sdm_01_registration_flow.py tests/unit/test_vs_sdm_02_discovery_flow.py tests/unit/test_vs_sdm_02_worker_entry.py
+            uv run --frozen pytest -q packages/ontology-engine/tests/unit/test_versions_backend.py tests/unit/test_vs_ontology_012_reader_active.py tests/unit/test_vs_ontology_012_ttl_release_builder.py tests/unit/test_vs_sdm_05_route_matrix.py tests/unit/test_vs_sdm_13_execution_routing.py
   BUILD:
     - docker:
-        name: 推送三个服务镜像到registry-3rd
+        name: 构建并发布 x86 后端和前端两个镜像
         inputs:
           command: |
-            docker login registry-3rd.xhszjs.com --username "${REGISTRY_USER}" --password "${REGISTRY_PASSWORD}"
-            docker build -f packages/context-manager/Dockerfile --build-arg SERVE_EXTRAS=lpg-cypher -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-serve:${COMMIT_ID} .
-            docker build -f packages/ontology-engine/Dockerfile -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-ontology-engine:${COMMIT_ID} .
-            docker build -f packages/vkg/Dockerfile -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-vkg:${COMMIT_ID} packages/vkg
-            docker push registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-serve:${COMMIT_ID}
-            docker push registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-ontology-engine:${COMMIT_ID}
-            docker push registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-vkg:${COMMIT_ID}
-            docker logout registry-3rd.xhszjs.com
+            set -eu
+            cd "$WORKSPACE"
+            export COA_BUILD_PLATFORM=linux/amd64
+            bash deploy/enterprise-k8s/sdm-rdflib/build-images.sh "$COMMIT_ID"
+            bash deploy/enterprise-k8s/sdm-rdflib/smoke-images.sh "$COMMIT_ID"
+            printf '%s' "$REGISTRY_PASSWORD" | docker login registry-3rd.xhszjs.com --username "$REGISTRY_USER" --password-stdin
+            trap 'docker logout registry-3rd.xhszjs.com >/dev/null 2>&1 || true' EXIT
+            for image in coa-sdm-backend coa-sdm-web; do
+              target="registry-3rd.xhszjs.com/$REGISTRY_NS/$image:$COMMIT_ID"
+              docker tag "$image:$COMMIT_ID" "$target"
+              docker push "$target"
+            done
+            uv run --frozen python deploy/enterprise-k8s/sdm-rdflib/release.py --tag "$COMMIT_ID" --registry-prefix "registry-3rd.xhszjs.com/$REGISTRY_NS" --output release
+            for image in coa-sdm-backend coa-sdm-web; do
+              docker save -o "release/$image.tar" "registry-3rd.xhszjs.com/$REGISTRY_NS/$image:$COMMIT_ID"
+              gzip -1 "release/$image.tar"
+            done
+            (cd release && sha256sum *.yaml *.json *.tar.gz > SHA256SUMS)

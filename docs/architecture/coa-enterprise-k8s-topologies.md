@@ -1,6 +1,6 @@
 # 企业内部 K8s：三条部署路线与实施规划
 
-状态：目录整理与部署设计；SDM + TTL 基础 overlay 可渲染，SDM + Fuseki 待实现，Neo4j 路线保留可渲染联调清单。基线为 `dev/v0.4.0`、HEAD `9d6f724` 及当前未提交工作树，交付时另行冻结快照和现场证据。
+状态：目录整理与部署设计；SDM + TTL 基础与完整 overlay 可渲染，SDM + Fuseki 待实现，Neo4j 路线保留可渲染联调清单。基线为 `dev/v0.4.0`、HEAD `9d6f724` 及当前未提交工作树，交付时另行冻结快照和现场证据。
 
 [企业 K8s 路线选择](../../deploy/enterprise-k8s/README.md) · [架构演进路线图](./coa-architecture-evolution-roadmap.md)。本文件描述 Kubernetes 拓扑；[企业 ARM64 原生打包方案](./coa-enterprise-arm-sdm-rdflib-packaging.md)采用 systemd，是另一个安装方式。多进程、多 Pod 均不自动等于独立服务或高可用。
 
@@ -11,7 +11,7 @@
 | 业务执行 | SDM 正式 SQL API | SDM 正式 SQL API | Neo4j Cypher |
 | 查询策略 | `nl_to_sql` | `nl_to_sql` | `nl_to_cypher` |
 | 本体读取 | 进程内 RDFLib + 已核验 TTL | Fuseki SPARQL + 获准映射 | Fuseki A/B 槽 + S2/LPG 映射 |
-| 应用拓扑 | 规划 1 个多容器 Pod | 规划 1 个多容器 Pod | 已有 Scan/Model Pod + MCP/Cypher Pod |
+| 应用拓扑 | 已有应用 Pod + Web Pod | 规划 1 个多容器 Pod | 已有 Scan/Model Pod + MCP/Cypher Pod |
 | 语义持久化 | 共享 TTL 发布 PVC | 规划 Fuseki 写端及查询 A/B PVC | 已有 Fuseki 写端及查询 A/B PVC |
 | 业务持久化 | SDM 管理，COA 不复制业务行 | SDM 管理，Fuseki 不存业务行 | Neo4j 业务图 PVC |
 | 活动发布 | 已有 Engine TTL/ACTIVE 代码 | 待统一 Engine、Fuseki 与 SDM 绑定 | Engine 图发布与 S2 激活目前独立 |
@@ -23,28 +23,42 @@
 
 ```mermaid
 flowchart LR
-    U[控制台 / Agent] --> G[企业 HTTPS 入口，待补]
-    subgraph App[规划：单副本应用 Pod，Recreate]
+    U[控制台] --> Web[Web Pod]
+    Agent[受权 MCP 客户端] -->|端口转发| M
+    subgraph App[完整清单：单副本应用 Pod，Recreate]
+        subgraph Unified[统一 API 容器]
         API[通用 API]
-        E[SDM entry / worker]
-        C[目录 / 资产 / 凭据 / 评审]
+        E[SDM entry]
+        C[资产接口]
+        Catalog[目录接口]
+        end
+        W[SDM worker]
+        Review[评审 worker]
+        Proxy[授权库与 OIDC 转发]
         O[Engine TTL 发布]
         M[MCP + RDFLib]
         S[SQL Serve + RDFLib]
         API --> E
-        E --> C
+        E --> Tasks
+        W --> Tasks
+        W --> C
+        Review --> C
+        O --> Catalog
+        Catalog --> C
+        M --> Proxy
+        S --> Proxy
         API --> O
         M --> S
     end
-    G --> API
-    G --> M
+    Tasks[SDM 任务表] --> D[ExtendDB：授权 / 任务 / 版本 / ACTIVE]
+    Web -->|ClusterIP| API
     O --> P[共享 PVC：修订 / TTL / SDM 清单]
     P --> M
     P --> S
-    App --> D[ExtendDB：授权 / 任务 / 版本 / ACTIVE]
+    App --> D
     App --> I[企业 OIDC]
     O --> B[S3 版本快照]
-    E --> SDM[SDM 元数据 / 正式 SQL]
+    W --> SDM[SDM 元数据 / 正式 SQL]
     S --> SDM
     S --> L[内网 SQL 生成模型]
 ```
@@ -55,9 +69,11 @@ Engine 写发布根，MCP/SQL 只读同一 PVC；同一个 ACTIVE 表、绑定�
 
 **SDM + TTL 基础部署无需 OpenSearch。** 企业确需向量召回时优先评估复用 PostgreSQL + pgvector。本机单模型已验收 TTL 投影与真实 SDM 的查询链路，目标集群的无 OpenSearch 启动和全链验收待完成。参见 [装配与验收范围](../../deploy/enterprise-k8s/sdm-rdflib/README.md)。
 
-最新源码已有 `WORKBENCH_BACKEND=ttl_only`，但它仍构造向量槽，readiness 仍探测图/模型。最小发行版须补能力开关和探针；完整工作台须接通实际向量/嵌入/描述模型。RDFLib 替换发现与 SQL 语义读取，不证明整个 Model 工作台已无外部依赖。
+当前清单采用 `WORKBENCH_BACKEND=ttl_release_only` 和专用探针。基础 overlay 使用预置状态，完整 overlay 增加 Scan、通用 API、评审 worker 和 Web。目标集群需提供持久评审队列及其他外部服务，完整归纳能力另行验收。[部署输入与验收](../../deploy/enterprise-k8s/sdm-rdflib/README.md)
 
-详细配置见 [sdm-rdflib](../../deploy/enterprise-k8s/sdm-rdflib/README.md)。基础 overlay 包含 Engine、MCP、SQL Serve 和就绪探针，依赖预置的卷、身份和已审核 SDM 状态。Scan、通用 API、持久评审和完整工作台仍待集群装配。
+SDM/RDFLib 使用一个 `coa-sdm-backend` 镜像承载 Scan/Model/Serve 模块，六个后端容器保留独立命令和权限；前端镜像为 `coa-sdm-web`，辅助镜像另计。构建与 CI 见[两镜像 x86 构建方案](../../deploy/enterprise-k8s/sdm-rdflib/BUILD.md)。
+
+**六容器装配**　API、SDM Entry、Assets、Catalog 共用一个进程。应用 Pod 另有两个转发容器，Web 独立部署。详见[监听隔离、任务表与回退](./coa-sdm-api-consolidation.md)。
 
 ## 3. SDM + Fuseki：目标规划
 
@@ -140,13 +156,13 @@ flowchart LR
 | 工作包 | 内容 | 完成门槛 |
 |---|---|---|
 | K0 目录与引用 | 三路线、参考隔离、脚本路径、文档索引 | 原四个入口渲染对象一致；私有输入仍可生成且不覆盖 |
-| K1 企业基础 | ARM 镜像闭包、OIDC/TLS、持久评审、Secret、表/索引、S3、Web/MCP | 实际依赖、最小权限和恢复验证；清单渲染不能代替 |
+| K1 企业基础 | 目标平台镜像闭包、OIDC/TLS、持久评审、Secret、表/索引、S3、Web/MCP | 实际依赖、最小权限和恢复验证；清单渲染不能代替 |
 | K2 SDM/RDFLib | 镜像、同 Pod、PVC、ACTIVE、能力探针和初始化 | 真实扫描审核→部署→发现/SQL；A→B→A；断网/撤权/缺证据拒绝；对账与重启 |
 | K3 SDM/Fuseki | 图发布、唯一活动契约、双读端确认、SDM 绑定、overlay | 候选未激活不可读；图/SDM 漂移拒绝；SQL 对账；一致性恢复 |
 | K4 Neo4j/Fuseki | 专项恢复时生产化，保留历史模板回归 | 图版本/映射/权限、只读 Cypher、S2 激活与恢复 |
 
 优先 K1/K2；K3 可以先做独立设计和契约，不强制与 K2 同时上线。K4 不因目录新建而重新排期。跨 Pod Query、多副本部署确认和独立升级按架构演进路线图实施，不能只增加 replicas 宣称 HA。
 
-容量依据目标 RDF 规模、RDFLib 内存、Fuseki JVM/磁盘、SDM 时延和并发实测；不把历史 standalone 的 Pod 数和 PVC 总量作为 SDM 预算。每个应用及中间件验证 `linux/arm64` 镜像和原生依赖。
+容量依据目标 RDF 规模、RDFLib 内存、Fuseki JVM/磁盘、SDM 时延和并发实测；不把历史 standalone 的 Pod 数和 PVC 总量作为 SDM 预算。SDM + RDFLib 默认使用 `linux/amd64`，其他路线按目标节点架构逐项验证镜像和原生依赖。
 
 交付证据分别记录源码/镜像/配置、渲染、目标集群、真实身份/模型/业务后端、权限拒绝、版本一致性和恢复。规划、可渲染、可运行、已验收是四个不同状态。

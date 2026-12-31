@@ -30,6 +30,7 @@ import json
 import os
 import time
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -205,7 +206,26 @@ def _get_dao() -> DynamoDBDAO:
     return _dao
 
 
+_request_scan_dao: ContextVar[DynamoDBDAO | None] = ContextVar("scan_dao", default=None)
+
+
+def handler_with_scan_dao(dao: DynamoDBDAO):
+    """Bind a scan store for one invocation, including nested database routes."""
+
+    def invoke(event: dict[str, Any], context: Any) -> dict[str, Any]:
+        token = _request_scan_dao.set(dao)
+        try:
+            return handler(event, context)
+        finally:
+            _request_scan_dao.reset(token)
+
+    return invoke
+
+
 def _get_scan_dao() -> DynamoDBDAO:
+    override = _request_scan_dao.get()
+    if override is not None:
+        return override
     global _scan_dao
     if _scan_dao is None:
         if not _SOURCE_SCAN_JOBS_TABLE:

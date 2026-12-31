@@ -15,6 +15,9 @@ spec:
         app: coa-sdm-ttl
     spec:
       automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -22,7 +25,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: engine
-          image: coa-sdm-ttl-engine:local
+          image: coa-sdm-backend:local
           command: [uvicorn, "coa_ontology.main:app", --host, "127.0.0.1", --port, "8001"]
           securityContext: &security
             allowPrivilegeEscalation: false
@@ -48,7 +51,7 @@ spec:
             timeoutSeconds: 15
             periodSeconds: 15
         - name: mcp
-          image: coa-sdm-ttl-query:local
+          image: coa-sdm-backend:local
           command: [python, -m, coa_mcp]
           securityContext: *security
           envFrom: &query-env
@@ -75,7 +78,7 @@ spec:
             timeoutSeconds: 15
             periodSeconds: 15
         - name: sql
-          image: coa-sdm-ttl-query:local
+          image: coa-sdm-backend:local
           command: [python, -m, sdm_connector.sql_serve]
           args: [--host, "127.0.0.1", --port, "18892", --config, /etc/coa/sql/sql-serve.json,
                  --oidc-config, /etc/coa/identity/oidc.json, --trust-config, /etc/coa/identity/trust.json,
