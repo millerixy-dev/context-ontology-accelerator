@@ -18,7 +18,7 @@
 | AUTH | 身份与授权 | 历史 01–02；新编号从 `VS-AUTH-003` 起检查分配 |
 | CONSOLE | 控制台 | 历史 01–02；新编号从 `VS-CONSOLE-003` 起检查分配 |
 | MCP | MCP 接入 | 历史 01；新编号从 `VS-MCP-002` 起检查分配 |
-| ONTOLOGY | 本体管理与发布交付 | 历史 01，单实例规划 002–008，只读验证 009、正式接入 010，真实模型验证 011，012–015 为 SDM 本体交付，后续从 `VS-ONTOLOGY-016` 起检查分配 |
+| ONTOLOGY | 本体管理与发布交付 | 历史 01，单实例规划 002–008，只读验证 009、正式接入 010，真实模型验证 011，012–015 为 SDM 本体交付，016–017 为 Explorer 活动 TTL 浏览 |
 | POC | 独立兼容性验证 | 历史 01；新编号从 `VS-POC-002` 起检查分配 |
 
 上述起点是本次盘点结果，分配前仍须重新检查合并基线、台账和其他规划。同领域历史编号的数字部分按整数判重：`01` 与 `001` 占用同一序号，`04A` 保留独立历史身份且基础数字 `04` 已占用。分支新编号合入集成基线前为暂定，合入后正式保留；冲突处理按 AGENTS.md 执行。旧式 `VS00`–`VS08` 及其字母后缀没有领域，不自动归入新领域。若新领域适合承接查询工作，先登记其代码与范围，再分配编号。
@@ -110,6 +110,7 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 | [vs-native-mcp-extension-compatibility](../../openspec/changes/archive/2026-12-26-vs-native-mcp-extension-compatibility/) | 已归档 | **跨切片支撑**；通用 MCP 分派扩展，是 VS-SDM-05 的前置能力。 |
 | [vs-sdm-envelope-adaptation](../../openspec/changes/archive/2026-12-28-vs-sdm-envelope-adaptation/) | 已归档（2026-12-28） | **VS-SDM-09 的关联阻塞修复 change**；SDM 元数据适配解除真实验收的部分阻塞，也影响 VS-SDM-10。适配与真实模型验收分别记录；查询成功页契约问题不由本项解决。 |
 | [vs-sdm-sql-api-adaptation](../../openspec/changes/archive/2026-12-29-vs-sdm-sql-api-adaptation/) | 已归档（2026-12-29） | **VS-SDM-09 的关联阻塞修复 change**；连接器 SQL 下推路径适配真实 `/v1/sql/query` 契约，并前置 VS-SDM-10 联邦实施。真实服务端到端未执行，并入 [SDM-09 验收](../../openspec/changes/archive/2026-12-29-vs-sdm-09-real-model-acceptance/acceptance.md)跟踪。 |
+| [ttl-explorer-delivery](../../openspec/changes/ttl-explorer-delivery/proposal.md) | 活动 | 总体覆盖 ONTOLOGY-016、017，跟踪交接和验收证据，不作为前置。 |
 | [sdm-ontology-delivery](../../openspec/changes/sdm-ontology-delivery/proposal.md) | 活动 | 总体覆盖 ONTOLOGY-012～015，维护规划与交接契约，不承担具体实施，不作为前置。 |
 | [vs-semantic-model-sql-view](../../openspec/changes/vs-semantic-model-sql-view/) | 活动 | **总体 change（Epic）**；覆盖 SDM-07–13 及 014 的实施安排及 SDM-09/10 验收，见其设计和任务索引，不作为各切片的实施 change。 |
 
@@ -304,6 +305,32 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 - 关联 change　实施 [vs-ontology-015-sdm-mcp-natural-query](../../openspec/changes/vs-ontology-015-sdm-mcp-natural-query/proposal.md)（活动），总体覆盖 [sdm-ontology-delivery](../../openspec/changes/sdm-ontology-delivery/proposal.md)。
 - 后续与历史关系　复用 014 读端及 SDM 联邦策略。真实关系和共同批次缺失时 JOIN 待验，不阻塞上游。
 - 多 change 的 tag 主题　无，伞 change 不承担实施
+
+<a id="vs-ontology-016"></a>
+
+### VS-ONTOLOGY-016　Explorer 活动本体列表与搜索
+
+- 编号状态　暂定（分支）
+- VS 状态　规划中
+- 负责人或分配来源　用户指定 Explorer 需求，见[规划](./ttl-explorer.md#vs-ontology-016)
+- 交付目标与验收范围　从 ACTIVE 安全解析只读图，恢复 Classes 列表、筛选、分页和概览。
+- 前置依赖　012 已归档的 ACTIVE 能力
+- 关联 change　实施 [vs-ontology-016-ttl-explorer-browse](../../openspec/changes/vs-ontology-016-ttl-explorer-browse/proposal.md)（活动），总体覆盖 [ttl-explorer-delivery](../../openspec/changes/ttl-explorer-delivery/proposal.md)（活动）
+- 后续与历史关系　为 017 提供按请求读取的后端。
+- 多 change 的 tag 主题　无
+
+<a id="vs-ontology-017"></a>
+
+### VS-ONTOLOGY-017　Explorer 图视图与实体详情
+
+- 编号状态　暂定（分支）
+- VS 状态　规划中
+- 负责人或分配来源　用户指定 Explorer 需求，见[规划](./ttl-explorer.md#vs-ontology-017)
+- 交付目标与验收范围　沿用 016 的快照，恢复图展开、类和属性详情，完成真实浏览器与图后端回归。
+- 前置依赖　016 实施归档
+- 关联 change　实施 [vs-ontology-017-ttl-explorer-graph](../../openspec/changes/vs-ontology-017-ttl-explorer-graph/proposal.md)（活动），总体覆盖 [ttl-explorer-delivery](../../openspec/changes/ttl-explorer-delivery/proposal.md)（活动）
+- 后续与历史关系　承接 016，仅扩展图读取。
+- 多 change 的 tag 主题　无
 
 ## 新 VS 台账模板
 
