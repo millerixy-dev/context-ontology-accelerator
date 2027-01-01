@@ -12,6 +12,8 @@ CodeArts 参数表、CD 工具镜像与可直接粘贴的完整命令见 [Ranche
 
 ## 部署拓扑与交付边界
 
+节点、Pod、业务容器、数据库及六个 local PV 的连接见 [UML 部署图](first-deploy/yypt-dev/DEPLOYMENT.md)。完整首装包含 7 个常驻 Pod、14 个常驻容器，初始化 Job 另计。
+
 命名空间为 yypt-dev。Deployment coa-sdm-ttl 采用单副本 Recreate，包含六个后端容器 api、sdm-worker、review-worker、engine、mcp、sql，以及 auth-db、oidc 两个 socat 转发容器。Deployment coa-sdm-web 包含一个 web 容器。Service coa-sdm-api 的端口为 8337，coa-sdm-web 的端口为 8080。yypt-dev 另有单副本 Deployment/Service coa-sdm-sqs，使用同一后端镜像运行项目内置队列，不增加镜像类型。共三个 Deployment、十个常驻容器。三个应用 RWO PVC 由同一个后端 Pod 使用。infra/ 另提供三套 StatefulSet 数据 PVC。升级会中断后端服务，当前方案不承诺高可用。
 
 集群需要 Linux amd64 节点、按静态方案准备好的六个专用 PV/PVC，以及访问镜像仓库的网络。静态方案显式 storageClassName=""；选择保留的动态模式时才需要真实 StorageClass/CSI。应用目录须允许 UID/GID 1000 写入，数据库目录按各自 UID/GID 准备。Web 使用 UID 101。选择存储类别时确认快照、扩容和回收策略，容量 10/20/5 Gi 是本次参考值，按实际数据调整。动态 WaitForFirstConsumer 存储在 Pod 调度前保持 Pending 属于正常情况；本次静态 PV 已显式预绑定，不使用该等待模式，CD 要求六个 PVC 事先 Bound。
@@ -84,7 +86,7 @@ SDM 密钥文件格式参考 deploy/shared/sdm-connector/api-keys.example.json�
 
 ## 首次创建顺序
 
-先执行 [静态存储管理员步骤](first-deploy/yypt-dev/STATIC_STORAGE.md#6-管理员预建存储cd-只验收绑定)，准备六个专用目录及 PV/PVC。完整 PV 名、对应目录、权限与容量见该文档；不直接 apply 含占位符的静态模板。
+先执行 [静态存储管理员步骤](first-deploy/yypt-dev/STATIC_STORAGE.md#5-管理员创建六组-pvpvc)，准备六个专用目录及 PV/PVC。完整 PV 名、对应目录、权限与容量见该文档；不直接 apply 含占位符的静态模板。
 
 使用 [内网基础设施安装手册](first-deploy/yypt-dev/INFRASTRUCTURE.md) 中的配置生成、Rancher 临时 kubeconfig、render.py 和 install.sh 完整命令。不要直接先运行只更新镜像的 CD 脚本。
 

@@ -1,0 +1,110 @@
+@startuml
+!pragma layout elk
+left to right direction
+skinparam defaultFontName SansSerif
+skinparam shadowing false
+skinparam componentStyle rectangle
+title COA yypt-dev — SDM + RDFLib / six local PVs
+
+actor "Browser" as browser
+actor "MCP client" as client
+cloud "Enterprise SDM" as sdm
+cloud "Enterprise LLM" as llm
+
+node "Kubernetes cluster / namespace yypt-dev" as cluster {
+  node "Storage Worker\nLinux amd64 / local.node" as worker {
+    node "Pod coa-sdm-ttl\nDeployment / replicas=1 / Recreate" as backend {
+      component "api :8337\nAPI + SDM Entry + Assets + Catalog" as api <<container>>
+      component "engine :8001\nOntology Model / revision / release" as engine <<container>>
+      component "sdm-worker\nScan jobs" as scan <<container>>
+      component "review-worker\nBulk review jobs" as review <<container>>
+      component "mcp :8000\nAuthentication / authorization / tools" as mcp <<container>>
+      component "sql :18892\nRDFLib / SQL generation / SDM execution" as sql <<container>>
+      component "auth-db :18080\nsocat forwarding" as dbproxy <<container>>
+      component "oidc :8081\nsocat forwarding" as oidcproxy <<container>>
+      api --> engine : loopback HTTP
+      mcp --> sql : loopback HTTP
+      mcp --> dbproxy
+      sql --> dbproxy
+      mcp --> oidcproxy
+      sql --> oidcproxy
+    }
+    node "Pod coa-extenddb-0\nStatefulSet / replicas=1" as edpod {
+      database "extenddb :18080\nDynamoDB API / SQLite WAL" as ed <<container>>
+    }
+    node "Pod coa-seaweedfs-0\nStatefulSet / replicas=1" as swpod {
+      component "seaweedfs :8333\nS3 / master + volume + filer\nEmbedded LevelDB2" as sw <<container>>
+    }
+    node "Pod coa-postgres-0\nStatefulSet / replicas=1" as pgpod {
+      database "postgres :5432\nKeycloak database" as pg <<container>>
+    }
+    artifact "6 PVC -> 6 local PV\nSame required hostname affinity\nRetain / classless / RWO" as storage {
+      artifact "ttl-releases / 10Gi\nttl-revisions / 20Gi\nsdm-state / 5Gi" as appvol
+      artifact "extenddb / 5Gi" as edvol
+      artifact "seaweedfs / 50Gi" as swvol
+      artifact "postgres / 5Gi" as pgvol
+    }
+    backend --> appvol : mounts
+    ed --> edvol : mounts
+    sw --> swvol : mounts
+    pg --> pgvol : mounts
+  }
+
+  node "Scheduler-selected Worker(s)\nMay also be the storage Worker" as other {
+    node "Pod coa-sdm-web\nDeployment / replicas=1" as webpod {
+      component "web :8080\nNginx + SPA / coa-sdm-web image" as web <<container>>
+    }
+    node "Pod coa-sdm-sqs\nDeployment / replicas=1" as sqspod {
+      queue "sqs :8342\nBuilt-in in-memory queue" as sqs <<container>>
+    }
+    node "Pod coa-keycloak\nDeployment / replicas=1" as kcpod {
+      component "keycloak :8080\nOIDC identity service" as kc <<container>>
+    }
+    node "Job coa-infra-bootstrap\nRuns at first installation" as initpod {
+      component "initialize\nTables / indexes / bucket\nRealm / clients / initial admin" as init <<container>>
+    }
+  }
+
+  interface "Service\ncoa-sdm-web:8080" as websvc
+  interface "Service\ncoa-sdm-api:8337" as apisvc
+  websvc --> web
+  web --> apisvc : /local-api reverse proxy
+  apisvc --> api
+  api --> sqs : Service coa-sdm-sqs / enqueue
+  review --> sqs : Service coa-sdm-sqs / receive
+  backend --> ed : Service coa-extenddb\nmetadata / roles / jobs
+  dbproxy --> ed : Service coa-extenddb
+  backend --> sw : Service coa-seaweedfs\nobjects / model inputs
+  oidcproxy --> kc : Service coa-keycloak
+  kc --> pg : Service coa-postgres / JDBC
+  init ..> ed : initialize
+  init ..> sw : initialize
+  init ..> kc : initialize
+}
+
+browser --> websvc : localhost port-forward 8080
+browser --> oidcproxy : localhost port-forward 8081 / OIDC
+client --> mcp : localhost port-forward 8000 / MCP
+scan --> sdm : metadata discovery
+sql --> sdm : SQL execution
+sql --> llm : SQL generation
+
+note bottom of worker
+  All six paths are under /var/lib/coa/yypt-dev on one persistent disk.
+  Four Pods using these PVCs are scheduled to local.node.
+  Worker failure stops the backend and three database services.
+end note
+note bottom of other
+  Seven permanent Pods / fourteen containers in total.
+  Bootstrap adds one temporary Pod and one container.
+  Backend: six business containers + two socat containers.
+  SQS uses the backend image and has no durable volume.
+  ConfigMaps and Secrets are omitted from this view.
+end note
+legend bottom
+  Solid arrows: communication or volume mount
+  Dotted arrows: first-install initialization
+  Diagram describes rendered configuration, not a verified live deployment.
+  Ingress and enterprise-domain OIDC are outside the current first-install profile.
+endlegend
+@enduml

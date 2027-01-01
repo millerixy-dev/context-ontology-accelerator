@@ -8,6 +8,8 @@
 
 ## 1. 拓扑与适用范围
 
+完整的节点、Pod、容器、Service 和持久卷关系见 [UML 部署图](DEPLOYMENT.md)，图中把同一存储 Worker 与其余可调度工作负载分开展示。
+
 后端 Deployment coa-sdm-ttl 使用三个应用 PVC，ExtendDB、SeaweedFS、PostgreSQL 三个 StatefulSet 各使用一个 PVC。这四个工作负载由 local PV 的节点亲和性约束到同一 Worker，保留现有进程、容器和 Service 边界。Web、内存 SQS、Keycloak 和初始化 Job 无这些数据卷，可由调度器选择满足约束的节点。不要设置 nodeName 绕过调度器。
 
 local PV 的节点亲和性和节点不可用时的限制见 [Kubernetes local 卷说明](https://kubernetes.io/docs/concepts/storage/volumes/#local)。本次使用 classless 静态预绑定，管理员已明确单节点拓扑，因此不引入 WaitForFirstConsumer StorageClass。调度器仍检查卷节点亲和性、Pod 资源和节点污点，PVC Bound 不代表 Pod 已能启动。

@@ -55,7 +55,7 @@ export COA_PYTHON="$PWD/.venv/bin/python"
 
 infra.env 包含 POSTGRES_PASSWORD、KEYCLOAK_ADMIN_PASSWORD、COA_BOOTSTRAP_USERNAME、COA_BOOTSTRAP_EMAIL、COA_BOOTSTRAP_PASSWORD。用批准的凭据管理方式读取和分发，禁止写入 Git、流水线日志或 Docker build 参数。管理员是 Keycloak 的新初始业务用户，并映射到 COA 平台管理员，Keycloak master admin 则用于 realm 配置。两者密码独立。
 
-继续准备下列文件，不能直接用占位值启动。静态模式另按 [存储配置](STATIC_STORAGE.md#5-渲染六个-pvpvc-及三阶段应用清单) 准备 storage-static.json，并与实际目录/节点一致。
+继续准备下列文件，不能直接用占位值启动。静态模式另按 [存储配置](STATIC_STORAGE.md#4-配置与渲染) 准备 storage-static.json，并与实际目录/节点一致。Pod 与数据库关系见 [UML 部署图](DEPLOYMENT.md)。
 
 | 文件 | 填写要求 |
 |---|---|
