@@ -170,3 +170,17 @@ def test_codearts_gradle_mirror_keeps_pinned_distribution():
     assert f"ARG GRADLE_DISTRIBUTION_URL=https://repo.huaweicloud.com/gradle/{archive}" in before_build
     assert "ARG SMITHY_MAVEN_MIRROR=https://repo.huaweicloud.com/repository/maven" in before_build
     assert "s|^distributionUrl=.*|distributionUrl=$GRADLE_DISTRIBUTION_URL|" in before_build
+
+
+def test_codearts_vendored_model_matches_lock(tmp_path):
+    assert "ENV COA_VENDOR_SPACY_MODEL=1" in (ROUTE / "Prepare.Dockerfile").read_text()
+    command = [sys.executable, ROUTE / "verify_spacy_model.py"]
+    model = subprocess.check_output(command, cwd=ROOT, text=True).strip()
+    assert (ROOT / model).is_file()
+    shutil.copyfile(ROOT / "uv.lock", tmp_path / "uv.lock")
+    corrupt = tmp_path / model
+    corrupt.parent.mkdir(parents=True)
+    corrupt.write_bytes(b"invalid wheel")
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "does not match uv.lock" in result.stderr

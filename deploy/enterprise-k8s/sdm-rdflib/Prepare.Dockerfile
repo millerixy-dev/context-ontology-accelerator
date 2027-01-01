@@ -2,7 +2,8 @@
 ARG TOOLS_IMAGE
 FROM ${TOOLS_IMAGE} AS prepare
 WORKDIR /workspace
-ARG UV_DEFAULT_INDEX=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/
+# Use the index recorded in uv.lock and install the model from the checkout.
+ENV COA_VENDOR_SPACY_MODEL=1
 ARG GRADLE_DISTRIBUTION_URL=https://repo.huaweicloud.com/gradle/gradle-9.4.1-bin.zip
 ARG SMITHY_MAVEN_MIRROR=https://repo.huaweicloud.com/repository/maven
 ENV CI=true
