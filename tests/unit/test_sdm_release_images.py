@@ -158,3 +158,15 @@ def test_codearts_prepare_exports_inputs_for_both_release_images():
             assert f"COPY --from=prepare /workspace/{path} {dest}\n" in exported
             assert f"COPY {path} {dest}\n" in dockerfile
             assert f"COPY --from=inputs /workspace/{path} " in dockerfile
+
+
+def test_codearts_gradle_mirror_keeps_pinned_distribution():
+    wrapper = (ROOT / "models/gradle/wrapper/gradle-wrapper.properties").read_text()
+    props = dict(line.split("=", 1) for line in wrapper.splitlines() if "=" in line)
+    archive = props["distributionUrl"].rsplit("/", 1)[1]
+    assert len(props["distributionSha256Sum"]) == 64
+    prepare = (ROUTE / "Prepare.Dockerfile").read_text()
+    before_build = prepare.split("RUN bash deploy/enterprise-k8s/")[0]
+    assert f"ARG GRADLE_DISTRIBUTION_URL=https://repo.huaweicloud.com/gradle/{archive}" in before_build
+    assert "ARG SMITHY_MAVEN_MIRROR=https://repo.huaweicloud.com/repository/maven" in before_build
+    assert "s|^distributionUrl=.*|distributionUrl=$GRADLE_DISTRIBUTION_URL|" in before_build

@@ -111,6 +111,8 @@ flowchart LR
 
 ### 构建池排障
 
+- 第 2 行在 `Building Smithy models` 后下载 Gradle 出现 `Connection reset` 时，先检查日志中的下载地址。Prepare.Dockerfile 默认使用华为云 Gradle 和 Maven 镜像，保留仓库锁定的 Gradle SHA-256。使用企业代理时，可在第 2 行的 `-t` 前追加 `--build-arg GRADLE_DISTRIBUTION_URL=https://<内网地址>/gradle-9.4.1-bin.zip --build-arg SMITHY_MAVEN_MIRROR=https://<内网地址>/repository/maven`。前者是完整 ZIP 地址，后者是包含 Gradle 插件、Smithy 依赖和 OpenAPI Generator 的 Maven 仓库根地址。
+
 - `COCT.1140009.400` 表示 CodeArts 在解析参数时找不到任务变量。使用 `${PIP_INDEX_URL}` 前，在任务参数中定义同名变量并填入实际可访问的 Python Simple 索引地址。仅在前置 Shell 中 export 变量无法保证后续 Docker 步骤可见。
 - 核对构建任务绑定的 CodeHub 分支。若 GitHub 与 CodeHub 分支同名但提交不同，先同步目标提交，再核对检出日志。旧任务遇到 uv 安装失败会跳过质量检查及生成步骤。图形化任务由第 2 行提供工具链。若找不到 coa-prepare，检查第 2 行日志、提交标签和 Docker 镜像存储是否共用。
 

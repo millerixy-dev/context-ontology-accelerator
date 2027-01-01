@@ -3,8 +3,12 @@ ARG TOOLS_IMAGE
 FROM ${TOOLS_IMAGE} AS prepare
 WORKDIR /workspace
 ARG UV_DEFAULT_INDEX=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/
+ARG GRADLE_DISTRIBUTION_URL=https://repo.huaweicloud.com/gradle/gradle-9.4.1-bin.zip
+ARG SMITHY_MAVEN_MIRROR=https://repo.huaweicloud.com/repository/maven
 ENV CI=true
 COPY . .
+# Keep the repository-pinned distributionSha256Sum in the wrapper.
+RUN sed -i "s|^distributionUrl=.*|distributionUrl=$GRADLE_DISTRIBUTION_URL|" models/gradle/wrapper/gradle-wrapper.properties
 RUN bash deploy/enterprise-k8s/sdm-rdflib/prepare-images.sh && \
     rm -f packages/web-app/dist/runtime-config.json
 
