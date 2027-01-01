@@ -1,5 +1,7 @@
 # x86_64：前后端 Scan → Model → Serve 全流程构建方案
 
+首次创建 yypt-dev 环境见 [首次部署方案](FIRST_DEPLOY.md)，含资源清单、前置依赖及完整 Rancher/K8s 指令。
+
 状态：已实现两镜像构建、流水线与清单；本机构建/冒烟与生产 amd64/目标集群验收分别记录。本次未执行仓库推送或集群部署。基线 `dev/v0.4.0` / `0ff829f`，目标为企业 x86_64 K8s，平台固定 `linux/amd64`。架构、制品和验收以实际发行记录为准。
 
 [路线与部署输入](README.md) · [已有镜像脚本](build-images.sh) · [完整 overlay](full/kustomization.yaml) · [已有 CI](../../../.github/workflows/enterprise-sdm.yml)

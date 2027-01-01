@@ -1,0 +1,33 @@
+# Capacity is an initial estimate. Select a real StorageClass before applying.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: coa-sdm-ttl-releases
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: REPLACE_STORAGE_CLASS
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: coa-sdm-ttl-revisions
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: REPLACE_STORAGE_CLASS
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: coa-sdm-ttl-state
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: REPLACE_STORAGE_CLASS
+  resources:
+    requests:
+      storage: 5Gi

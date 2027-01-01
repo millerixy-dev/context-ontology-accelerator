@@ -1,5 +1,7 @@
 # 企业内部 K8s：SDM + RDFLib / TTL 装配指南
 
+首次创建 yypt-dev 环境见 [首次部署方案](FIRST_DEPLOY.md)，含资源清单、前置依赖及完整 Rancher/K8s 指令。
+
 [路线选择](../README.md) · [三路线拓扑](../../../docs/architecture/coa-enterprise-k8s-topologies.md) · [SDM + Fuseki 规划](../sdm-fuseki/README.md)
 
 本指南用于允许开源组件的企业内部集群；[政务云环境](../../government-cloud/README.md)单独交付。本指南按当前源码说明单模型 Scan → Model → MCP 查询的部署要求。当前候选为 S00017G（发布编码 `item_impl_detail`）；域 UUID、源 ID、版本与证据必须取自目标环境。历史 S00017H 示例不能直接代替本次绑定。
