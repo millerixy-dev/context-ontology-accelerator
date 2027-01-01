@@ -1,5 +1,7 @@
 # yypt-dev 内网基础设施与首次初始化
 
+CodeArts 使用者先按 [Rancher 首次部署配置](RANCHER_FIRST_DEPLOY.md) 配置工具镜像、机密变量和安全文件注入，再执行首装入口。下文保留分步运维指令。
+
 本入口补齐首装的 ExtendDB、SeaweedFS、Keycloak、PostgreSQL 与 socat。镜像均同步至 registry-3rd.xhszjs.com/szcx_yypt，锁定 linux/amd64 摘要，见 [镜像清单](infra/images.lock.json)。集群节点只访问内网仓库和集群 Service，不需要访问 Docker Hub、quay.io、Maven 或 PyPI。本方案为隔离开发环境，首次应用需先确认 Rancher 项目和命名空间。
 
 ## 组件与持久化
@@ -72,19 +74,18 @@ chmod 700 "$COA_CONFIG_DIR/sql-secrets" "$COA_CONFIG_DIR/scan-secrets"
 
 ## 3. 选择集群并渲染
 
-如运维机已有 kubectl context，先确认它指向目标集群，然后继续下一步。如使用 Rancher CLI，可在安装它的受控运维/CD 节点创建 kubectl 包装器。
+如运维机已有 kubectl context，先确认它指向目标集群，然后继续下一步。如使用 Rancher CLI，在受控运维/CD 节点导出临时 kubeconfig，交给预装的现代 kubectl/Kustomize 使用。
 
 ```bash
 : "${rancherToken:?通过机密变量提供 Rancher token}"
 printf '1\n' | /usr/bin/rancher login https://rancher2.xhsceis.com/v3 --token "$rancherToken"
 /usr/bin/rancher context switch c-j8hlp:p-jrkdz
-mkdir -p "$COA_OUTPUT_DIR/bin"
-cat > "$COA_OUTPUT_DIR/bin/kubectl" <<'WRAPPER'
-#!/bin/sh
-exec /usr/bin/rancher kubectl "$@"
-WRAPPER
-chmod 700 "$COA_OUTPUT_DIR/bin/kubectl"
-export PATH="$COA_OUTPUT_DIR/bin:$PATH"
+umask 077
+mkdir -p "$COA_OUTPUT_DIR"
+export KUBECONFIG
+KUBECONFIG="$(mktemp "$COA_OUTPUT_DIR/kubeconfig.XXXXXX")"
+trap 'rm -f "$KUBECONFIG"' EXIT
+/usr/bin/rancher clusters kubeconfig > "$KUBECONFIG"
 kubectl get namespace yypt-dev
 kubectl get nodes -l kubernetes.io/arch=amd64
 kubectl get storageclass
@@ -147,4 +148,4 @@ kubectl -n yypt-dev describe job coa-infra-bootstrap
 
 本次在独立 Docker 网络以 linux/amd64 运行五类镜像，远端摘要与 images.lock.json 一致。空白环境创建表、索引、TTL、桶、realm、客户端、管理员及绑定后再次初始化成功；另验证表结构不兼容时拒绝，已有记录不覆盖。PostgreSQL/SeaweedFS 重启及 ExtendDB SQLite 数据转入持久卷并重建容器后，令牌签发、授权记录、桶和 S3 条件写入仍通过。管理员登录的 issuer/audience 与部署配置一致。39 项清单、初始化、队列、发布脚本和既有回归测试通过。
 
-这些是本机隔离验证，不代表目标 yypt-dev 已部署或已验证 CSI、网络策略与 Rancher 权限。当前执行环境没有可用 Rancher CLI/kubeconfig，尚未向集群 apply。执行前需提供真实 StorageClass、仓库 pull 认证、SDM/模型配置，按本文件命令在受控节点安装并验收。NetworkPolicy 的实际隔离效果必须在目标 CNI 上确认。
+这些是本机隔离验证，不代表目标 yypt-dev 已部署或已验证 CSI、网络策略与 Rancher 权限。CD 工具镜像已补齐 Rancher CLI，当前执行环境仍无目标集群登录态/kubeconfig，尚未向集群 apply。执行前需提供真实 StorageClass、仓库 pull 认证、SDM/模型配置，按本文件命令在受控节点安装并验收。NetworkPolicy 的实际隔离效果必须在目标 CNI 上确认。

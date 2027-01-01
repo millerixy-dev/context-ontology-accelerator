@@ -1,5 +1,7 @@
 # yypt-dev 首次部署
 
+CodeArts 参数表、CD 工具镜像与可直接粘贴的完整命令见 [Rancher 首次部署配置](first-deploy/yypt-dev/RANCHER_FIRST_DEPLOY.md)。
+
 完整内网基础设施首装请从 [基础设施与初始化入口](first-deploy/yypt-dev/INFRASTRUCTURE.md) 执行，包含 ExtendDB、SeaweedFS、Keycloak、PostgreSQL 和 socat 的内网镜像、配置生成、表/桶/身份初始化。下文资源清单及业务验收供核对。
 
 本方案针对 SDM + RDFLib、linux/amd64、两个业务镜像、full 装配。首次创建资源后，日常镜像升级使用 [Rancher CD](BUILD.md#rancher-cd-镜像升级)。本文件及参考 overlay 已提供，尚未在目标集群验收。不得把构建成功等同于依赖服务、身份配置及真实业务链路验收。
@@ -75,7 +77,7 @@ SDM 密钥文件格式参考 deploy/shared/sdm-connector/api-keys.example.json�
 
 ## 首次创建顺序
 
-使用 [内网基础设施安装手册](first-deploy/yypt-dev/INFRASTRUCTURE.md) 中的配置生成、Rancher/kubectl 包装器、render.py 和 install.sh 完整命令。不要直接先运行只更新镜像的 CD 脚本。
+使用 [内网基础设施安装手册](first-deploy/yypt-dev/INFRASTRUCTURE.md) 中的配置生成、Rancher 临时 kubeconfig、render.py 和 install.sh 完整命令。不要直接先运行只更新镜像的 CD 脚本。
 
 1. 生成私有开发配置，补齐实际 SDM、模型配置和仓库拉取认证。
 2. 渲染 infra.yaml、bootstrap.yaml、apps.yaml，指定成功构建的业务镜像提交号和 StorageClass。
@@ -86,7 +88,7 @@ SDM 密钥文件格式参考 deploy/shared/sdm-connector/api-keys.example.json�
 
 原 scan-tables Job 仍保留作为仅两张 SDM 表的专项工具；首次完整安装已由 coa-infra-bootstrap 覆盖，不需要重复执行这两个 Job。依赖服务使用单副本持久化，不承诺高可用。存储权限需适配各 StatefulSet 指定的 UID/fsGroup，失败时修正 CSI/卷权限，不修改应用 Pod 为 root。
 
-安装脚本默认使用 kubectl。下文的 k 命令可定义为 k() { kubectl "$@"; }，或沿用已选择 context 的 Rancher 包装器。
+安装脚本默认使用 kubectl。先按上述入口导出目标集群 kubeconfig；下文的 k 命令可定义为 k() { kubectl "$@"; }。
 
 ## 首次扫描、身份和业务验收
 

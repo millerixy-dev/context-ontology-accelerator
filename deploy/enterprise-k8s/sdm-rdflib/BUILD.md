@@ -1,5 +1,7 @@
 # x86_64：前后端 Scan → Model → Serve 全流程构建方案
 
+构建成功后的首次 CD 步骤、参数表与完整执行命令见 [Rancher 首次部署配置](first-deploy/yypt-dev/RANCHER_FIRST_DEPLOY.md)。
+
 内网基础设施完整初始化见 [yypt-dev 基础设施安装手册](first-deploy/yypt-dev/INFRASTRUCTURE.md)。
 
 首次创建 yypt-dev 环境见 [首次部署方案](FIRST_DEPLOY.md)，含资源清单、前置依赖及完整 Rancher/K8s 指令。
