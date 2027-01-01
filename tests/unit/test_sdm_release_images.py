@@ -6,6 +6,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -184,3 +185,23 @@ def test_codearts_vendored_model_matches_lock(tmp_path):
     result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode != 0
     assert "does not match uv.lock" in result.stderr
+
+
+def test_codearts_localizes_spacy_before_uv_resolution(tmp_path):
+    dockerfile = (ROUTE / "Prepare.Dockerfile").read_text()
+    assert dockerfile.index("verify_spacy_model.py --localize") < dockerfile.index("prepare-images.sh")
+    project = Path("packages/context-manager/pyproject.toml")
+    model = project.parent / "vendor/en_core_web_sm-3.8.0-py3-none-any.whl"
+    for path in (Path("uv.lock"), project, model):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / path, tmp_path / path)
+    subprocess.run([sys.executable, ROUTE / "verify_spacy_model.py", "--localize"], cwd=tmp_path, check=True)
+    lock = (tmp_path / "uv.lock").read_text()
+    metadata = (tmp_path / project).read_text()
+    assert "github.com/explosion/spacy-models" not in lock + metadata
+    assert (tmp_path / model).as_uri() in metadata
+    packages = tomllib.loads(lock)["package"]
+    entry = next(pkg for pkg in packages if pkg["name"] == "en-core-web-sm")
+    assert entry["source"] == {"path": model.as_posix()}
+    assert entry["wheels"][0]["filename"] == model.name
+    assert entry["wheels"][0]["hash"] in (ROOT / "uv.lock").read_text()

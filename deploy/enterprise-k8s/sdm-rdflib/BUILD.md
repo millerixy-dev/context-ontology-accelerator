@@ -111,7 +111,7 @@ flowchart LR
 
 ### 构建池排障
 
-- 第 2 行通过 `COA_VENDOR_SPACY_MODEL=1` 使用仓库 `packages/context-manager/vendor/` 中的 spaCy 模型。脚本按 `uv.lock` 校验文件名和 SHA-256，缺失或不匹配即失败。其他依赖按锁文件同步，仍需访问 PyPI 和 files.pythonhosted.org。第 2 行不覆盖 uv 默认索引，避免重新解析 GitHub 直链。第 3、4 行的清华镜像参数保持不变。
+- 第 2 行通过 `COA_VENDOR_SPACY_MODEL=1` 使用仓库 `packages/context-manager/vendor/` 中的 spaCy 模型。脚本按 `uv.lock` 校验文件名和 SHA-256，缺失或不匹配即失败。仅在临时构建层中将 pyproject.toml 的模型依赖改为 file URI，并将 uv.lock 对应的来源及 wheel 记录改为本地路径和文件名，保留原哈希。uv sync --locked 在解析元数据时也使用仓库文件。其他依赖按锁文件同步，仍需访问 PyPI 和 files.pythonhosted.org。第 2 行不覆盖 uv 默认索引，避免重新解析 GitHub 直链。第 3、4 行的清华镜像参数保持不变。
 
 - 第 2 行在 `Building Smithy models` 后下载 Gradle 出现 `Connection reset` 时，先检查日志中的下载地址。Prepare.Dockerfile 默认使用华为云 Gradle 和 Maven 镜像，保留仓库锁定的 Gradle SHA-256。使用企业代理时，可在第 2 行的 `-t` 前追加 `--build-arg GRADLE_DISTRIBUTION_URL=https://<内网地址>/gradle-9.4.1-bin.zip --build-arg SMITHY_MAVEN_MIRROR=https://<内网地址>/repository/maven`。前者是完整 ZIP 地址，后者是包含 Gradle 插件、Smithy 依赖和 OpenAPI Generator 的 Maven 仓库根地址。
 

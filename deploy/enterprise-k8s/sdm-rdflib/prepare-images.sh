@@ -48,13 +48,7 @@ fi
 
 bash scripts/smithy-generate.sh
 pnpm install --frozen-lockfile
-if [[ "${COA_VENDOR_SPACY_MODEL:-}" == 1 ]]; then
-  model="$(python3 deploy/enterprise-k8s/sdm-rdflib/verify_spacy_model.py)"
-  uv sync --locked --all-packages --python 3.12 --no-install-package en-core-web-sm
-  uv pip install --python .venv/bin/python --offline --no-deps "$model"
-else
-  uv sync --locked --all-packages --python 3.12
-fi
+uv sync --locked --all-packages --python 3.12
 pnpm --filter @coa/shared build
 pnpm --filter coa-web-app build
 
