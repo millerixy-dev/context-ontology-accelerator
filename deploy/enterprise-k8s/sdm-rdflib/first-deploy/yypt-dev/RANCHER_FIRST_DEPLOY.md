@@ -12,15 +12,26 @@
 | 步骤名称 | COA yypt-dev 首次部署 |
 | 执行位置 | 两个业务镜像 push 成功之后、现有 8 行 Docker 步骤之后 |
 | 构建节点 | Linux x86_64 |
-| 镜像地址 | registry-3rd.xhszjs.com/szcx_yypt/coa-deploy-tools:amd64-v1@sha256:6ff1ad7b76e89dd2fc8e57b9f15c8a66e90f7761601562adb44da1a50b92b248 |
+| 镜像地址 | registry-3rd.xhszjs.com/szcx_yypt/coa-deploy-tools:amd64-v2-k8s120 |
 | 仓库认证 | 配置 registry-3rd.xhszjs.com 的镜像拉取凭据或平台服务连接 |
 | 工作目录 | 代码下载步骤的 WORKSPACE，必须在此步骤容器内可见 |
-| 配置目录 | 将下一节准备的私有目录安全注入容器 /run/coa/yypt-dev |
+| 配置目录 | 使用私密参数配置包还原到 /tmp/coa-yypt-dev-config |
 | 失败后是否继续 | 否 |
 
-此镜像预装 Bash、Python 3.12、PyYAML、Rancher CLI v2.0.2、kubectl v1.34.0 / Kustomize v5.7.1，不执行 pip、dnf 或公网下载。Rancher 二进制沿用现有企业 CLI 镜像，实际 API/集群版本兼容性需在现场确认；若集群版本超出 kubectl 支持范围，先制作对应版本的 CD 镜像。
+此镜像预装 Bash、Python 3.12、PyYAML 和 Rancher CLI v2.0.2。访问集群使用 kubectl v1.21.14；仅 `kubectl kustomize` 分派给独立的现代渲染器（Kustomize v5.7.1），渲染器不联系集群。旧版内置 Kustomize 无法解析现有清单中的 YAML 锚点，因此保留这两个职责。CI/CD 不执行 pip、dnf 或公网下载。目标集群已从 Rancher 核对为 v1.20.15，客户端遵循 [Kubernetes 版本偏差要求](https://kubernetes.io/releases/version-skew-policy/)。
 
 自定义步骤在启动容器之前就必须能拉取此镜像，前面 Docker 步骤的 login 不能当作平台已向自定义步骤传递认证的证明。K8s 内的 coa-registry Secret 只负责业务 Pod 拉镜像，不能用于启动 CodeArts 步骤。代码下载目录和私有文件也必须分别由平台挂载/安全文件注入；宿主机的 HOME 或前一个容器的临时文件不会自动出现在这里。
+
+
+CodeArts 当前页面拒绝 `tag@sha256` 镜像名，报 DEV.CB.032042。页面填写上表的完整标签；该版本的内网 amd64 摘要为 `sha256:95ed76f9f249f55e0815de8fc62ad6167fdf3caa3ab219406cd734d657f4a2eb`。同步发布后不要覆盖此标签。Docker CLI 的本机验证仍可使用下文带摘要的引用。
+
+### 本次现场配置状态
+
+流水线已保存 COA 首装步骤的工具镜像、配置包还原及首装命令，并新增 rancherContext、COA_CONFIG_DIR、COA_OUTPUT_DIR、COA_CONFIG_PARTS 和 STORAGE_CLASS。rancherToken、REGISTRY_PASSWORD 已设为私密参数，原值保持。私有配置尚未补齐时 COA_CONFIG_PARTS=0，首装步骤保持禁用；未启动构建或部署。
+
+目标集群 c-j8hlp 当前登录身份可见的 StorageClasses 列表为空，已有 PV 以 NFS 为主。当前 render.py/install.sh 要求真实存在的 StorageClass，不能填一个任意名称后期待 PVC 自动绑定。需由集群管理员提供适配 SQLite 的存储类别，或另行实现 6 个专用静态 PV/PVC 的绑定配置；不要复用其他业务的 PVC，也不要将已有 NFS 未经验证当作 SQLite 存储。本次未创建 StorageClass、PV 或其他集群资源。
+
+若使用私密参数传递配置包，COA_CONFIG_PARTS 为数量，COA_CONFIG_001 起的每个分片均开启私密。包格式为 gzip 压缩的 JSON 字典（相对文件路径 → 文件字节的 Base64），整体再 Base64 编码并按每 1000 字符分片；完整配置在命令中还原到 /tmp/coa-yypt-dev-config，再调用 rancher-first-deploy.sh。本机目录路径不会自动上传为包；需先完成管理员、SDM、模型服务和仓库认证配置。0 仅表示未就绪，不能作为可部署配置。
 
 ## 2. 配置流水线参数
 
@@ -36,7 +47,9 @@
 | rancherNamespace | yypt-dev | 固定；本入口拒绝其他命名空间 |
 | rancherToken | 现场受限 Rancher token | **机密变量**，不写入脚本或日志 |
 | STORAGE_CLASS | 现场已存在且适配本方案的 StorageClass 名称 | 必填，无可猜测默认值 |
-| COA_CONFIG_DIR | /run/coa/yypt-dev | 私有配置在此步骤容器中的绝对路径 |
+| COA_CONFIG_DIR | /tmp/coa-yypt-dev-config | 私有配置还原到此步骤容器中的绝对路径 |
+| COA_CONFIG_PARTS | 未准备时为 0；准备完成后填实际分片数量 | 普通参数，0 会拒绝部署 |
+| COA_CONFIG_001 起的各分片 | 配置包生成后的实际内容 | 每个都设为私密参数 |
 | COA_OUTPUT_DIR | /tmp/coa-yypt-dev-release | 渲染输出目录的绝对路径，需要可写 |
 | RANCHER_BIN | /usr/bin/rancher | 可省略，脚本默认值 |
 | COA_PYTHON | python3 | 可省略，脚本默认值 |
@@ -55,7 +68,7 @@ set +x
 set -euo pipefail
 umask 077
 export COA_CONFIG_DIR="$HOME/.config/coa/yypt-dev"
-export COA_DEPLOY_TOOLS_IMAGE='registry-3rd.xhszjs.com/szcx_yypt/coa-deploy-tools:amd64-v1@sha256:6ff1ad7b76e89dd2fc8e57b9f15c8a66e90f7761601562adb44da1a50b92b248'
+export COA_DEPLOY_TOOLS_IMAGE='registry-3rd.xhszjs.com/szcx_yypt/coa-deploy-tools:amd64-v2-k8s120@sha256:95ed76f9f249f55e0815de8fc62ad6167fdf3caa3ab219406cd734d657f4a2eb'
 mkdir -p "$COA_CONFIG_DIR"
 chmod 700 "$COA_CONFIG_DIR"
 docker run --rm --platform linux/amd64 --network none --user "$(id -u):$(id -g)" \
@@ -67,7 +80,7 @@ mkdir -p "$COA_CONFIG_DIR/sql-secrets" "$COA_CONFIG_DIR/scan-secrets"
 chmod 700 "$COA_CONFIG_DIR/sql-secrets" "$COA_CONFIG_DIR/scan-secrets"
 ```
 
-生成器会准备公共 endpoint、表名、OIDC、前端配置，以及开发环境存储身份和随机数据库/用户密码。继续准备下表所列文件，完成后通过平台批准的安全文件/目录挂载机制，将**整个目录**注入 CD 容器 /run/coa/yypt-dev，目录和文件不加入 Git、不作为构建上下文、不作为普通流水线产物上传。
+生成器会准备公共 endpoint、表名、OIDC、前端配置，以及开发环境存储身份和随机数据库/用户密码。继续准备下表所列文件，完成后按下一小节打成私密参数配置包，在 CD 容器中还原**整个目录**。目录和文件不加入 Git、不作为构建上下文、不作为普通流水线产物上传。
 
 | 文件 | 准备方式 |
 |---|---|
@@ -80,7 +93,8 @@ chmod 700 "$COA_CONFIG_DIR/sql-secrets" "$COA_CONFIG_DIR/scan-secrets"
 | sql-serve.json | 按 deploy/shared/sdm-connector/sql-serve.example.json 准备；registryPath=/etc/coa/sql/registry.json，state 路径在 /var/lib/coa/sdm；填写现场 SDM 模型及源配置 |
 | llm.toml | 按 deploy/shared/sdm-connector/llm.example.toml 填真实内网模型与密钥文件引用，不把密钥直接放 ConfigMap |
 | sql-secrets/sdm-api-keys.json | 按 deploy/shared/sdm-connector/api-keys.example.json 填真实 SQL 执行凭据；同目录放 llm.toml 引用的模型密钥/CA |
-| scan-secrets/sdm-api-keys.json | 按同一格式填实际 SDM 元数据读取凭据 |
+| scan-secrets/sdm-api-keys.json | 按同一格式填所需 SDM API Key 文件；不能代替元数据 Bearer 令牌 |
+| scan-storage.env、reader-storage.env | 保留存储凭据，追加 metadataCredentialRef 对应的 SDM_CREDENTIAL_* 元数据 Bearer 令牌，例如引用 sdm-metadata 时为 SDM_CREDENTIAL_SDM_METADATA |
 
 可先复制项目模板，再编辑现场值。下列命令只在文件不存在时复制，保留已有配置。
 
@@ -101,28 +115,85 @@ find "$COA_CONFIG_DIR" -type f -exec chmod 600 {} +
 
 模板不能直接当成可用配置。SDM 地址、模型、业务域、API 凭据和模型服务由现场提供，脚本不会填造业务模型、ACTIVE 或审核结果。管理员用户名在 trust.json、infra.env 和引导授权中保持一致。配置文件详细语义见 [基础设施安装手册](INFRASTRUCTURE.md)。
 
+### 生成 CodeArts 私密参数分片
+
+在运维机完成实际配置后执行。输出目录与私有配置并列，每个 .txt 文件名去掉后缀即参数名；COA_CONFIG_PARTS 为普通数量，其余分片全部开启私密。只填写本次数量对应的分片，更新配置时重新生成整套。Base64 是编码，分片仍包含敏感凭据。
+
+```bash
+python3 - <<'PY'
+import base64
+import gzip
+import json
+import os
+from pathlib import Path
+
+source = Path(os.environ['COA_CONFIG_DIR']).expanduser().resolve()
+output = source.parent / 'yypt-dev-codearts-params'
+output.mkdir(mode=0o700, exist_ok=True)
+os.chmod(output, 0o700)
+files = {}
+for path in source.rglob('*'):
+    if path.is_symlink():
+        raise SystemExit('Configuration must not contain symbolic links')
+    if path.is_file():
+        files[path.relative_to(source).as_posix()] = base64.b64encode(path.read_bytes()).decode()
+payload = base64.b64encode(gzip.compress(json.dumps(files).encode())).decode()
+chunks = [payload[start:start + 1000] for start in range(0, len(payload), 1000)]
+values = {'COA_CONFIG_PARTS': str(len(chunks))}
+values.update({f'COA_CONFIG_{i:03d}': value for i, value in enumerate(chunks, 1)})
+for name, value in values.items():
+    path = output / (name + '.txt')
+    path.write_text(value)
+    path.chmod(0o600)
+print(f'Prepared {len(chunks)} private parameter fragments in {output}')
+PY
+```
+
 ## 4. 粘贴 CodeArts 执行命令
 
 在第 1 节自定义构建环境的「命令」框粘贴以下**完整命令**。其余参数由第 2 节变量和第 3 节安全文件提供，不要把 token 或密码粘进命令框。
 
-```bash
+```sh
+/bin/bash -eu -o pipefail <<'COA_CD'
 set +x
-set -euo pipefail
+umask 077
+: "${WORKSPACE:?Missing code workspace}"
+: "${STORAGE_CLASS:?Set the target StorageClass}"
+: "${COA_CONFIG_DIR:?Missing private configuration directory}"
+: "${COA_CONFIG_PARTS:?Inject the private configuration fragments}"
 cd "$WORKSPACE"
 test -f deploy/enterprise-k8s/sdm-rdflib/first-deploy/yypt-dev/rancher-first-deploy.sh
-test -s "$COA_CONFIG_DIR/infra.env"
+python3 - <<'PY'
+import base64
+import gzip
+import json
+import os
+from pathlib import Path, PurePosixPath
+
+count = int(os.environ['COA_CONFIG_PARTS'])
+if not 1 <= count <= 1000:
+    raise SystemExit('Invalid configuration fragment count')
+encoded = ''.join(os.environ[f'COA_CONFIG_{i:03d}'] for i in range(1, count + 1))
+files = json.loads(gzip.decompress(base64.b64decode(encoded, validate=True)))
+root = Path(os.environ['COA_CONFIG_DIR'])
+if not root.is_absolute() or not isinstance(files, dict) or not files:
+    raise SystemExit('Invalid configuration directory or payload')
+root.mkdir(mode=0o700, parents=True, exist_ok=False)
+for name, value in files.items():
+    relative = PurePosixPath(name)
+    if relative.is_absolute() or '..' in relative.parts or not relative.parts:
+        raise SystemExit('Invalid private file path')
+    target = root.joinpath(*relative.parts)
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target.write_bytes(base64.b64decode(value, validate=True))
+    target.chmod(0o600)
+print(f'Private configuration restored: {len(files)} files')
+PY
 bash deploy/enterprise-k8s/sdm-rdflib/first-deploy/yypt-dev/rancher-first-deploy.sh
+COA_CD
 ```
 
-步骤使用 Bash。若平台外层固定为 sh，可用下面等价命令进入镜像自带的 Bash，避免 sh 不支持 pipefail。
-
-```sh
-/bin/bash -eu -o pipefail -c '
-  set +x
-  cd "$WORKSPACE"
-  bash deploy/enterprise-k8s/sdm-rdflib/first-deploy/yypt-dev/rancher-first-deploy.sh
-'
-```
+此命令与本次现场填写的命令采用相同配置包格式；还原到新建的私有目录后执行首装，不要求额外目录挂载。若选择由自定义执行机显式挂载完整目录，直接执行 rancher-first-deploy.sh 即可，不再同时运行配置包还原。
 
 入口首先检查 WORKSPACE 内的安装脚本及所有必需私有文件。这样能直接发现未共享代码目录或未注入私有配置的问题。预期顺序如下，每一步失败即停止。
 
@@ -215,13 +286,13 @@ kubectl -n yypt-dev logs deployment/coa-sdm-ttl -c sql --tail=100
 
 首装和业务验收完成后，日常两个业务镜像升级按 [Rancher CD 镜像升级](../../BUILD.md#rancher-cd-镜像升级) 执行，复用已创建的配置和持久卷。此入口保留给环境首建/配置维护，不作为每次发版重建基础设施或重置身份的步骤。
 
-CD 工具镜像来源为 [Rancher.Dockerfile](Rancher.Dockerfile)。需要重新制作时在批准的镜像构建机执行，所有输入均为企业仓库中的固定摘要。
+CD 工具镜像来源为 [Rancher.Dockerfile](Rancher.Dockerfile)。kubectl v1.21.14 的官方二进制通过 [mirror-kubectl.sh](mirror-kubectl.sh) 同步，固定 SHA256 为 `0c1682493c2abd7bc5fe4ddcdb0b6e5d417aa7e067994ffeca964163a988c6ee`，脚本仅在批准的有网同步机执行。Dockerfile 使用已同步的固定内网摘要，重建命令如下。
 
 ```bash
 docker build --platform linux/amd64 --network none \
   -f deploy/enterprise-k8s/sdm-rdflib/first-deploy/yypt-dev/Rancher.Dockerfile \
-  -t registry-3rd.xhszjs.com/szcx_yypt/coa-deploy-tools:amd64-v1 .
-docker push --platform linux/amd64 registry-3rd.xhszjs.com/szcx_yypt/coa-deploy-tools:amd64-v1
+  -t registry-3rd.xhszjs.com/szcx_yypt/coa-deploy-tools:amd64-v2-k8s120 .
+docker push --platform linux/amd64 registry-3rd.xhszjs.com/szcx_yypt/coa-deploy-tools:amd64-v2-k8s120
 ```
 
 重新制作后核对实际摘要并更新 CodeArts 镜像地址，避免名称相同而内容不同。工具镜像不取代现有构建工具镜像或后端运行时基础镜像，三者分别用于 CD、CI 和业务容器。

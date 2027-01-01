@@ -2,6 +2,8 @@
 
 CodeArts 使用者先按 [Rancher 首次部署配置](RANCHER_FIRST_DEPLOY.md) 配置工具镜像、机密变量和安全文件注入，再执行首装入口。下文保留分步运维指令。
 
+现场核对：目标集群为 Kubernetes v1.20.15，当前可见 StorageClasses 列表为空；首装仍需准备可用存储。CD 使用 amd64-v2-k8s120 工具镜像，版本及流水线已保存状态见上述配置文档。
+
 本入口补齐首装的 ExtendDB、SeaweedFS、Keycloak、PostgreSQL 与 socat。镜像均同步至 registry-3rd.xhszjs.com/szcx_yypt，锁定 linux/amd64 摘要，见 [镜像清单](infra/images.lock.json)。集群节点只访问内网仓库和集群 Service，不需要访问 Docker Hub、quay.io、Maven 或 PyPI。本方案为隔离开发环境，首次应用需先确认 Rancher 项目和命名空间。
 
 ## 组件与持久化
