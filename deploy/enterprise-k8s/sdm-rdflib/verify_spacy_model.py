@@ -2,11 +2,12 @@
 
 import argparse
 import hashlib
+import subprocess
 import tomllib
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--localize", action="store_true", help="Rewrite a disposable Docker checkout")
+parser.add_argument("--sync", action="store_true", help="Use the local model only during uv sync")
 args = parser.parse_args()
 model = Path("packages/context-manager/vendor/en_core_web_sm-3.8.0-py3-none-any.whl")
 lock = Path("uv.lock")
@@ -19,7 +20,7 @@ if (
     or wheel["hash"] != "sha256:" + hashlib.sha256(model.read_bytes()).hexdigest()
 ):
     raise SystemExit(f"Vendored model does not match uv.lock: {model}")
-if args.localize:
+if args.sync:
     # uv reads both requires-dist and the locked source before package selection.
     project = Path("packages/context-manager/pyproject.toml")
     metadata = project.read_text()
@@ -32,6 +33,11 @@ if args.localize:
     localized = contents.replace(artifact, f'filename = "{model.name}", hash =').replace(
         source, f'path = "{model.as_posix()}"'
     )
-    project.write_text(metadata.replace(requirement, requirement.replace(url, model.resolve().as_uri())))
-    lock.write_text(localized)
+    try:
+        project.write_text(metadata.replace(requirement, requirement.replace(url, model.resolve().as_uri())))
+        lock.write_text(localized)
+        subprocess.run(["uv", "sync", "--locked", "--all-packages", "--python", "3.12"], check=True)
+    finally:
+        project.write_text(metadata)
+        lock.write_text(contents)
 print(model)

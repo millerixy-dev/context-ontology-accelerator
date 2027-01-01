@@ -1,11 +1,13 @@
 """Verify two-image builds, platform enforcement and deployment identity preservation."""
 
+import io
 import json
 import os
 import runpy
 import shutil
 import subprocess
 import sys
+import tarfile
 import tomllib
 from pathlib import Path
 from unittest.mock import patch
@@ -187,17 +189,31 @@ def test_codearts_vendored_model_matches_lock(tmp_path):
     assert "does not match uv.lock" in result.stderr
 
 
-def test_codearts_localizes_spacy_before_uv_resolution(tmp_path):
-    dockerfile = (ROUTE / "Prepare.Dockerfile").read_text()
-    assert dockerfile.index("verify_spacy_model.py --localize") < dockerfile.index("prepare-images.sh")
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_codearts_localizes_spacy_before_uv_resolution(tmp_path, exit_code):
+    assert "verify_spacy_model.py --sync" in (ROUTE / "prepare-images.sh").read_text()
     project = Path("packages/context-manager/pyproject.toml")
     model = project.parent / "vendor/en_core_web_sm-3.8.0-py3-none-any.whl"
     for path in (Path("uv.lock"), project, model):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / path, tmp_path / path)
-    subprocess.run([sys.executable, ROUTE / "verify_spacy_model.py", "--localize"], cwd=tmp_path, check=True)
-    lock = (tmp_path / "uv.lock").read_text()
-    metadata = (tmp_path / project).read_text()
+    uv = tmp_path / "uv"
+    uv.write_text(
+        "#!/bin/sh\nset -eu\n"
+        'test "$*" = "sync --locked --all-packages --python 3.12"\n'
+        f"cp uv.lock snapshot.lock\ncp {project} snapshot.toml\nexit {exit_code}\n"
+    )
+    uv.chmod(0o755)
+    result = subprocess.run(
+        [sys.executable, ROUTE / "verify_spacy_model.py", "--sync"],
+        cwd=tmp_path,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+    )
+    assert result.returncode == exit_code
+    for path in (Path("uv.lock"), project):
+        assert (tmp_path / path).read_bytes() == (ROOT / path).read_bytes()
+    lock = (tmp_path / "snapshot.lock").read_text()
+    metadata = (tmp_path / "snapshot.toml").read_text()
     assert "github.com/explosion/spacy-models" not in lock + metadata
     assert (tmp_path / model).as_uri() in metadata
     packages = tomllib.loads(lock)["package"]
@@ -205,3 +221,33 @@ def test_codearts_localizes_spacy_before_uv_resolution(tmp_path):
     assert entry["source"] == {"path": model.as_posix()}
     assert entry["wheels"][0]["filename"] == model.name
     assert entry["wheels"][0]["hash"] in (ROOT / "uv.lock").read_text()
+
+
+def test_tool_cache_layers_preserve_files_and_symlinks(tmp_path):
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w") as source:
+        for i in range(16):
+            member = tarfile.TarInfo(f"cache/pkg/{i}")
+            member.size = 1
+            source.addfile(member, io.BytesIO(bytes([i])))
+        symlink = tarfile.TarInfo("cache/current")
+        symlink.type = tarfile.SYMTYPE
+        symlink.linkname = "pkg/1"
+        source.addfile(symlink)
+    subprocess.run(
+        [sys.executable, ROUTE / "split_tools_cache.py", tmp_path],
+        input=stream.getvalue(),
+        check=True,
+    )
+    layers = sorted(tmp_path.glob("cache-*.tar"))
+    assert len(layers) == 8
+    files = {}
+    dockerfile = (ROUTE / "Tools.Dockerfile").read_text()
+    for layer in layers:
+        assert f"ADD {layer.name} /work/" in dockerfile
+        with tarfile.open(layer) as archive:
+            for member in archive:
+                assert member.name not in files
+                files[member.name] = member.linkname if member.issym() else archive.extractfile(member).read()
+    assert files.pop("cache/current") == "pkg/1"
+    assert files == {f"cache/pkg/{i}": bytes([i]) for i in range(16)}

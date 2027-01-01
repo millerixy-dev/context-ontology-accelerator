@@ -48,7 +48,11 @@ fi
 
 bash scripts/smithy-generate.sh
 pnpm install --frozen-lockfile
-uv sync --locked --all-packages --python 3.12
+if [[ "${COA_VENDOR_SPACY_MODEL:-}" == 1 ]]; then
+  python3 deploy/enterprise-k8s/sdm-rdflib/verify_spacy_model.py --sync
+else
+  uv sync --locked --all-packages --python 3.12
+fi
 pnpm --filter @coa/shared build
 pnpm --filter coa-web-app build
 
@@ -61,8 +65,10 @@ do
   [[ -s "$input" ]] || { echo "Missing or empty Docker input: $input" >&2; exit 1; }
 done
 
-.venv/bin/ruff format --check .
-.venv/bin/ruff check .
+# Docker contexts omit .git, so explicitly mirror the generated-code exclusion.
+ruff_config='extend-exclude = ["workshop", "smithy-generated"]'
+.venv/bin/ruff format --check --config "$ruff_config" .
+.venv/bin/ruff check --config "$ruff_config" .
 for suite in libs/common packages/ontology-engine packages/mcp-server packages/context-manager; do
   .venv/bin/python -m pytest "$suite/tests/unit" -q
 done

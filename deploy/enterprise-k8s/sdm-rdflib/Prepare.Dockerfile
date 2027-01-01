@@ -10,7 +10,6 @@ ENV CI=true
 COPY . .
 # Keep the repository-pinned distributionSha256Sum in the wrapper.
 RUN sed -i "s|^distributionUrl=.*|distributionUrl=$GRADLE_DISTRIBUTION_URL|" models/gradle/wrapper/gradle-wrapper.properties
-RUN python3 deploy/enterprise-k8s/sdm-rdflib/verify_spacy_model.py --localize
 RUN bash deploy/enterprise-k8s/sdm-rdflib/prepare-images.sh && \
     rm -f packages/web-app/dist/runtime-config.json
 
