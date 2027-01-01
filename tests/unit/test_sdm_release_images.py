@@ -251,3 +251,19 @@ def test_tool_cache_layers_preserve_files_and_symlinks(tmp_path):
                 files[member.name] = member.linkname if member.issym() else archive.extractfile(member).read()
     assert files.pop("cache/current") == "pkg/1"
     assert files == {f"cache/pkg/{i}": bytes([i]) for i in range(16)}
+
+
+def test_internal_runtime_selects_offline_builds(build_sandbox):
+    script, log, env = build_sandbox
+    subprocess.run(
+        ["bash", str(script), "offline"],
+        env={**env, "RUNTIME_IMAGE": "internal/runtime:v1", "NGINX_IMAGE": "internal/nginx:v1"},
+        check=True,
+    )
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    builds = [call for call in calls if call[0] == "build"]
+    assert builds[0][builds[0].index("-f") + 1].endswith("Serve.Dockerfile")
+    assert "RUNTIME_IMAGE=internal/runtime:v1" in builds[0]
+    assert "INSTALL_STAGE=offline" in builds[1]
+    assert all("none" in call for call in builds[:2])
+    assert "NGINX_IMAGE=internal/nginx:v1" in builds[2]

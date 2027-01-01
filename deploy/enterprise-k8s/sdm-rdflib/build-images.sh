@@ -22,11 +22,20 @@ build_args=(--platform "$platform")
 for argument in AMAZONLINUX_IMAGE AL2023_RPM_BASEURL PIP_INDEX_URL UV_DEFAULT_INDEX; do
   if [[ -n "${!argument:-}" ]]; then build_args+=(--build-arg "$argument"); fi
 done
-docker build "${build_args[@]}" -f packages/context-manager/Dockerfile \
+serve_file=packages/context-manager/Dockerfile
+backend_args=()
+web_args=()
+if [[ -n "${RUNTIME_IMAGE:-}" ]]; then
+  serve_file="$route/Serve.Dockerfile"
+  build_args+=(--network none --build-arg "RUNTIME_IMAGE=$RUNTIME_IMAGE")
+  backend_args+=(--build-arg INSTALL_STAGE=offline)
+fi
+if [[ -n "${NGINX_IMAGE:-}" ]]; then web_args+=(--build-arg "NGINX_IMAGE=$NGINX_IMAGE"); fi
+docker build "${build_args[@]}" -f "$serve_file" \
   -t "coa-serve:$tag" .
 docker build "${build_args[@]}" -f "$route/Dockerfile" \
-  --build-arg "SERVE_IMAGE=coa-serve:$tag" -t "coa-sdm-backend:$tag" .
-docker build --platform "$platform" -f "$route/Web.Dockerfile" -t "coa-sdm-web:$tag" .
+  ${backend_args[@]+"${backend_args[@]}"} --build-arg "SERVE_IMAGE=coa-serve:$tag" -t "coa-sdm-backend:$tag" .
+docker build --platform "$platform" ${web_args[@]+"${web_args[@]}"} -f "$route/Web.Dockerfile" -t "coa-sdm-web:$tag" .
 for image in coa-sdm-backend coa-sdm-web; do
   actual="$(docker image inspect "$image:$tag" --format '{{.Os}}/{{.Architecture}}')"
   if [[ "$actual" != "$platform" ]]; then

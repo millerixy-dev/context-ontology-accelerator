@@ -1,6 +1,7 @@
 # One backend image, one foreground command per Kubernetes container.
 # Build context: repository root, after generating the Smithy contracts.
 ARG SERVE_IMAGE=coa-serve:local
+ARG INSTALL_STAGE=online
 # BuildKit skips the local COPY stage when CodeArts supplies a prepared image.
 ARG PREPARE_IMAGE=local-inputs
 FROM scratch AS local-inputs
@@ -9,8 +10,25 @@ COPY smithy-generated/openapi/openapi/*.openapi.json /workspace/smithy-generated
 
 FROM ${PREPARE_IMAGE} AS inputs
 
-FROM ${SERVE_IMAGE} AS backend
+FROM ${SERVE_IMAGE} AS sources
 USER root
+COPY --from=inputs /workspace/smithy-generated/control-plane-python-server/ /tmp/backend/control-plane-server/
+COPY packages/ontology-engine/pyproject.toml /tmp/backend/ontology/pyproject.toml
+COPY packages/ontology-engine/src/ /tmp/backend/ontology/src/
+COPY packages/control-plane/pyproject.toml /tmp/backend/control-plane/pyproject.toml
+COPY packages/control-plane/src/ /tmp/backend/control-plane/src/
+COPY packages/sources/pyproject.toml /tmp/backend/sources/pyproject.toml
+COPY packages/sources/src/ /tmp/backend/sources/src/
+
+FROM sources AS offline
+COPY uv.lock /tmp/lock/
+RUN cd /tmp/lock && sha256sum -c /opt/coa-uv.sha256 && cd /app && \
+    python -m pip install --no-index --no-cache-dir --no-build-isolation --no-deps \
+      /tmp/backend/control-plane-server /tmp/backend/ontology /tmp/backend/control-plane /tmp/backend/sources && \
+    rm -rf /tmp/backend /tmp/lock && python -m pip check && java -version
+
+# Preserve the existing development and ARM build. BuildKit skips this stage in CodeArts.
+FROM sources AS online
 ARG PIP_INDEX_URL
 ARG UV_DEFAULT_INDEX
 
@@ -21,13 +39,6 @@ RUN sh /tmp/install-al2023-rpms.sh java-21-amazon-corretto-headless findutils &&
     rm /tmp/install-al2023-rpms.sh
 COPY uv.lock scripts/uv_lock_constraints.py /tmp/lock/
 RUN python /tmp/lock/uv_lock_constraints.py /tmp/lock/uv.lock > /tmp/constraints.txt && rm -rf /tmp/lock/
-COPY --from=inputs /workspace/smithy-generated/control-plane-python-server/ /tmp/backend/control-plane-server/
-COPY packages/ontology-engine/pyproject.toml /tmp/backend/ontology/pyproject.toml
-COPY packages/ontology-engine/src/ /tmp/backend/ontology/src/
-COPY packages/control-plane/pyproject.toml /tmp/backend/control-plane/pyproject.toml
-COPY packages/control-plane/src/ /tmp/backend/control-plane/src/
-COPY packages/sources/pyproject.toml /tmp/backend/sources/pyproject.toml
-COPY packages/sources/src/ /tmp/backend/sources/src/
 RUN pip install --no-cache-dir uv==0.13.4 && \
     uv pip install --system --python /usr/bin/python3.12 --no-cache --no-sources \
       --constraint /tmp/constraints.txt /tmp/backend/control-plane-server/ \
@@ -39,6 +50,8 @@ RUN pip install --no-cache-dir uv==0.13.4 && \
 RUN PELLET_DIR="$(python -c 'import owlready2, os; print(os.path.join(os.path.dirname(owlready2.__file__), "pellet"))')" && \
     find "$PELLET_DIR" -mindepth 1 -delete && python -c 'import owlready2' && \
     python -m pip check
+
+FROM ${INSTALL_STAGE} AS backend
 COPY --from=inputs /workspace/smithy-generated/openapi/openapi/*.openapi.json /app/smithy-generated/openapi/openapi/
 COPY deploy/macos/vs-onto-engine-local/*.py /app/deploy/macos/vs-onto-engine-local/
 COPY deploy/shared/sdm-connector/sdm_connector/ /app/deploy/shared/sdm-connector/sdm_connector/

@@ -1,0 +1,14 @@
+*
+!scripts/install-al2023-rpms.sh
+!scripts/uv_lock_constraints.py
+!scripts/pip_sbom_check.py
+!uv.lock
+!libs/common/pyproject.toml
+!libs/model-runtime/pyproject.toml
+!packages/context-manager/pyproject.toml
+!packages/context-manager/vendor/*.whl
+!packages/mcp-server/pyproject.toml
+!packages/ontology-engine/pyproject.toml
+!packages/control-plane/pyproject.toml
+!packages/sources/pyproject.toml
+!deploy/enterprise-k8s/sdm-rdflib/runtime_dependencies.py

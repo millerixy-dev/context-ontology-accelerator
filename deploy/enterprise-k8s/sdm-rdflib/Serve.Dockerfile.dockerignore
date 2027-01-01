@@ -1,0 +1,16 @@
+*
+!uv.lock
+!scripts/image_import_check.py
+!scripts/pip_sbom_check.py
+!libs/common/pyproject.toml
+!libs/common/src/
+!libs/model-runtime/pyproject.toml
+!libs/model-runtime/src/
+!packages/context-manager/pyproject.toml
+!packages/context-manager/src/
+!packages/mcp-server/pyproject.toml
+!packages/mcp-server/src/
+**/__pycache__/
+**/*.pyc
+**/*.egg-info/
+**/.env

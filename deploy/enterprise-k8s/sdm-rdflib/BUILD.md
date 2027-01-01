@@ -99,15 +99,24 @@ flowchart LR
 |---|---|---|
 | 1 | login | `registry-3rd.xhszjs.com -u ${REGISTRY_USER} -p ${REGISTRY_PASSWORD}` |
 | 2 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Prepare.Dockerfile --build-arg TOOLS_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/coa-build-tools:amd64-v2 -t coa-prepare:${COMMIT_ID} .` |
-| 3 | build | `-f packages/context-manager/Dockerfile --build-arg AMAZONLINUX_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/amazonlinux@sha256:fe18d1ee02440b6480eb4a045be052e9aeaf9bf5029368f09d3425ddab2bfa0a --build-arg PIP_INDEX_URL=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ -t coa-serve:${COMMIT_ID} .` |
-| 4 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Dockerfile --build-arg PREPARE_IMAGE=coa-prepare:${COMMIT_ID} --build-arg SERVE_IMAGE=coa-serve:${COMMIT_ID} --build-arg PIP_INDEX_URL=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID} .` |
-| 5 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Web.Dockerfile --build-arg PREPARE_IMAGE=coa-prepare:${COMMIT_ID} -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID} .` |
+| 3 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Serve.Dockerfile --build-arg RUNTIME_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/coa-backend-runtime:amd64-v1@sha256:fc82c5427013617f2c43a7241ccfc3e201e137fce58619ac9bb7f641213d7ac8 -t coa-serve:${COMMIT_ID} .` |
+| 4 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Dockerfile --build-arg INSTALL_STAGE=offline --build-arg PREPARE_IMAGE=coa-prepare:${COMMIT_ID} --build-arg SERVE_IMAGE=coa-serve:${COMMIT_ID} -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID} .` |
+| 5 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Web.Dockerfile --build-arg NGINX_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/nginx-unprivileged:1.28-alpine-amd64@sha256:209331cfcaec00da781f5b8a38e0d1c0abd00cb2b51e6ad385a30abbbdb04e15 --build-arg PREPARE_IMAGE=coa-prepare:${COMMIT_ID} -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID} .` |
 | 6 | push | `registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID}` |
 | 7 | push | `registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID}` |
 | 8 | logout | `registry-3rd.xhszjs.com` |
 
-第 2 行使用内网 v2 工具镜像中的缓存。第 3 行使用内网 Amazon Linux 镜像。第 3、4 行直接使用清华 PyPI 镜像地址，构建池需能访问该地址。RPM 仓库另行配置，见下方排障说明。前端基础镜像由 Web.Dockerfile 固定，内网需能拉取该镜像或使用对应镜像代理。手工配置直接使用仓库标签。若需自动冒烟、摘要清单及离线归档，使用仓库 CodeArts 流水线。
+第 2 行使用内网 v2 工具镜像，第 3 行使用预装 Python 3.12、Corretto 21 和第三方依赖的 Amazon Linux 运行时。第 3、4 行仅离线安装本次提交的应用包，执行 pip check 和导入验证。第 5 行使用内部 Nginx amd64 镜像。最终仍推送两个业务镜像。所有输入镜像需要提前存在于内网仓库。
 
+### 重建运行时基础镜像
+
+首次制作以及依赖或 OS 补丁更新时，在可访问 Amazon Linux RPM 和 Python 软件源的受控构建机执行。基础镜像不含 COA 应用包，只按 uv.lock 安装第三方依赖及构建后端。构建会升级 AL2023、校验 spaCy 哈希，并记录 uv.lock 的 SHA-256。日常第 3 行会校验该哈希，锁文件更新后须重新发布新版本运行时并更新 RUNTIME_IMAGE。发布依赖新版本时使用新标签或摘要，避免混用。
+
+```bash
+PUSH=1 bash deploy/enterprise-k8s/sdm-rdflib/build-runtime.sh
+```
+
+原生开发入口仍可使用在线构建。脚本流水线设置 RUNTIME_IMAGE 时改用 Serve.Dockerfile，并自动选择 INSTALL_STAGE=offline。NGINX_IMAGE 控制前端基础镜像，.cloudbuild/build.yml 已配置内网地址。K8s 最终业务镜像和进程拓扑保持现有方案。
 
 ### 重建 amd64-v2 工具镜像
 
@@ -119,20 +128,20 @@ v2 基于内网 amd64-v1。预置 Gradle Wrapper 发行包、Maven 依赖、Open
 bash deploy/enterprise-k8s/sdm-rdflib/build-tools.sh
 ```
 
-图形化任务只调整第 2 行 TOOLS_IMAGE。保持 Prepare.Dockerfile 的 Gradle 发行地址及 Maven 仓库与缓存准备阶段一致，Gradle 以地址标识缓存。此工具镜像仅用于前置构建。第 3、4 行的 RPM、Python 包源和第 5 行的 Nginx 基础镜像需独立提供。已部署环境无需拉取工具镜像。
+图形化任务只调整第 2 行 TOOLS_IMAGE。保持 Prepare.Dockerfile 的 Gradle 发行地址及 Maven 仓库与缓存准备阶段一致，Gradle 以地址标识缓存。此工具镜像仅用于前置构建。第 3、4 行使用内网运行时，第 5 行使用内网 Nginx。已部署环境无需拉取工具镜像。
 
 ### 构建池排障
 
-- 第 2 行通过 `COA_VENDOR_SPACY_MODEL=1` 使用仓库 `packages/context-manager/vendor/` 中的 spaCy 模型。脚本按 `uv.lock` 校验文件名和 SHA-256，缺失或不匹配即失败。仅在 uv sync 期间将 pyproject.toml 的模型依赖改为 file URI，并将 uv.lock 对应的来源及 wheel 记录改为本地路径和文件名，保留原哈希，同步结束后恢复原文件。uv sync --locked 在解析元数据时也使用仓库文件。其他依赖按锁文件同步，v2 默认启用 UV_OFFLINE，v1 仍需访问 PyPI 和 files.pythonhosted.org。第 2 行不覆盖 uv 默认索引，避免重新解析 GitHub 直链。第 3、4 行的清华镜像参数保持不变。
+- 第 2 行通过 `COA_VENDOR_SPACY_MODEL=1` 使用仓库 `packages/context-manager/vendor/` 中的 spaCy 模型。脚本按 `uv.lock` 校验文件名和 SHA-256，缺失或不匹配即失败。仅在 uv sync 期间将 pyproject.toml 的模型依赖改为 file URI，并将 uv.lock 对应的来源及 wheel 记录改为本地路径和文件名，保留原哈希，同步结束后恢复原文件。uv sync --locked 在解析元数据时也使用仓库文件。其他依赖按锁文件同步，v2 默认启用 UV_OFFLINE，v1 仍需访问 PyPI 和 files.pythonhosted.org。第 2 行不覆盖 uv 默认索引，避免重新解析 GitHub 直链。第 3、4 行无需传入公网索引参数。
 
 - 使用 v1 或重新准备缓存时，若在 `Building Smithy models` 后下载 Gradle 出现 `Connection reset`，先检查日志中的下载地址。Prepare.Dockerfile 默认使用华为云 Gradle 和 Maven 镜像，保留仓库锁定的 Gradle SHA-256。使用企业代理时，可在第 2 行的 `-t` 前追加 `--build-arg GRADLE_DISTRIBUTION_URL=https://<内网地址>/gradle-9.4.1-bin.zip --build-arg SMITHY_MAVEN_MIRROR=https://<内网地址>/repository/maven`。前者是完整 ZIP 地址，后者是包含 Gradle 插件、Smithy 依赖和 OpenAPI Generator 的 Maven 仓库根地址。
 
 - `COCT.1140009.400` 表示 CodeArts 在解析参数时找不到任务变量。使用 `${PIP_INDEX_URL}` 前，在任务参数中定义同名变量并填入实际可访问的 Python Simple 索引地址。仅在前置 Shell 中 export 变量无法保证后续 Docker 步骤可见。
 - 核对构建任务绑定的 CodeHub 分支。若 GitHub 与 CodeHub 分支同名但提交不同，先同步目标提交，再核对检出日志。旧任务遇到 uv 安装失败会跳过质量检查及生成步骤。图形化任务由第 2 行提供工具链。若找不到 coa-prepare，检查第 2 行日志、提交标签和 Docker 镜像存储是否共用。
 
-- 若 `coa-serve` 在 `pip install uv==0.13.4` 报 `from versions: none`，检查 Docker 构建网络能否访问 Python 包索引，以及镜像源是否已同步该版本的 Linux x86_64 wheel。第 3、4 行都传入 `--build-arg PIP_INDEX_URL=${PIP_INDEX_URL} --build-arg UV_DEFAULT_INDEX=${PIP_INDEX_URL}`，将任务变量指向已验证的内网 Simple 索引。使用无凭据的地址，避免把密钥写入构建参数。pip 安装 uv，uv 再从索引解析应用依赖。
+- 若重建运行时或在线开发构建在 `pip install uv==0.13.4` 报 `from versions: none`，检查 Docker 构建网络能否访问 Python 包索引，以及镜像源是否已同步该版本的 Linux x86_64 wheel。第 3、4 行都传入 `--build-arg PIP_INDEX_URL=${PIP_INDEX_URL} --build-arg UV_DEFAULT_INDEX=${PIP_INDEX_URL}`，将任务变量指向已验证的内网 Simple 索引。使用无凭据的地址，避免把密钥写入构建参数。pip 安装 uv，uv 再从索引解析应用依赖。
 - 若随后出现 `No such image: coa-serve`，先检查第 3 行是否成功生成基础镜像。核对 `git rev-parse HEAD`、`COMMIT_ID` 与预期发布提交，确认仓库包含 `deploy/enterprise-k8s/sdm-rdflib/unified_api.py`。
-- Amazon Linux 的 dnf 使用独立的 RPM 源。即使基础镜像来自内网，构建仍会访问 RPM 仓库。若 CDN 超时，在 CodeArts 任务中定义 `AL2023_RPM_BASEURL` 为企业 AL2023 x86_64 RPM 仓库的 HTTPS 根地址，目录下应有 `repodata/repomd.xml`，且包含 Python 3.12、Corretto 21 和依赖包。手工任务在第 3、4 行各加入 `--build-arg AL2023_RPM_BASEURL=${AL2023_RPM_BASEURL}`。脚本模式通过同名环境变量传递。未配置时使用原仓库。两种模式均校验 RPM 签名，仓库刷新失败时终止构建。
+- Amazon Linux 的 dnf 使用独立的 RPM 源。即使基础镜像来自内网，构建仍会访问 RPM 仓库。若 CDN 超时，在 CodeArts 任务中定义 `AL2023_RPM_BASEURL` 为企业 AL2023 x86_64 RPM 仓库的 HTTPS 根地址，目录下应有 `repodata/repomd.xml`，且包含 Python 3.12、Corretto 21 和依赖包。重建 Runtime.Dockerfile 时加入 `--build-arg AL2023_RPM_BASEURL=${AL2023_RPM_BASEURL}`。脚本模式通过同名环境变量传递。未配置时使用原仓库。两种模式均校验 RPM 签名，仓库刷新失败时终止构建。
 
 ### 4.1 工具与输入
 
