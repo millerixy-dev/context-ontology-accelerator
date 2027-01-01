@@ -98,7 +98,7 @@ flowchart LR
 | 行号 | 命令 | 参数 |
 |---|---|---|
 | 1 | login | `registry-3rd.xhszjs.com -u ${REGISTRY_USER} -p ${REGISTRY_PASSWORD}` |
-| 2 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Prepare.Dockerfile --build-arg TOOLS_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/coa-build-tools:amd64-v2 -t coa-prepare:${COMMIT_ID} .` |
+| 2 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Prepare.Dockerfile --target artifacts --build-arg COA_TEST_WORKERS=2 --build-arg TOOLS_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/coa-build-tools:amd64-v2 -t coa-prepare:${COMMIT_ID} .` |
 | 3 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Serve.Dockerfile --build-arg RUNTIME_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/coa-backend-runtime:amd64-v1@sha256:fc82c5427013617f2c43a7241ccfc3e201e137fce58619ac9bb7f641213d7ac8 -t coa-serve:${COMMIT_ID} .` |
 | 4 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Dockerfile --build-arg INSTALL_STAGE=offline --build-arg PREPARE_IMAGE=coa-prepare:${COMMIT_ID} --build-arg SERVE_IMAGE=coa-serve:${COMMIT_ID} -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID} .` |
 | 5 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Web.Dockerfile --build-arg NGINX_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/nginx-unprivileged:1.28-alpine-amd64@sha256:209331cfcaec00da781f5b8a38e0d1c0abd00cb2b51e6ad385a30abbbdb04e15 --build-arg PREPARE_IMAGE=coa-prepare:${COMMIT_ID} -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID} .` |
@@ -278,3 +278,14 @@ release/
 ## 9. 六容器版本验证
 
 流水线检查统一 API 的六个监听端口、两个 /ping、SIGTERM 退出与端口释放。隔离冒烟模拟存储自检。任务表隔离由源登记回归验证，实际存储与授权链路在目标环境验收。
+
+
+### 并行测试与分阶段缓存
+
+Prepare.Dockerfile 分为 prepare、quality、artifacts。prepare 生成合约、安装依赖并编译 Web；quality 执行完整质量检查；artifacts 只导出生成文件和质量检查成功标记。最终阶段依赖 quality，测试失败无法生成发行产物。
+
+第 2 行指定 --target artifacts 和 --build-arg COA_TEST_WORKERS=2，行数仍为 8。COA_TEST_WORKERS 支持 1 到 16，默认 2。common、ontology-engine 使用 pytest-xdist 的 loadscope 调度，MCP、context-manager 使用 loadfile，保持模块级服务夹具归属同一 worker，每组记录最慢的 30 项测试。其余专项回归及 Web lint/test 保留全部检查。并发参数变化只重跑质量阶段，复用此前 prepare 层。
+
+脚本模式仍运行 prepare-images.sh 完整检查。仅准备产物可设置 COA_PREPARE_ONLY=1，独立检查使用 quality-check.sh。发布必须依赖 quality 成功标记。缓存能否跨任务复用取决于 CodeArts 构建节点是否复用 Docker 镜像和 BuildKit 存储。应在节点或构建池配置中保留缓存，不能通过 Docker build 参数保证持久化。源码变化后会重新运行对应阶段。
+
+本次验证还修复了 Web 门禁中的未使用导入和测试格式问题，并将两个新增的 Playwright 验收目录从 Vitest 收集范围中分离。浏览器验收仍由原有 Playwright 配置执行；单测与覆盖率阈值保持完整。三阶段目标可用 docker build --call targets 检查。实际提速需要对比同一 CodeArts 节点及相同缓存条件，本机耗时不作为企业构建池性能承诺。

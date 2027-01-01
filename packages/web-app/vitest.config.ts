@@ -74,6 +74,9 @@ export default defineConfig({
       // config (tests/vs-ontology-01/playwright.config.ts); they call
       // `test.describe` from @playwright/test and throw under Vitest.
       "tests/vs-ontology-01/**",
+      // These acceptance suites also use their own Playwright runners.
+      "tests/vs-native-namespace-identity/**",
+      "tests/vs-native-jdbc-source/**",
       // A node:test smoke script that runs against the live local preview
       // (see README: `node --test preview-local.test.mjs`); Node built-ins
       // cannot be bundled for the happy-dom client environment.

@@ -17,7 +17,6 @@ import {
   fireEvent,
   waitFor,
   cleanup,
-  within,
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";

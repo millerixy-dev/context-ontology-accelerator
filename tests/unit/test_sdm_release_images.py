@@ -142,9 +142,9 @@ def test_release_render_changes_only_application_images():
 
 def test_codearts_prepare_exports_inputs_for_both_release_images():
     prepare = (ROUTE / "Prepare.Dockerfile").read_text()
-    assert "RUN bash deploy/enterprise-k8s/sdm-rdflib/prepare-images.sh" in prepare
+    assert "COA_PREPARE_ONLY=1 bash deploy/enterprise-k8s/sdm-rdflib/prepare-images.sh" in prepare
     assert "rm -f packages/web-app/dist/runtime-config.json" in prepare
-    exported = prepare.split("FROM scratch\n")[1]
+    exported = prepare.split("FROM scratch AS artifacts\n")[1]
     for filename, paths in {
         "Dockerfile": (
             "smithy-generated/control-plane-python-server/",
@@ -267,3 +267,44 @@ def test_internal_runtime_selects_offline_builds(build_sandbox):
     assert "INSTALL_STAGE=offline" in builds[1]
     assert all("none" in call for call in builds[:2])
     assert "NGINX_IMAGE=internal/nginx:v1" in builds[2]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_quality_gate_runs_full_suites_and_stops_on_failure(tmp_path, fail):
+    route = tmp_path / "deploy/enterprise-k8s/sdm-rdflib"
+    route.mkdir(parents=True)
+    shutil.copyfile(ROUTE / "quality-check.sh", route / "quality-check.sh")
+    binary = tmp_path / ".venv/bin"
+    binary.mkdir(parents=True)
+    log = tmp_path / "calls"
+    stub = (
+        f"#!{sys.executable}\nimport os, sys\n"
+        "with open(os.environ['CALLS'], 'a') as out: out.write(' '.join(sys.argv[1:])+'\\n')\n"
+        "sys.exit(1 if os.environ.get('FAIL') == '1' and 'libs/common/tests/unit' in sys.argv else 0)\n"
+    )
+    for name in ("ruff", "python", "pnpm"):
+        path = binary / name
+        path.write_text(stub)
+        path.chmod(0o755)
+    result = subprocess.run(
+        ["bash", route / "quality-check.sh"],
+        env={
+            **os.environ,
+            "PATH": f"{binary}:{os.environ['PATH']}",
+            "CALLS": str(log),
+            "COA_TEST_WORKERS": "2",
+            "FAIL": str(int(fail)),
+        },
+    )
+    calls = log.read_text().splitlines()
+    assert result.returncode == int(fail)
+    assert "-n 2 --dist loadscope --durations=30" in calls[2]
+    if fail:
+        assert len(calls) == 3
+    else:
+        for suite in ("libs/common", "packages/ontology-engine", "packages/mcp-server", "packages/context-manager"):
+            assert any(f"{suite}/tests/unit" in call for call in calls)
+        assert any("test_vs_sdm_13_execution_routing.py" in call for call in calls)
+        assert any("coa-web-app test" in call for call in calls)
+    dockerfile = (ROUTE / "Prepare.Dockerfile").read_text()
+    assert "COPY --from=quality /quality/passed /quality/passed" in dockerfile

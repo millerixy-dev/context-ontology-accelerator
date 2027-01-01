@@ -65,29 +65,6 @@ do
   [[ -s "$input" ]] || { echo "Missing or empty Docker input: $input" >&2; exit 1; }
 done
 
-# Docker contexts omit .git, so explicitly mirror the generated-code exclusion.
-ruff_config='extend-exclude = ["workshop", "smithy-generated"]'
-.venv/bin/ruff format --check --config "$ruff_config" .
-.venv/bin/ruff check --config "$ruff_config" .
-for suite in libs/common packages/ontology-engine packages/mcp-server packages/context-manager; do
-  .venv/bin/python -m pytest "$suite/tests/unit" -q
-done
-
-pnpm --filter coa-web-app lint
-pnpm --filter coa-web-app test
-.venv/bin/python -m pytest -q \
-  tests/unit/test_enterprise_k8s_layout.py \
-  tests/unit/test_sdm_release_images.py
-.venv/bin/python -m pytest -q \
-  tests/unit/test_vs_onto_engine_local_data_catalog.py \
-  tests/unit/test_vs_onto_engine_local_inducible_wiring.py \
-  tests/unit/test_vs_ontology_012_sdm_dispatch.py \
-  tests/unit/test_vs_sdm_01_registration_flow.py \
-  tests/unit/test_vs_sdm_02_discovery_flow.py \
-  tests/unit/test_vs_sdm_02_worker_entry.py
-.venv/bin/python -m pytest -q \
-  packages/ontology-engine/tests/unit/test_versions_backend.py \
-  tests/unit/test_vs_ontology_012_reader_active.py \
-  tests/unit/test_vs_ontology_012_ttl_release_builder.py \
-  tests/unit/test_vs_sdm_05_route_matrix.py \
-  tests/unit/test_vs_sdm_13_execution_routing.py
+if [[ "${COA_PREPARE_ONLY:-0}" != 1 ]]; then
+  bash deploy/enterprise-k8s/sdm-rdflib/quality-check.sh
+fi

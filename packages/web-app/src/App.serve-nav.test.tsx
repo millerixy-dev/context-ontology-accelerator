@@ -116,10 +116,13 @@ function expectCrumbTrail(crumbs: HTMLElement, ...trail: string[]) {
 
 /** The shell chrome the MCP Server page must show wherever it opened from. */
 function expectMcpChrome({ layout, sideNav }: ReturnType<typeof renderAt>) {
-  expect(sideNav.findActiveLink()!.getElement().textContent).toBe(
+  expect(sideNav.findActiveLink()!.getElement().textContent).toBe("MCP Server");
+  expectCrumbTrail(
+    layout.findBreadcrumbs()!.getElement(),
+    "COA",
+    "Serve",
     "MCP Server",
   );
-  expectCrumbTrail(layout.findBreadcrumbs()!.getElement(), "COA", "Serve", "MCP Server");
   expect(
     screen.getByRole("heading", { name: "MCP Server", level: 1 }),
   ).toBeInTheDocument();
@@ -169,9 +172,7 @@ describe("the Serve entries in the default console", () => {
 
   it("opens Playground from the sidebar", async () => {
     const chrome = renderAt("/", DEFAULT_CLOUD);
-    fireEvent.click(
-      chrome.sideNav.findLinkByHref("/playground")!.getElement(),
-    );
+    fireEvent.click(chrome.sideNav.findLinkByHref("/playground")!.getElement());
     expect(await screen.findByText("PLAYGROUND PAGE")).toBeInTheDocument();
     expect(chrome.sideNav.findActiveLink()!.getElement().textContent).toBe(
       "Playground",
