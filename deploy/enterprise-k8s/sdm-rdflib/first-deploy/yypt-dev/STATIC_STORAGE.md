@@ -191,3 +191,40 @@ CodeArts 的 `COA yypt-dev 首次部署` 步骤已保存新版完整命令：默
 ## 验证记录
 
 本次 35 项相关回归通过，覆盖静态/动态入口、六组预绑定、计划漂移/Pending/错绑拒绝及修改应用资源前停止。固定内网 CD 镜像在禁网条件下完成五份清单渲染。Linux 隔离容器验证目录 1000:1000/2770 的创建、重复执行保留、UID 1000 的写入/fsync/rename，以及已有错误权限拒绝；锁探针在同机独立进程验证持锁/争用/释放。当前 ExtendDB 固定镜像的 SQLite WAL 已实测。以上不代表目标 NAS 上的跨节点探测、服务端 sync、故障持久性、真实节点目录或集群 apply 已完成。
+
+## Rancher 现有账号核对与运维交接
+
+在目标集群 `03-3rd-dev2`（`c-j8hlp`）、项目 `szcx-1-语义平台` 中，当前浏览器登录账号可以读取 PV 列表和已有 yuyi 的存储配置。PV 列表显示 31 个卷，StorageClass 为 0，未显示 PV 创建入口。内置 kubectl 已成功连接，执行以下实际权限检查返回 `no`。
+
+```bash
+kubectl auth can-i create persistentvolumes
+```
+
+因此，六个 PV 的创建需要集群管理员执行。当前账号的 PVC、ConfigMap、Secret、Deployment、StatefulSet 和 Job 写权限尚未逐项验证。权限清单查询曾输出结果，但后续终端输入和页面加载异常，切换 PVC 页面及刷新后出现空白，未获得完整核对结果。不能由可查看资源或可打开终端推断写权限，也不能由浏览器登录账号推断 CD rancherToken 的权限。此次未创建或修改任何集群业务资源、PV/PVC、NAS 目录或节点目录。
+
+恢复控制台后，分别以浏览器账号和 CD 实际身份执行以下只读检查。`can-i` 的允许结果表示 RBAC 许可，创建时仍受准入策略和配额约束。
+
+```bash
+kubectl auth can-i list nodes
+kubectl auth can-i create persistentvolumeclaims --namespace yypt-dev
+kubectl auth can-i patch persistentvolumeclaims --namespace yypt-dev
+kubectl auth can-i create configmaps --namespace yypt-dev
+kubectl auth can-i create secrets --namespace yypt-dev
+kubectl auth can-i create deployments.apps --namespace yypt-dev
+kubectl auth can-i create statefulsets.apps --namespace yypt-dev
+kubectl auth can-i create jobs.batch --namespace yypt-dev
+kubectl auth can-i create services --namespace yypt-dev
+kubectl auth can-i create pods/exec --namespace yypt-dev
+```
+
+运维配合事项按以下顺序完成，可以直接使用本文第 2–6 节的目录、权限、脚本和清单。
+
+| 配合方 | 需要完成的工作 | 交付结果 |
+|---|---|---|
+| K8s/服务器运维 | 选择 Linux amd64 worker，核对 hostname 标签，提供至少 60Gi 可用 ext4/xfs 持久盘并留增长空间，准备三个数据库目录 | 实际节点标签值、文件系统/容量和目录权限检查结果 |
+| NAS 运维 | 在 192.168.100.166 为三个应用卷准备专用目录，配置 UID/GID、配额、worker 访问和可靠同步写入 | 三个导出可见路径、导出参数及配额结果 |
+| K8s 与 NAS 运维 | 在两台 worker 执行 NFS I/O、跨节点锁、读后可见性和受控恢复检查 | 实际协议/挂载参数和验收记录 |
+| 集群管理员 | 按实际节点与目录渲染并创建六个专用 PV | PV source、nodeAffinity、claimRef 和 Retain 核对结果 |
+| 有 yypt-dev PVC 权限的账号 | 创建六个配套 PVC，检查 Bound 和计划摘要 | 六组绑定结果，可由当前账号在写权限确认后执行 |
+
+创建工作负载不能代替为 NAS 和数据库节点准备持久盘。NAS 管理及节点操作系统权限本次未获得验证，须由具有相应权限的运维执行。无需为了首装给应用账号授予集群管理员权限，管理员完成 PV 后可继续使用命名空间内的部署权限。
