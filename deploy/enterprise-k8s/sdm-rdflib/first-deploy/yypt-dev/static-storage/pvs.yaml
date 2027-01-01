@@ -1,0 +1,159 @@
+# Render through ../render.py --storage-mode static; never apply these placeholders.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: coa-yypt-dev-ttl-releases
+  labels:
+    coa.semanticfabric.io/storage-role: ttl-releases
+spec:
+  capacity:
+    storage: 10Gi
+  volumeMode: Filesystem
+  accessModes:
+  - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ''
+  claimRef:
+    namespace: yypt-dev
+    name: coa-sdm-ttl-releases
+  mountOptions:
+  - hard
+  - proto=tcp
+  nfs:
+    server: REPLACE_NFS_SERVER
+    path: REPLACE_NFS_ROOT/ttl-releases
+    readOnly: false
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: coa-yypt-dev-ttl-revisions
+  labels:
+    coa.semanticfabric.io/storage-role: ttl-revisions
+spec:
+  capacity:
+    storage: 20Gi
+  volumeMode: Filesystem
+  accessModes:
+  - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ''
+  claimRef:
+    namespace: yypt-dev
+    name: coa-sdm-ttl-revisions
+  mountOptions:
+  - hard
+  - proto=tcp
+  nfs:
+    server: REPLACE_NFS_SERVER
+    path: REPLACE_NFS_ROOT/ttl-revisions
+    readOnly: false
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: coa-yypt-dev-sdm-state
+  labels:
+    coa.semanticfabric.io/storage-role: sdm-state
+spec:
+  capacity:
+    storage: 5Gi
+  volumeMode: Filesystem
+  accessModes:
+  - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ''
+  claimRef:
+    namespace: yypt-dev
+    name: coa-sdm-ttl-state
+  mountOptions:
+  - hard
+  - proto=tcp
+  nfs:
+    server: REPLACE_NFS_SERVER
+    path: REPLACE_NFS_ROOT/sdm-state
+    readOnly: false
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: coa-yypt-dev-extenddb
+  labels:
+    coa.semanticfabric.io/storage-role: extenddb
+spec:
+  capacity:
+    storage: 5Gi
+  volumeMode: Filesystem
+  accessModes:
+  - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ''
+  claimRef:
+    namespace: yypt-dev
+    name: data-coa-extenddb-0
+  local:
+    path: REPLACE_LOCAL_ROOT/extenddb
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - REPLACE_LINUX_AMD64_NODE
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: coa-yypt-dev-seaweedfs
+  labels:
+    coa.semanticfabric.io/storage-role: seaweedfs
+spec:
+  capacity:
+    storage: 50Gi
+  volumeMode: Filesystem
+  accessModes:
+  - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ''
+  claimRef:
+    namespace: yypt-dev
+    name: data-coa-seaweedfs-0
+  local:
+    path: REPLACE_LOCAL_ROOT/seaweedfs
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - REPLACE_LINUX_AMD64_NODE
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: coa-yypt-dev-postgres
+  labels:
+    coa.semanticfabric.io/storage-role: postgres
+spec:
+  capacity:
+    storage: 5Gi
+  volumeMode: Filesystem
+  accessModes:
+  - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ''
+  claimRef:
+    namespace: yypt-dev
+    name: data-coa-postgres-0
+  local:
+    path: REPLACE_LOCAL_ROOT/postgres
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - REPLACE_LINUX_AMD64_NODE

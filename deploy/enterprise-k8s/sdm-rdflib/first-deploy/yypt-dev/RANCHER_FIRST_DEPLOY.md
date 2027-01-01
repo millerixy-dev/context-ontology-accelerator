@@ -2,7 +2,7 @@
 
 本文件按操作顺序整理 SDM + RDFLib、linux/amd64 的首次部署。已有的 8 行 Docker 构建与推送步骤保持原顺序，在它们成功后增加一个「使用自定义构建环境」步骤，执行本文件的首装入口。首装会创建资源，不能使用仅更新已有 Deployment 镜像的 deploy-rancher.sh 代替。
 
-配置和脚本已提供；工具镜像已推送到内网并完成离线工具及清单渲染验证，尚未在目标 yypt-dev 集群执行。实际部署仍需现场提供 StorageClass、Rancher 权限、仓库认证及 SDM/模型配置。
+配置和脚本已提供；工具镜像已推送到内网并完成离线工具及清单渲染验证，尚未在目标 yypt-dev 集群执行。实际部署仍需现场完成 [六个专用静态 PV/PVC](STATIC_STORAGE.md)、Rancher 权限、仓库认证及 SDM/模型配置。动态存储入口仍保留。
 
 ## 1. 配置 CD 步骤
 
@@ -29,7 +29,7 @@ CodeArts 当前页面拒绝 `tag@sha256` 镜像名，报 DEV.CB.032042。页面�
 
 流水线已保存 COA 首装步骤的工具镜像、配置包还原及首装命令，并新增 rancherContext、COA_CONFIG_DIR、COA_OUTPUT_DIR、COA_CONFIG_PARTS 和 STORAGE_CLASS。rancherToken、REGISTRY_PASSWORD 已设为私密参数，原值保持。私有配置尚未补齐时 COA_CONFIG_PARTS=0，首装步骤保持禁用；未启动构建或部署。
 
-目标集群 c-j8hlp 当前登录身份可见的 StorageClasses 列表为空，已有 PV 以 NFS 为主。当前 render.py/install.sh 要求真实存在的 StorageClass，不能填一个任意名称后期待 PVC 自动绑定。需由集群管理员提供适配 SQLite 的存储类别，或另行实现 6 个专用静态 PV/PVC 的绑定配置；不要复用其他业务的 PVC，也不要将已有 NFS 未经验证当作 SQLite 存储。本次未创建 StorageClass、PV 或其他集群资源。
+目标集群 c-j8hlp 当前登录身份可见的 StorageClasses 列表为空，已有 PV 以 NFS 为主。当前 render.py/install.sh 要求真实存在的 StorageClass，不能填一个任意名称后期待 PVC 自动绑定。当前已实现 [3 个 NFS 应用卷 + 3 个节点本地数据库卷的静态绑定](STATIC_STORAGE.md)，由管理员预建六个专用 PV/PVC，静态 CD 不再查询 StorageClass；不要复用其他业务的 PVC，也不要将已有 NFS 未经验证当作 SQLite 存储。本次未创建 StorageClass、PV 或其他集群资源。
 
 若使用私密参数传递配置包，COA_CONFIG_PARTS 为数量，COA_CONFIG_001 起的每个分片均开启私密。包格式为 gzip 压缩的 JSON 字典（相对文件路径 → 文件字节的 Base64），整体再 Base64 编码并按每 1000 字符分片；完整配置在命令中还原到 /tmp/coa-yypt-dev-config，再调用 rancher-first-deploy.sh。本机目录路径不会自动上传为包；需先完成管理员、SDM、模型服务和仓库认证配置。0 仅表示未就绪，不能作为可部署配置。
 
@@ -46,7 +46,9 @@ CodeArts 当前页面拒绝 `tag@sha256` 镜像名，报 DEV.CB.032042。页面�
 | rancherContext | c-j8hlp:p-jrkdz | 来自现有项目示例；执行前核对为 yypt-dev 所属项目，若不同填现场值 |
 | rancherNamespace | yypt-dev | 固定；本入口拒绝其他命名空间 |
 | rancherToken | 现场受限 Rancher token | **机密变量**，不写入脚本或日志 |
-| STORAGE_CLASS | 现场已存在且适配本方案的 StorageClass 名称 | 必填，无可猜测默认值 |
+| COA_STORAGE_MODE | static | 本次命令默认 static，底层脚本仍保留 dynamic 入口 |
+| COA_STATIC_STORAGE_CONFIG | /tmp/coa-yypt-dev-config/storage-static.json | 必须包含在私有配置包中 |
+| STORAGE_CLASS | 静态模式留空；仅 dynamic 分支填写真实类别 | 静态模式不要求此参数 |
 | COA_CONFIG_DIR | /tmp/coa-yypt-dev-config | 私有配置还原到此步骤容器中的绝对路径 |
 | COA_CONFIG_PARTS | 未准备时为 0；准备完成后填实际分片数量 | 普通参数，0 会拒绝部署 |
 | COA_CONFIG_001 起的各分片 | 配置包生成后的实际内容 | 每个都设为私密参数 |
@@ -90,6 +92,7 @@ chmod 700 "$COA_CONFIG_DIR/sql-secrets" "$COA_CONFIG_DIR/scan-secrets"
 | oidc.json、trust.json、runtime-config.json | 生成后核对 realm=coa、回环 issuer/JWKS、Web /local-api，不直接改成企业 Ingress 域名 |
 | dockerconfigjson | 有 registry-3rd.xhszjs.com pull 权限的 Docker config.json 内容；凭据必须能在 K8s 节点使用，不能只留下运维机 credsStore 引用 |
 | registry.json | 按 [连接器 README 的注册表契约](../../../../shared/sdm-connector/README.md#注册表文件) 准备真实受信 SDM 注册表，仅保存凭据引用 |
+| storage-static.json | 按 [静态存储示例](static-storage/storage.example.json) 填实际数据库 hostname；管理员用相同计划创建六组 PV/PVC |
 | sql-serve.json | 按 deploy/shared/sdm-connector/sql-serve.example.json 准备；registryPath=/etc/coa/sql/registry.json，state 路径在 /var/lib/coa/sdm；填写现场 SDM 模型及源配置 |
 | llm.toml | 按 deploy/shared/sdm-connector/llm.example.toml 填真实内网模型与密钥文件引用，不把密钥直接放 ConfigMap |
 | sql-secrets/sdm-api-keys.json | 按 deploy/shared/sdm-connector/api-keys.example.json 填真实 SQL 执行凭据；同目录放 llm.toml 引用的模型密钥/CA |
@@ -157,8 +160,12 @@ PY
 /bin/bash -eu -o pipefail <<'COA_CD'
 set +x
 umask 077
+export COA_STORAGE_MODE="${COA_STORAGE_MODE:-static}"
+export COA_STATIC_STORAGE_CONFIG="${COA_STATIC_STORAGE_CONFIG:-$COA_CONFIG_DIR/storage-static.json}"
 : "${WORKSPACE:?Missing code workspace}"
-: "${STORAGE_CLASS:?Set the target StorageClass}"
+if [ "${COA_STORAGE_MODE:-dynamic}" = dynamic ]; then
+  : "${STORAGE_CLASS:?Set the target StorageClass}"
+fi
 : "${COA_CONFIG_DIR:?Missing private configuration directory}"
 : "${COA_CONFIG_PARTS:?Inject the private configuration fragments}"
 cd "$WORKSPACE"
@@ -199,7 +206,7 @@ COA_CD
 
 1. 登录 Rancher，选择 rancherContext。
 2. 从该集群导出临时 kubeconfig，交给镜像内的独立 kubectl 使用，确保 Kustomize、dry-run 和 apply 都使用同一目标集群；结束时删除临时 kubeconfig。
-3. 检查 yypt-dev 已存在、STORAGE_CLASS 有效；用同一 COMMIT_ID 渲染 infra.yaml、bootstrap.yaml、apps.yaml，拒绝非内网镜像。
+3. 检查 yypt-dev 已存在；静态分支核对管理员预建的六个 PVC 全部 Bound 且绑定与计划一致，动态分支才查询 StorageClass。用同一 COMMIT_ID 渲染清单，拒绝非内网镜像。
 4. 从私有配置创建 7 个固定名称应用 ConfigMap 和 10 个 Secret。其他自动生成 ConfigMap 随清单应用，名称带内容哈希。
 5. 对 infra.yaml 执行服务端 dry-run，再启动 ExtendDB、SeaweedFS、PostgreSQL 三套 StatefulSet 及 Keycloak，逐一等待就绪。
 6. 对 bootstrap.yaml 执行服务端 dry-run 并启动 coa-infra-bootstrap，等待成功。初始化表、索引、TTL、对象桶、realm、两个客户端、初始管理员和主体绑定。
@@ -250,7 +257,7 @@ kubectl -n yypt-dev logs job/coa-infra-bootstrap --tail=100
 kubectl -n yypt-dev get events --sort-by=.metadata.creationTimestamp
 ```
 
-确认 namespace 的 field.cattle.io/projectId 与目标项目一致。PVC Pending 时看 CSI 事件；WaitForFirstConsumer 需等待 Pod 调度。镜像拉取失败时检查内网网络、摘要与 coa-registry，不切换公网镜像。
+确认 namespace 的 field.cattle.io/projectId 与目标项目一致。静态 PVC Pending 时核对专用 PV 的 claimRef、volumeName、空 class、容量与状态；动态分支的 WaitForFirstConsumer 才需等待 Pod 调度。镜像拉取失败时检查内网网络、摘要与 coa-registry，不切换公网镜像。
 
 在运维机上分别开三个终端执行端口转发，每个终端须已有有效目标 kubeconfig；这些命令持续运行，不放入有完成条件的 CD 步骤。
 

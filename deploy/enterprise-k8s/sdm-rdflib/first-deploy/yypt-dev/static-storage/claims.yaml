@@ -1,0 +1,90 @@
+# Pre-create all six claims before installing StatefulSets or applications.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: coa-sdm-ttl-releases
+  namespace: yypt-dev
+spec:
+  accessModes:
+  - ReadWriteOnce
+  volumeMode: Filesystem
+  storageClassName: ''
+  volumeName: coa-yypt-dev-ttl-releases
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: coa-sdm-ttl-revisions
+  namespace: yypt-dev
+spec:
+  accessModes:
+  - ReadWriteOnce
+  volumeMode: Filesystem
+  storageClassName: ''
+  volumeName: coa-yypt-dev-ttl-revisions
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: coa-sdm-ttl-state
+  namespace: yypt-dev
+spec:
+  accessModes:
+  - ReadWriteOnce
+  volumeMode: Filesystem
+  storageClassName: ''
+  volumeName: coa-yypt-dev-sdm-state
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-coa-extenddb-0
+  namespace: yypt-dev
+spec:
+  accessModes:
+  - ReadWriteOnce
+  volumeMode: Filesystem
+  storageClassName: ''
+  volumeName: coa-yypt-dev-extenddb
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-coa-seaweedfs-0
+  namespace: yypt-dev
+spec:
+  accessModes:
+  - ReadWriteOnce
+  volumeMode: Filesystem
+  storageClassName: ''
+  volumeName: coa-yypt-dev-seaweedfs
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-coa-postgres-0
+  namespace: yypt-dev
+spec:
+  accessModes:
+  - ReadWriteOnce
+  volumeMode: Filesystem
+  storageClassName: ''
+  volumeName: coa-yypt-dev-postgres
+  resources:
+    requests:
+      storage: 5Gi

@@ -35,7 +35,8 @@ INPUTS = [
 
 
 @pytest.mark.parametrize("failure", ["", "namespace", "tag", "config", "kubeconfig", "install"])
-def test_first_install_exports_target_kubeconfig_and_removes_it(tmp_path, failure):
+@pytest.mark.parametrize("storage_mode", ["dynamic", "static"])
+def test_first_install_exports_target_kubeconfig_and_removes_it(tmp_path, failure, storage_mode):
     workspace = tmp_path / "checkout"
     assembly = workspace / DIRECTORY
     assembly.mkdir(parents=True)
@@ -49,6 +50,8 @@ def test_first_install_exports_target_kubeconfig_and_removes_it(tmp_path, failur
         path.write_text("fixture")
     if failure == "config":
         private.joinpath("infra.env").unlink()
+    if storage_mode == "static":
+        private.joinpath("storage-static.json").write_text('{"version":1}')
     binary = tmp_path / "bin"
     binary.mkdir()
     log = tmp_path / "calls.jsonl"
@@ -80,7 +83,9 @@ def test_first_install_exports_target_kubeconfig_and_removes_it(tmp_path, failur
             "WORKSPACE": str(workspace),
             "rancherToken": "fixture-token",
             "COMMIT_ID": "short" if failure == "tag" else "b" * 40,
-            "STORAGE_CLASS": "fixture-csi",
+            "STORAGE_CLASS": "fixture-csi" if storage_mode == "dynamic" else "",
+            "COA_STORAGE_MODE": storage_mode,
+            "COA_STATIC_STORAGE_CONFIG": str(private / "storage-static.json"),
             "COA_CONFIG_DIR": str(private),
             "COA_OUTPUT_DIR": str(output),
             "RANCHER_BIN": str(rancher),

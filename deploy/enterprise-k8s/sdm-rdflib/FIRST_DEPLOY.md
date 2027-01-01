@@ -1,5 +1,7 @@
 # yypt-dev 首次部署
 
+当前采用 [六个专用静态 PV 方案](first-deploy/yypt-dev/STATIC_STORAGE.md)：三个应用卷使用已核对 NFS 的专用子目录，三个数据库卷使用带 nodeAffinity 的节点本地盘；不要求 StorageClass。先由管理员准备目录并预绑定六个 PVC，再运行 CD。
+
 CodeArts 参数表、CD 工具镜像与可直接粘贴的完整命令见 [Rancher 首次部署配置](first-deploy/yypt-dev/RANCHER_FIRST_DEPLOY.md)。
 
 完整内网基础设施首装请从 [基础设施与初始化入口](first-deploy/yypt-dev/INFRASTRUCTURE.md) 执行，包含 ExtendDB、SeaweedFS、Keycloak、PostgreSQL 和 socat 的内网镜像、配置生成、表/桶/身份初始化。下文资源清单及业务验收供核对。
@@ -10,7 +12,7 @@ CodeArts 参数表、CD 工具镜像与可直接粘贴的完整命令见 [Ranche
 
 命名空间为 yypt-dev。Deployment coa-sdm-ttl 采用单副本 Recreate，包含六个后端容器 api、sdm-worker、review-worker、engine、mcp、sql，以及 auth-db、oidc 两个 socat 转发容器。Deployment coa-sdm-web 包含一个 web 容器。Service coa-sdm-api 的端口为 8337，coa-sdm-web 的端口为 8080。yypt-dev 另有单副本 Deployment/Service coa-sdm-sqs，使用同一后端镜像运行项目内置队列，不增加镜像类型。共三个 Deployment、十个常驻容器。三个应用 RWO PVC 由同一个后端 Pod 使用。infra/ 另提供三套 StatefulSet 数据 PVC。升级会中断后端服务，当前方案不承诺高可用。
 
-集群需要 Linux amd64 节点、可用 StorageClass、允许非 root UID/GID 1000 写入卷的 CSI，以及访问镜像仓库的网络。Web 使用 UID 101。选择存储类别时确认快照、扩容和回收策略，容量 10/20/5 Gi 是本次参考值，按实际数据调整。WaitForFirstConsumer 存储在 Pod 调度前保持 Pending 属于正常情况。
+集群需要 Linux amd64 节点、按静态方案准备好的六个专用 PV/PVC，以及访问镜像仓库的网络。静态方案显式 storageClassName=""；选择保留的动态模式时才需要真实 StorageClass/CSI。应用目录须允许 UID/GID 1000 写入，数据库目录按各自 UID/GID 准备。Web 使用 UID 101。选择存储类别时确认快照、扩容和回收策略，容量 10/20/5 Gi 是本次参考值，按实际数据调整。动态 WaitForFirstConsumer 存储在 Pod 调度前保持 Pending 属于正常情况；本次静态 PV 已显式预绑定，不使用该等待模式，CD 要求六个 PVC 事先 Bound。
 
 下列依赖需在部署前核对。ExtendDB、SeaweedFS、Keycloak 和 PostgreSQL 已提供 infra/ 清单，按上述入口先安装；SDM 与模型服务仍由现场提供。
 
@@ -72,21 +74,26 @@ SDM 密钥文件格式参考 deploy/shared/sdm-connector/api-keys.example.json�
 | coa-sdm-ttl-releases | 10Gi | /var/lib/coa/ttl-releases，Engine 写，MCP/SQL 读 |
 | coa-sdm-ttl-revisions | 20Gi | /var/lib/coa/output，Engine 读写 |
 | coa-sdm-ttl-state | 5Gi | /var/lib/coa/sdm，扫描 worker 写，SQL 读 |
+| data-coa-extenddb-0 | 5Gi | /var/lib/extenddb，UID/GID 65532，SQLite WAL 使用节点本地盘 |
+| data-coa-seaweedfs-0 | 50Gi | /data，UID/GID 1000，当前 LevelDB2 filer 同卷持久化于节点本地盘 |
+| data-coa-postgres-0 | 5Gi | /var/lib/postgresql/data，UID/GID 999，Keycloak 数据库使用节点本地盘 |
 
 版本/绑定/就绪/主体及凭据范围/真实对账放行证据写入 state 卷。不要创建虚假的 ACTIVE、bindings 或放行证据来使探针通过。versions.json 可以由首次扫描创建；SQL 配置必须预先指定实际的 namespaceId、sourceId、modelCode。因此首次登记源后，可能需要更新 sql-serve.json 的 sourceId 并重建 Pod。
 
 ## 首次创建顺序
 
+先执行 [静态存储管理员步骤](first-deploy/yypt-dev/STATIC_STORAGE.md#6-管理员预建存储cd-只验收绑定)，准备六个专用目录及 PV/PVC。完整 PV 名、对应目录、权限与容量见该文档；不直接 apply 含占位符的静态模板。
+
 使用 [内网基础设施安装手册](first-deploy/yypt-dev/INFRASTRUCTURE.md) 中的配置生成、Rancher 临时 kubeconfig、render.py 和 install.sh 完整命令。不要直接先运行只更新镜像的 CD 脚本。
 
 1. 生成私有开发配置，补齐实际 SDM、模型配置和仓库拉取认证。
-2. 渲染 infra.yaml、bootstrap.yaml、apps.yaml，指定成功构建的业务镜像提交号和 StorageClass。
+2. 以 --storage-mode static 和 storage-static.json 渲染五份清单，指定成功推送的业务镜像提交号。管理员先创建 storage-pvs.yaml、storage-claims.yaml 中的六个 PV/PVC，确认 Bound。
 3. 创建 ConfigMap/Secret，启动 ExtendDB、SeaweedFS、PostgreSQL、Keycloak。
 4. 运行 coa-infra-bootstrap 创建表、索引、TTL、桶、realm、客户端和管理员绑定。
 5. 初始化成功后应用 apps.yaml，等待 SQS/Web，检查 API 和 worker。
 6. 完成首次源登记与扫描，再等待整个后端就绪。
 
-原 scan-tables Job 仍保留作为仅两张 SDM 表的专项工具；首次完整安装已由 coa-infra-bootstrap 覆盖，不需要重复执行这两个 Job。依赖服务使用单副本持久化，不承诺高可用。存储权限需适配各 StatefulSet 指定的 UID/fsGroup，失败时修正 CSI/卷权限，不修改应用 Pod 为 root。
+原 scan-tables Job 仍保留作为仅两张 SDM 表的专项工具；首次完整安装已由 coa-infra-bootstrap 覆盖，不需要重复执行这两个 Job。依赖服务使用单副本持久化，不承诺高可用。存储权限需适配各 StatefulSet 指定的 UID/fsGroup，失败时修正节点/NAS 权限；动态分支才检查 CSI。不修改应用 Pod 为 root。
 
 安装脚本默认使用 kubectl。先按上述入口导出目标集群 kubeconfig；下文的 k 命令可定义为 k() { kubectl "$@"; }。
 

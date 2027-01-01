@@ -1,4 +1,4 @@
-# Capacity is an initial estimate. Select a real StorageClass before applying.
+# Capacity is an initial estimate. render.py selects dynamic or dedicated static storage.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

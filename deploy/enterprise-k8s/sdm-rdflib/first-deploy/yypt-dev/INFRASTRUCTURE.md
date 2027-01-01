@@ -2,7 +2,7 @@
 
 CodeArts 使用者先按 [Rancher 首次部署配置](RANCHER_FIRST_DEPLOY.md) 配置工具镜像、机密变量和安全文件注入，再执行首装入口。下文保留分步运维指令。
 
-现场核对：目标集群为 Kubernetes v1.20.15，当前可见 StorageClasses 列表为空；首装仍需准备可用存储。CD 使用 amd64-v2-k8s120 工具镜像，版本及流水线已保存状态见上述配置文档。
+现场核对：目标集群为 Kubernetes v1.20.15，当前可见 StorageClasses 列表为空。当前采用 [六个专用静态 PV](STATIC_STORAGE.md)，不要求 StorageClass；需由管理员准备目录、创建并预绑定六个 PVC。CD 使用 amd64-v2-k8s120 工具镜像，版本及流水线已保存状态见上述配置文档。
 
 本入口补齐首装的 ExtendDB、SeaweedFS、Keycloak、PostgreSQL 与 socat。镜像均同步至 registry-3rd.xhszjs.com/szcx_yypt，锁定 linux/amd64 摘要，见 [镜像清单](infra/images.lock.json)。集群节点只访问内网仓库和集群 Service，不需要访问 Docker Hub、quay.io、Maven 或 PyPI。本方案为隔离开发环境，首次应用需先确认 Rancher 项目和命名空间。
 
@@ -17,7 +17,7 @@ CodeArts 使用者先按 [Rancher 首次部署配置](RANCHER_FIRST_DEPLOY.md) �
 | socat | 现有后端的 auth-db、oidc 两个 sidecar | 内网镜像分别转发 ExtendDB 与 Keycloak，以满足现有回环地址约束 |
 | coa-infra-bootstrap | 临时 Job | 创建逻辑表、索引、TTL、桶、realm、客户端、管理员角色与 OIDC 绑定 |
 
-现有应用另外保留 3 个 PVC；本方案新增 3 个 StatefulSet PVC，共 6 个。Kustomize 不会把 volumeClaimTemplates 的 StorageClass 自动改成现场值，必须使用 render.py 渲染。无自动主从复制或高可用承诺。不要给 SQLite 服务扩副本，也不要让多个实例共享同一 SQLite 文件。SQLite 数据卷优先选择经 CSI 验证的块存储，不能默认将任意共享 NFS 当作兼容替代。备份必须覆盖 SQLite 一致性快照、SeaweedFS master/filer/volume 同版快照及 PostgreSQL 备份；不能只备份对象 volume 而丢失 filer 元数据。
+现有应用另外保留 3 个 PVC；本方案新增 3 个 StatefulSet PVC，共 6 个。必须使用 render.py 渲染：静态分支为六个 PVC 和 StatefulSet data 模板写入空 storageClassName 与专用 volumeName；保留的动态分支才写入现场 StorageClass。无自动主从复制或高可用承诺。不要给 SQLite 服务扩副本，也不要让多个实例共享同一 SQLite 文件。本次固定摘要的 ExtendDB 镜像已实测为 SQLite WAL；静态分支将其与 SeaweedFS、PostgreSQL 一起放在节点本地 ext4/xfs 持久盘，不能将 NFS 目录作为这些 local PV 的来源。应用三个卷使用 NFS 前需按静态存储文档验收。备份必须覆盖 SQLite 一致性快照、SeaweedFS master/filer/volume 同版快照及 PostgreSQL 备份；不能只备份对象 volume 而丢失 filer 元数据。
 
 ### 开发环境边界
 
@@ -55,7 +55,7 @@ export COA_PYTHON="$PWD/.venv/bin/python"
 
 infra.env 包含 POSTGRES_PASSWORD、KEYCLOAK_ADMIN_PASSWORD、COA_BOOTSTRAP_USERNAME、COA_BOOTSTRAP_EMAIL、COA_BOOTSTRAP_PASSWORD。用批准的凭据管理方式读取和分发，禁止写入 Git、流水线日志或 Docker build 参数。管理员是 Keycloak 的新初始业务用户，并映射到 COA 平台管理员，Keycloak master admin 则用于 realm 配置。两者密码独立。
 
-继续准备下列文件，不能直接用占位值启动。
+继续准备下列文件，不能直接用占位值启动。静态模式另按 [存储配置](STATIC_STORAGE.md#5-渲染六个-pvpvc-及三阶段应用清单) 准备 storage-static.json，并与实际目录/节点一致。
 
 | 文件 | 填写要求 |
 |---|---|
@@ -90,19 +90,22 @@ trap 'rm -f "$KUBECONFIG"' EXIT
 /usr/bin/rancher clusters kubeconfig > "$KUBECONFIG"
 kubectl get namespace yypt-dev
 kubectl get nodes -l kubernetes.io/arch=amd64
-kubectl get storageclass
+kubectl get nodes -L kubernetes.io/hostname
 ```
 
 执行前核对 c-j8hlp:p-jrkdz 为 yypt-dev 所属项目。命名空间需事先存在并按 Rancher 项目规范关联，脚本不更改项目归属。
 
 ```bash
 export COMMIT_ID=填写已成功构建并推送的完整40位业务镜像提交号
-export STORAGE_CLASS=填写已有的存储类别
+export COA_STORAGE_MODE=static
+export COA_STATIC_STORAGE_CONFIG="$COA_CONFIG_DIR/storage-static.json"
+unset STORAGE_CLASS
 "$COA_PYTHON" deploy/enterprise-k8s/sdm-rdflib/first-deploy/yypt-dev/render.py \
-  --tag "$COMMIT_ID" --storage-class "$STORAGE_CLASS" --output "$COA_OUTPUT_DIR"
+  --tag "$COMMIT_ID" --storage-mode static \
+  --static-storage-config "$COA_STATIC_STORAGE_CONFIG" --output "$COA_OUTPUT_DIR"
 ```
 
-render.py 导出 infra.yaml、bootstrap.yaml、apps.yaml，所有镜像必须来自内网仓库，否则直接失败。业务镜像使用指定提交；初始化器为 ConfigMap 中的代码，复用该后端镜像。基础设施和 socat 使用锁定摘要。三个阶段分开应用，避免应用在表/身份尚未初始化时启动。
+render.py 导出 infra.yaml、bootstrap.yaml、apps.yaml，静态模式另外导出 storage-pvs.yaml 与 storage-claims.yaml。所有镜像必须来自内网仓库，否则直接失败。先按静态存储文档由管理员应用两份存储清单，并确认六个 PVC Bound；CD 不创建集群级 PV。业务镜像使用指定提交；初始化器为 ConfigMap 中的代码，复用该后端镜像。基础设施和 socat 使用锁定摘要。三个阶段分开应用，避免应用在表/身份尚未初始化时启动。
 
 ## 4. 创建 Secret、基础设施和初始化
 
@@ -112,7 +115,7 @@ render.py 导出 infra.yaml、bootstrap.yaml、apps.yaml，所有镜像必须来
 bash deploy/enterprise-k8s/sdm-rdflib/first-deploy/yypt-dev/install.sh
 ```
 
-安装脚本依次创建/更新应用 ConfigMap、应用 Secret、coa-infra、coa-seaweedfs-s3、coa-registry，然后执行 server dry-run，启动三套 StatefulSet 和 Keycloak，等待它们就绪，运行 coa-infra-bootstrap 并等待成功，最后创建原有三套应用 Deployment。不会直接等待全部后端就绪，因为 SQL 会等待首次 SDM 扫描。
+安装脚本首先在静态分支核对全部六个预绑定 PVC 的状态与存储计划，然后依次创建/更新应用 ConfigMap、应用 Secret、coa-infra、coa-seaweedfs-s3、coa-registry，然后执行 server dry-run，启动三套 StatefulSet 和 Keycloak，等待它们就绪，运行 coa-infra-bootstrap 并等待成功，最后创建原有三套应用 Deployment。不会直接等待全部后端就绪，因为 SQL 会等待首次 SDM 扫描。
 
 初始化器执行以下内容。
 
@@ -150,4 +153,4 @@ kubectl -n yypt-dev describe job coa-infra-bootstrap
 
 本次在独立 Docker 网络以 linux/amd64 运行五类镜像，远端摘要与 images.lock.json 一致。空白环境创建表、索引、TTL、桶、realm、客户端、管理员及绑定后再次初始化成功；另验证表结构不兼容时拒绝，已有记录不覆盖。PostgreSQL/SeaweedFS 重启及 ExtendDB SQLite 数据转入持久卷并重建容器后，令牌签发、授权记录、桶和 S3 条件写入仍通过。管理员登录的 issuer/audience 与部署配置一致。39 项清单、初始化、队列、发布脚本和既有回归测试通过。
 
-这些是本机隔离验证，不代表目标 yypt-dev 已部署或已验证 CSI、网络策略与 Rancher 权限。CD 工具镜像已补齐 Rancher CLI，当前执行环境仍无目标集群登录态/kubeconfig，尚未向集群 apply。执行前需提供真实 StorageClass、仓库 pull 认证、SDM/模型配置，按本文件命令在受控节点安装并验收。NetworkPolicy 的实际隔离效果必须在目标 CNI 上确认。
+这些是本机隔离验证，不代表目标 yypt-dev 已部署或已验证 CSI、网络策略与 Rancher 权限。CD 工具镜像已补齐 Rancher CLI，当前执行环境仍无目标集群登录态/kubeconfig，尚未向集群 apply。执行前需准备静态 PV/PVC、仓库 pull 认证、SDM/模型配置；保留的动态分支另需真实 StorageClass，按本文件命令在受控节点安装并验收。NetworkPolicy 的实际隔离效果必须在目标 CNI 上确认。

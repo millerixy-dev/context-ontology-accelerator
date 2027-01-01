@@ -5,9 +5,17 @@ set -euo pipefail
 : "${WORKSPACE:?CodeArts checkout directory}"
 : "${rancherToken:?Rancher secret variable}"
 : "${COMMIT_ID:?Full SHA of both successfully pushed images}"
-: "${STORAGE_CLASS:?Existing target StorageClass}"
 : "${COA_CONFIG_DIR:?Absolute private configuration directory}"
 : "${COA_OUTPUT_DIR:?Absolute rendered output directory}"
+case "${COA_STORAGE_MODE:-dynamic}" in
+  dynamic) : "${STORAGE_CLASS:?Existing target StorageClass}" ;;
+  static)
+    export COA_STATIC_STORAGE_CONFIG="${COA_STATIC_STORAGE_CONFIG:-$COA_CONFIG_DIR/storage-static.json}"
+    [[ "$COA_STATIC_STORAGE_CONFIG" = /* ]]
+    test -s "$COA_STATIC_STORAGE_CONFIG"
+    ;;
+  *) echo "COA_STORAGE_MODE must be dynamic or static" >&2; exit 2 ;;
+esac
 export RANCHER_BIN="${RANCHER_BIN:-/usr/bin/rancher}"
 export COA_PYTHON="${COA_PYTHON:-python3}"
 export COA_KUBECTL="${COA_KUBECTL:-/usr/local/bin/kubectl}"
