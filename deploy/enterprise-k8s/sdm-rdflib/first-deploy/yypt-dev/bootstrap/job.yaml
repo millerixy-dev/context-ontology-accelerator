@@ -1,0 +1,41 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: coa-infra-bootstrap
+spec:
+  activeDeadlineSeconds: 600
+  backoffLimit: 1
+  template:
+    metadata:
+      labels: { app: coa-infra-bootstrap }
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      imagePullSecrets: [{ name: coa-registry }]
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: initialize
+          image: coa-sdm-backend:local
+          command: [python, /opt/coa-bootstrap/initialize.py]
+          envFrom:
+            - configMapRef: { name: coa-sdm-ttl-common }
+            - configMapRef: { name: coa-sdm-scan-config }
+            - configMapRef: { name: coa-sdm-ttl-query }
+            - secretRef: { name: coa-sdm-table-admin }
+            - secretRef: { name: coa-infra }
+          env:
+            - { name: KEYCLOAK_INTERNAL_URL, value: "http://coa-keycloak:8080" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: code, mountPath: /opt/coa-bootstrap, readOnly: true }
+      volumes:
+        - name: code
+          configMap: { name: coa-infra-bootstrap-code }

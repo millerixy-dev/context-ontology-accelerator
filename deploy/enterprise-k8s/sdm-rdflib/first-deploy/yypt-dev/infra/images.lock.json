@@ -1,0 +1,32 @@
+[
+  {
+    "source": "mirror.gcr.io/chrislusf/seaweedfs:4.59@sha256:0ae9cc12ad39b7e8a6dcbe492051e4087cb260dc42c6dbcf006eca3a81a94c44",
+    "target": "registry-3rd.xhszjs.com/szcx_yypt/seaweedfs:4.59-amd64",
+    "digest": "sha256:0ae9cc12ad39b7e8a6dcbe492051e4087cb260dc42c6dbcf006eca3a81a94c44",
+    "platform": "linux/amd64"
+  },
+  {
+    "source": "mirror.gcr.io/alpine/socat:latest@sha256:72dadf01b1da0d336ed24d2295f65d02cc4e2018118540cb87e044b955ee9dbd",
+    "target": "registry-3rd.xhszjs.com/szcx_yypt/socat:yypt-amd64-v1",
+    "digest": "sha256:72dadf01b1da0d336ed24d2295f65d02cc4e2018118540cb87e044b955ee9dbd",
+    "platform": "linux/amd64"
+  },
+  {
+    "source": "quay.io/keycloak/keycloak:26.4.7@sha256:4ee8200b0fd00de0e3743b48220f4feadbdb52deb29730ed804f9364bc2be23f",
+    "target": "registry-3rd.xhszjs.com/szcx_yypt/keycloak:26.4.7-amd64",
+    "digest": "sha256:4ee8200b0fd00de0e3743b48220f4feadbdb52deb29730ed804f9364bc2be23f",
+    "platform": "linux/amd64"
+  },
+  {
+    "source": "mirror.gcr.io/postgres:16@sha256:73e58c1416f6a41db12def341b6ae0b2da6f279e7a8474c866ea7f81c5634986",
+    "target": "registry-3rd.xhszjs.com/szcx_yypt/postgres:16-amd64-v1",
+    "digest": "sha256:73e58c1416f6a41db12def341b6ae0b2da6f279e7a8474c866ea7f81c5634986",
+    "platform": "linux/amd64"
+  },
+  {
+    "source": "mirror.gcr.io/extenddb/extenddb-dev:latest@sha256:39d2ae5aa72103767c1dc0db5679d9e2c106cc852d0f86678c21fbb0bbb9b25b",
+    "target": "registry-3rd.xhszjs.com/szcx_yypt/extenddb-dev:yypt-amd64-v1",
+    "digest": "sha256:39d2ae5aa72103767c1dc0db5679d9e2c106cc852d0f86678c21fbb0bbb9b25b",
+    "platform": "linux/amd64"
+  }
+]

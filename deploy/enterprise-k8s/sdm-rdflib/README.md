@@ -1,5 +1,7 @@
 # 企业内部 K8s：SDM + RDFLib / TTL 装配指南
 
+内网基础设施完整初始化见 [yypt-dev 基础设施安装手册](first-deploy/yypt-dev/INFRASTRUCTURE.md)。
+
 yypt-dev 首次装配包含开发用途的内存 SQS 兼容服务，批量审核无需外部云队列；重启会丢消息。首次创建 yypt-dev 环境见 [首次部署方案](FIRST_DEPLOY.md)，含资源清单、前置依赖及完整 Rancher/K8s 指令。
 
 [路线选择](../README.md) · [三路线拓扑](../../../docs/architecture/coa-enterprise-k8s-topologies.md) · [SDM + Fuseki 规划](../sdm-fuseki/README.md)

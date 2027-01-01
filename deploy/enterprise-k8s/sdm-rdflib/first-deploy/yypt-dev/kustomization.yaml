@@ -47,3 +47,7 @@ patches:
                   - configMapRef: { name: coa-sdm-scan-config }
                   - secretRef: { name: coa-sdm-scan-storage }
                   - configMapRef: { name: coa-sdm-dev-sqs }
+images:
+  - name: alpine/socat
+    newName: registry-3rd.xhszjs.com/szcx_yypt/socat
+    digest: sha256:72dadf01b1da0d336ed24d2295f65d02cc4e2018118540cb87e044b955ee9dbd

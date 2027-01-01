@@ -1,0 +1,458 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: coa-extenddb
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: coa-extenddb
+  template:
+    metadata:
+      labels:
+        app: coa-extenddb
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      imagePullSecrets:
+      - name: coa-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: extenddb
+        image: registry-3rd.xhszjs.com/szcx_yypt/extenddb-dev:yypt-amd64-v1@sha256:39d2ae5aa72103767c1dc0db5679d9e2c106cc852d0f86678c21fbb0bbb9b25b
+        ports:
+        - name: service
+          containerPort: 18080
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: '2'
+            memory: 1Gi
+        readinessProbe:
+          tcpSocket:
+            port: 18080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        args:
+        - serve
+        - --foreground
+        env:
+        - name: EXTENDDB__SERVER__BIND_ADDR
+          value: 0.0.0.0
+        - name: EXTENDDB__SERVER__PORT
+          value: '18080'
+        - name: EXTENDDB__STORAGE__SQLITE__PATH
+          value: /var/lib/extenddb/extenddb.sqlite
+        - name: EXTENDDB_DEV_ALLOW_ANY_BIND
+          value: '1'
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/extenddb
+  serviceName: coa-extenddb
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      storageClassName: REPLACE_STORAGE_CLASS
+      resources:
+        requests:
+          storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coa-extenddb
+spec:
+  selector:
+    app: coa-extenddb
+  ports:
+  - name: service
+    port: 18080
+    targetPort: 18080
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: coa-seaweedfs
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: coa-seaweedfs
+  template:
+    metadata:
+      labels:
+        app: coa-seaweedfs
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      imagePullSecrets:
+      - name: coa-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: seaweedfs
+        image: registry-3rd.xhszjs.com/szcx_yypt/seaweedfs:4.59-amd64@sha256:0ae9cc12ad39b7e8a6dcbe492051e4087cb260dc42c6dbcf006eca3a81a94c44
+        ports:
+        - name: service
+          containerPort: 8333
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: '2'
+            memory: 1Gi
+        readinessProbe:
+          tcpSocket:
+            port: 8333
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        args:
+        - server
+        - -dir=/data
+        - -ip=coa-seaweedfs
+        - -ip.bind=0.0.0.0
+        - -master.volumeSizeLimitMB=1024
+        - -filer=true
+        - -s3
+        - -s3.port=8333
+        - -s3.config=/etc/coa-s3/s3.json
+        env: []
+        volumeMounts:
+        - name: s3
+          mountPath: /etc/coa-s3
+          readOnly: true
+        - name: filer
+          mountPath: /etc/seaweedfs
+          readOnly: true
+        - name: data
+          mountPath: /data
+      volumes:
+      - name: s3
+        secret:
+          secretName: coa-seaweedfs-s3
+      - name: filer
+        configMap:
+          name: coa-seaweedfs-filer
+  serviceName: coa-seaweedfs
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      storageClassName: REPLACE_STORAGE_CLASS
+      resources:
+        requests:
+          storage: 50Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coa-seaweedfs
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: coa-seaweedfs
+  ports:
+  - name: service
+    port: 8333
+    targetPort: 8333
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: coa-postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: coa-postgres
+  template:
+    metadata:
+      labels:
+        app: coa-postgres
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      imagePullSecrets:
+      - name: coa-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: postgres
+        image: registry-3rd.xhszjs.com/szcx_yypt/postgres:16-amd64-v1@sha256:73e58c1416f6a41db12def341b6ae0b2da6f279e7a8474c866ea7f81c5634986
+        ports:
+        - name: service
+          containerPort: 5432
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: '2'
+            memory: 1Gi
+        readinessProbe:
+          tcpSocket:
+            port: 5432
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        env:
+        - name: POSTGRES_DB
+          value: keycloak
+        - name: POSTGRES_USER
+          value: keycloak
+        - name: PGDATA
+          value: /var/lib/postgresql/data/pgdata
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: coa-infra
+              key: POSTGRES_PASSWORD
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/postgresql/data
+  serviceName: coa-postgres
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      storageClassName: REPLACE_STORAGE_CLASS
+      resources:
+        requests:
+          storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coa-postgres
+spec:
+  selector:
+    app: coa-postgres
+  ports:
+  - name: service
+    port: 5432
+    targetPort: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coa-keycloak
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: coa-keycloak
+  template:
+    metadata:
+      labels:
+        app: coa-keycloak
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      imagePullSecrets:
+      - name: coa-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: keycloak
+        image: registry-3rd.xhszjs.com/szcx_yypt/keycloak:26.4.7-amd64@sha256:4ee8200b0fd00de0e3743b48220f4feadbdb52deb29730ed804f9364bc2be23f
+        ports:
+        - name: service
+          containerPort: 8080
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: '2'
+            memory: 1Gi
+        readinessProbe:
+          tcpSocket:
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        args:
+        - start-dev
+        env:
+        - name: KC_DB
+          value: postgres
+        - name: KC_DB_URL
+          value: jdbc:postgresql://coa-postgres:5432/keycloak
+        - name: KC_DB_USERNAME
+          value: keycloak
+        - name: KC_BOOTSTRAP_ADMIN_USERNAME
+          value: admin
+        - name: KC_HOSTNAME
+          value: http://127.0.0.1:8081
+        - name: KC_HTTP_ENABLED
+          value: 'true'
+        - name: KC_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: coa-infra
+              key: POSTGRES_PASSWORD
+        - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: coa-infra
+              key: KEYCLOAK_ADMIN_PASSWORD
+  strategy:
+    type: Recreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coa-keycloak
+spec:
+  selector:
+    app: coa-keycloak
+  ports:
+  - name: service
+    port: 8080
+    targetPort: 8080
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coa-seaweedfs-filer
+data:
+  filer.toml: '[leveldb2]
+
+    enabled = true
+
+    dir = "/data/filer"
+
+    '
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: coa-extenddb
+spec:
+  podSelector:
+    matchLabels:
+      app: coa-extenddb
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: coa-sdm-ttl
+    - podSelector:
+        matchLabels:
+          app: coa-infra-bootstrap
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: coa-seaweedfs
+spec:
+  podSelector:
+    matchLabels:
+      app: coa-seaweedfs
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: coa-sdm-ttl
+    - podSelector:
+        matchLabels:
+          app: coa-infra-bootstrap
+    - podSelector:
+        matchLabels:
+          app: coa-seaweedfs
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: coa-postgres
+spec:
+  podSelector:
+    matchLabels:
+      app: coa-postgres
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: coa-keycloak
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: coa-keycloak
+spec:
+  podSelector:
+    matchLabels:
+      app: coa-keycloak
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: coa-sdm-ttl
+    - podSelector:
+        matchLabels:
+          app: coa-infra-bootstrap
+    - podSelector:
+        matchLabels:
+          app: coa-sdm-web

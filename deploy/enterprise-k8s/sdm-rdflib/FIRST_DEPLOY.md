@@ -1,14 +1,16 @@
 # yypt-dev 首次部署
 
+完整内网基础设施首装请从 [基础设施与初始化入口](first-deploy/yypt-dev/INFRASTRUCTURE.md) 执行，包含 ExtendDB、SeaweedFS、Keycloak、PostgreSQL 和 socat 的内网镜像、配置生成、表/桶/身份初始化。下文资源清单及业务验收供核对。
+
 本方案针对 SDM + RDFLib、linux/amd64、两个业务镜像、full 装配。首次创建资源后，日常镜像升级使用 [Rancher CD](BUILD.md#rancher-cd-镜像升级)。本文件及参考 overlay 已提供，尚未在目标集群验收。不得把构建成功等同于依赖服务、身份配置及真实业务链路验收。
 
 ## 部署拓扑与交付边界
 
-命名空间为 yypt-dev。Deployment coa-sdm-ttl 采用单副本 Recreate，包含六个后端容器 api、sdm-worker、review-worker、engine、mcp、sql，以及 auth-db、oidc 两个 socat 转发容器。Deployment coa-sdm-web 包含一个 web 容器。Service coa-sdm-api 的端口为 8337，coa-sdm-web 的端口为 8080。yypt-dev 另有单副本 Deployment/Service coa-sdm-sqs，使用同一后端镜像运行项目内置队列，不增加镜像类型。共三个 Deployment、十个常驻容器。三个 RWO PVC 由同一个后端 Pod 使用。升级会中断后端服务，当前方案不承诺高可用。
+命名空间为 yypt-dev。Deployment coa-sdm-ttl 采用单副本 Recreate，包含六个后端容器 api、sdm-worker、review-worker、engine、mcp、sql，以及 auth-db、oidc 两个 socat 转发容器。Deployment coa-sdm-web 包含一个 web 容器。Service coa-sdm-api 的端口为 8337，coa-sdm-web 的端口为 8080。yypt-dev 另有单副本 Deployment/Service coa-sdm-sqs，使用同一后端镜像运行项目内置队列，不增加镜像类型。共三个 Deployment、十个常驻容器。三个应用 RWO PVC 由同一个后端 Pod 使用。infra/ 另提供三套 StatefulSet 数据 PVC。升级会中断后端服务，当前方案不承诺高可用。
 
 集群需要 Linux amd64 节点、可用 StorageClass、允许非 root UID/GID 1000 写入卷的 CSI，以及访问镜像仓库的网络。Web 使用 UID 101。选择存储类别时确认快照、扩容和回收策略，容量 10/20/5 Gi 是本次参考值，按实际数据调整。WaitForFirstConsumer 存储在 Pod 调度前保持 Pending 属于正常情况。
 
-下列依赖需在部署前核对。除 yypt-dev 内置评审队列外，其余服务由企业已有基础设施提供，本 overlay 不会安装。
+下列依赖需在部署前核对。ExtendDB、SeaweedFS、Keycloak 和 PostgreSQL 已提供 infra/ 清单，按上述入口先安装；SDM 与模型服务仍由现场提供。
 
 | 依赖 | 需要准备的内容 |
 |---|---|
@@ -18,7 +20,7 @@
 | OIDC 与授权 | Keycloak/OIDC、客户端、JWKS、OIDC 主体绑定、角色和角色映射表、管理员初始化 |
 | SDM | 可达的 HTTPS 地址、受信模型注册表、元数据及 SQL 凭据、模型权限 |
 | 内网模型服务 | llm.toml、独立模型密钥、必要时 CA；Model 的模型配置另按实际需求准备 |
-| 镜像仓库 | 两个已推送业务镜像及 socat 镜像。socat 当前仍引用清单中的公网摘要，节点必须能拉取，或先同步到内网并在渲染步骤指定 SOCAT_IMAGE |
+| 镜像仓库 | 两个已推送业务镜像及 socat 镜像。yypt-dev 已将 socat 替换为锁定摘要的内网镜像，不需要节点访问公网 |
 
 当前 MCP/SQL 的受信身份配置及探针要求回环 issuer/JWKS，示例为 http://127.0.0.1:8081/realms/coa。先以端口转发完成身份验收。浏览器 runtime-config 的 authority、JWT 的 iss、oidc.json 的 issuer 必须一致。要使用企业域名 Ingress/OIDC，须另行验证或改造此限制；不能直接把公网域名填入现有配置就宣称已支持。首次方案不自动创建 Ingress。
 
@@ -38,9 +40,11 @@
 | coa-sdm-ttl-probe-* | Kustomize 自动生成，来源 overlay/readiness.py |
 | coa-sdm-full-tools-* | Kustomize 自动生成，来源 full 两个准备/探针脚本 |
 | coa-sdm-dev-sqs-* | yypt-dev overlay 自动生成，包含监听、广播 URL、600 秒可见性超时和 API/worker 的队列地址 |
+| coa-seaweedfs-filer | infra/ 自动创建，配置 /data/filer 持久化元数据 |
+| coa-infra-bootstrap-code-* | bootstrap/ 自动创建，执行完整初始化脚本 |
 | coa-sdm-table-bootstrap-* | 建表 overlay 自动生成，来源 scan-tables/prepare_scan_tables.py |
 
-四类自动生成的 ConfigMap 名称带内容哈希，保留渲染结果中的名称，不手工拼接。
+带内容哈希的自动生成 ConfigMap 名称带内容哈希，保留渲染结果中的名称，不手工拼接。
 
 ### Secret
 
@@ -53,6 +57,8 @@
 | coa-sdm-scan-storage | scan-storage.env，同名 AWS SDK 变量，API、扫描及评审任务所需权限 |
 | coa-sdm-table-admin | table-admin.env，临时建表/DescribeTable 权限，不授予业务容器 |
 | coa-sdm-ttl-sql-credentials | sql-secrets/ 目录，至少 sdm-api-keys.json 及 llm.toml 引用的模型密钥/CA |
+| coa-infra | infra.env，PostgreSQL/Keycloak 与初始业务管理员凭据 |
+| coa-seaweedfs-s3 | s3.json，开发对象存储身份 |
 | coa-sdm-scan-credentials | scan-secrets/ 目录，至少 sdm-api-keys.json，使用元数据读取身份 |
 
 SDM 密钥文件格式参考 deploy/shared/sdm-connector/api-keys.example.json。SQL Secret 挂载到 /run/secrets/coa，扫描 Secret 挂载到 /run/secrets/coa-scan。模型文件若要求 0600，须按供应方校验要求增加受控复制到内存卷的 initContainer，不能把应用要求未验证的权限当作已经完成。Secret/ConfigMap 的 subPath 文件不会自动轮换，更新后需重建 Pod。
@@ -67,130 +73,20 @@ SDM 密钥文件格式参考 deploy/shared/sdm-connector/api-keys.example.json�
 
 版本/绑定/就绪/主体及凭据范围/真实对账放行证据写入 state 卷。不要创建虚假的 ACTIVE、bindings 或放行证据来使探针通过。versions.json 可以由首次扫描创建；SQL 配置必须预先指定实际的 namespaceId、sourceId、modelCode。因此首次登记源后，可能需要更新 sql-serve.json 的 sourceId 并重建 Pod。
 
-## 部署前准备文件
+## 首次创建顺序
 
-在运维机或有源码的受控 CD 节点执行。需要 Bash、Rancher CLI、Python 3 和 PyYAML（可复用项目 .venv）。不要把带密钥的配置目录放进 Git 或 Docker 构建上下文。
+使用 [内网基础设施安装手册](first-deploy/yypt-dev/INFRASTRUCTURE.md) 中的配置生成、Rancher/kubectl 包装器、render.py 和 install.sh 完整命令。不要直接先运行只更新镜像的 CD 脚本。
 
-```bash
-set +x
-set -euo pipefail
-cd /实际路径/context-ontology-accelerator
-export ROUTE="$PWD/deploy/enterprise-k8s/sdm-rdflib"
-export COA_CONFIG_DIR="$HOME/.config/coa/yypt-dev"
-export COA_OUTPUT_DIR="$HOME/.local/state/coa/yypt-dev-release"
-mkdir -p "$COA_CONFIG_DIR/sql-secrets" "$COA_CONFIG_DIR/scan-secrets" "$COA_OUTPUT_DIR"
-chmod 700 "$COA_CONFIG_DIR" "$COA_CONFIG_DIR/sql-secrets" "$COA_CONFIG_DIR/scan-secrets" "$COA_OUTPUT_DIR"
-cp "$ROUTE/full/scan-config.example.env" "$COA_CONFIG_DIR/scan.env"
-cp "$ROUTE/full/runtime-config.example.json" "$COA_CONFIG_DIR/runtime-config.json"
-cp deploy/shared/sdm-connector/sql-serve.example.json "$COA_CONFIG_DIR/sql-serve.json"
-```
+1. 生成私有开发配置，补齐实际 SDM、模型配置和仓库拉取认证。
+2. 渲染 infra.yaml、bootstrap.yaml、apps.yaml，指定成功构建的业务镜像提交号和 StorageClass。
+3. 创建 ConfigMap/Secret，启动 ExtendDB、SeaweedFS、PostgreSQL、Keycloak。
+4. 运行 coa-infra-bootstrap 创建表、索引、TTL、桶、realm、客户端和管理员绑定。
+5. 初始化成功后应用 apps.yaml，等待 SQS/Web，检查 API 和 worker。
+6. 完成首次源登记与扫描，再等待整个后端就绪。
 
-仅首次执行上述复制，保留后续已填写文件。还需按前两节准备 common.env、query.env、oidc.json、trust.json、llm.toml、registry.json、dockerconfigjson、五份凭据 env 文件和两个 secrets 子目录。dockerconfigjson 是企业批准的 Docker 登录配置，内容需包含 registry-3rd.xhszjs.com 的可用拉取认证。
+原 scan-tables Job 仍保留作为仅两张 SDM 表的专项工具；首次完整安装已由 coa-infra-bootstrap 覆盖，不需要重复执行这两个 Job。依赖服务使用单副本持久化，不承诺高可用。存储权限需适配各 StatefulSet 指定的 UID/fsGroup，失败时修正 CSI/卷权限，不修改应用 Pod 为 root。
 
-sql-serve.json 中的 registryPath 改为 /etc/coa/sql/registry.json，versionManifestPath、bindingManifestPath、readinessStorePath、subjectScopePath、credentialScopePath、releaseEvidencePath 都指向 /var/lib/coa/sdm/ 下的相应文件。llm.toml 挂载路径为 /etc/coa/sql/llm.toml。SQL 服务允许客户端当前固定为 coa-local-mcp，OIDC/trust 和调用方保持一致。单模型配置 federationModels 保持 []。其他表、源、命名空间和 OIDC 主体使用目标环境实际值。
-
-建表之前由存储管理员初始化现有控制/授权/扫描 schema、索引、角色和管理员绑定。现有 scan-tables Job **只创建** SDM_SCAN_JOBS_TABLE（PK/SK，ByNamespace 索引）和 SDM_CONNECTOR_CATALOGS_TABLE（catalogName）。它不会创建 DYNAMODB_TABLE、SOURCES_TABLE、ROLES_TABLE、RESOURCE_ROLE_MAPPINGS_TABLE、NAMESPACES_TABLE、SOURCE_SCAN_JOBS_TABLE、IDEMPOTENCY_TABLE、DATAZONE_ASSETS_TABLE、OIDC binding 表，也不会创建 S3 桶和角色种子。yypt-dev 的内置 SQS 队列随进程启动，无需 CreateQueue。各表 schema 以对应服务及经验证的基础设施模板为准，不用统一 PK/SK 代替。首次一键创建全部外部存储和身份资源的企业初始化器尚未实现，这是执行下列命令前需要补齐的部署输入。
-
-## 登录与创建配置
-
-COMMIT_ID 填成功构建并推送的业务镜像标签，不一定等于本文档最新提交。STORAGE_CLASS 填集群已有的存储类别。若 socat 已镜像到内网，设置 SOCAT_IMAGE 为已验证的 amd64 地址/摘要。
-
-```bash
-: "${rancherToken:?设置 Rancher 机密变量}"
-: "${COMMIT_ID:?设置成功构建的完整镜像提交号}"
-: "${STORAGE_CLASS:?选择已有 StorageClass}"
-export COMMIT_ID STORAGE_CLASS
-export COA_IMAGE_PREFIX=registry-3rd.xhszjs.com/szcx_yypt
-printf '1\n' | /usr/bin/rancher login https://rancher2.xhsceis.com/v3 --token "$rancherToken"
-/usr/bin/rancher context switch c-j8hlp:p-jrkdz
-k() { /usr/bin/rancher kubectl "$@"; }
-k get namespace yypt-dev
-k get nodes -l kubernetes.io/arch=amd64
-k get storageclass "$STORAGE_CLASS"
-
-for resource in common query scan; do
-  test -s "$COA_CONFIG_DIR/$resource.env"
-done
-for file in oidc.json trust.json sql-serve.json llm.toml registry.json runtime-config.json dockerconfigjson; do
-  test -s "$COA_CONFIG_DIR/$file"
-done
-for name in engine-storage reader-storage auth scan-storage table-admin; do
-  test -s "$COA_CONFIG_DIR/$name.env"
-done
-
-k -n yypt-dev create configmap coa-sdm-ttl-common --from-env-file="$COA_CONFIG_DIR/common.env" --dry-run=client -o yaml | k apply -f -
-k -n yypt-dev create configmap coa-sdm-ttl-query --from-env-file="$COA_CONFIG_DIR/query.env" --dry-run=client -o yaml | k apply -f -
-k -n yypt-dev create configmap coa-sdm-scan-config --from-env-file="$COA_CONFIG_DIR/scan.env" --dry-run=client -o yaml | k apply -f -
-k -n yypt-dev create configmap coa-sdm-ttl-identity --from-file="$COA_CONFIG_DIR/oidc.json" --from-file="$COA_CONFIG_DIR/trust.json" --dry-run=client -o yaml | k apply -f -
-k -n yypt-dev create configmap coa-sdm-ttl-sql --from-file="$COA_CONFIG_DIR/sql-serve.json" --from-file="$COA_CONFIG_DIR/llm.toml" --from-file="$COA_CONFIG_DIR/registry.json" --dry-run=client -o yaml | k apply -f -
-k -n yypt-dev create configmap coa-sdm-scan-registry --from-file="$COA_CONFIG_DIR/registry.json" --dry-run=client -o yaml | k apply -f -
-k -n yypt-dev create configmap coa-sdm-web-runtime --from-file="$COA_CONFIG_DIR/runtime-config.json" --dry-run=client -o yaml | k apply -f -
-
-k -n yypt-dev create secret generic coa-registry --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson="$COA_CONFIG_DIR/dockerconfigjson" --dry-run=client -o yaml | k apply -f -
-for mapping in ttl-engine-storage:engine-storage ttl-reader-storage:reader-storage ttl-auth:auth scan-storage:scan-storage table-admin:table-admin; do
-  k -n yypt-dev create secret generic "coa-sdm-${mapping%%:*}" --from-env-file="$COA_CONFIG_DIR/${mapping#*:}.env" --dry-run=client -o yaml | k apply -f -
-done
-k -n yypt-dev create secret generic coa-sdm-ttl-sql-credentials --from-file="$COA_CONFIG_DIR/sql-secrets/" --dry-run=client -o yaml | k apply -f -
-k -n yypt-dev create secret generic coa-sdm-scan-credentials --from-file="$COA_CONFIG_DIR/scan-secrets/" --dry-run=client -o yaml | k apply -f -
-```
-
-以上 context 沿用当前 Rancher 示例，执行前核对该项目管理 yypt-dev。命名空间若不存在，由有命名空间创建权限的操作员执行 `k create namespace yypt-dev`，并按 Rancher 项目规范关联；不自动把新命名空间关联到未知项目。
-
-## 渲染、检查与部署
-
-先渲染文件，再统一替换镜像和 StorageClass。建表 Job 也使用本次后端镜像和相同 imagePullSecrets。
-
-```bash
-k kustomize "$ROUTE/first-deploy/yypt-dev" > "$COA_OUTPUT_DIR/full.raw.yaml"
-k kustomize "$ROUTE/scan-tables" > "$COA_OUTPUT_DIR/tables.raw.yaml"
-.venv/bin/python - <<'PY'
-import os
-from pathlib import Path
-import yaml
-
-out = Path(os.environ["COA_OUTPUT_DIR"])
-prefix, tag = os.environ["COA_IMAGE_PREFIX"], os.environ["COMMIT_ID"]
-for source, target in (("full.raw.yaml", "full.yaml"), ("tables.raw.yaml", "tables.yaml")):
-    docs = list(yaml.safe_load_all((out / source).read_text()))
-    for obj in docs:
-        obj.setdefault("metadata", {})["namespace"] = "yypt-dev"
-        if obj["kind"] == "PersistentVolumeClaim":
-            obj["spec"]["storageClassName"] = os.environ["STORAGE_CLASS"]
-        pod = obj.get("spec", {}).get("template", {}).get("spec", {})
-        if pod:
-            pod["imagePullSecrets"] = [{"name": "coa-registry"}]
-        for container in pod.get("containers", []):
-            for name in ("coa-sdm-backend", "coa-sdm-web"):
-                if container["image"] == name + ":local":
-                    container["image"] = f"{prefix}/{name}:{tag}"
-            if container["name"] in ("auth-db", "oidc") and os.environ.get("SOCAT_IMAGE"):
-                container["image"] = os.environ["SOCAT_IMAGE"]
-    (out / target).write_text(yaml.safe_dump_all(docs, sort_keys=False))
-PY
-k -n yypt-dev apply --dry-run=server -f "$COA_OUTPUT_DIR/tables.yaml"
-k -n yypt-dev apply --dry-run=server -f "$COA_OUTPUT_DIR/full.yaml"
-k -n yypt-dev apply -f "$COA_OUTPUT_DIR/tables.yaml"
-k -n yypt-dev wait --for=condition=complete job/coa-sdm-table-bootstrap --timeout=240s
-k -n yypt-dev logs job/coa-sdm-table-bootstrap
-k -n yypt-dev apply -f "$COA_OUTPUT_DIR/full.yaml"
-k -n yypt-dev rollout status deployment/coa-sdm-sqs --timeout=300s
-k -n yypt-dev logs deployment/coa-sdm-sqs --tail=30
-k -n yypt-dev get pvc,pods,deployments,services
-```
-
-建表 Job 若失败，先看 Job 日志和凭据/endpoint。重跑已存在且结束的 Job 需在核实结果后删除该 Job，再 apply，不能靠更改不可变 template 强制覆盖。管理员 Secret 在建表验收完成后可删除，不在后端 Pod 中复用。
-
-先逐个检查启动，暂不等待整个后端 rollout。API 与扫描 worker 可在 SQL 等待时工作，Service coa-sdm-api 允许发布未就绪地址，供首次登记/扫描使用。因此这条内部 Service 的访问权限应限制到可信前端/操作员。
-
-```bash
-k -n yypt-dev logs deployment/coa-sdm-ttl -c api --tail=100
-k -n yypt-dev logs deployment/coa-sdm-ttl -c sdm-worker --tail=100
-k -n yypt-dev logs deployment/coa-sdm-ttl -c review-worker --tail=50
-k -n yypt-dev logs deployment/coa-sdm-ttl -c sql --tail=30
-k -n yypt-dev rollout status deployment/coa-sdm-web --timeout=600s
-```
-
-若 PVC 权限不满足，先修正 CSI/fsGroup 或由存储管理员按 UID/GID 1000 初始化，不直接将业务 Pod 改成 root。应用启动的实际外部调用还需相应表/桶/队列可用，ConfigMap 和 Secret 存在本身不证明依赖已初始化。
+安装脚本默认使用 kubectl。下文的 k 命令可定义为 k() { kubectl "$@"; }，或沿用已选择 context 的 Rancher 包装器。
 
 ## 首次扫描、身份和业务验收
 
