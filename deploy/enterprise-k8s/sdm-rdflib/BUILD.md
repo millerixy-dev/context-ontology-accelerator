@@ -289,3 +289,30 @@ Prepare.Dockerfile 分为 prepare、quality、artifacts。prepare 生成合约�
 脚本模式仍运行 prepare-images.sh 完整检查。仅准备产物可设置 COA_PREPARE_ONLY=1，独立检查使用 quality-check.sh。发布必须依赖 quality 成功标记。缓存能否跨任务复用取决于 CodeArts 构建节点是否复用 Docker 镜像和 BuildKit 存储。应在节点或构建池配置中保留缓存，不能通过 Docker build 参数保证持久化。源码变化后会重新运行对应阶段。
 
 本次验证还修复了 Web 门禁中的未使用导入和测试格式问题，并将两个新增的 Playwright 验收目录从 Vitest 收集范围中分离。浏览器验收仍由原有 Playwright 配置执行；单测与覆盖率阈值保持完整。三阶段目标可用 docker build --call targets 检查。实际提速需要对比同一 CodeArts 节点及相同缓存条件，本机耗时不作为企业构建池性能承诺。
+
+### Rancher CD 镜像升级
+
+在 8 行 Docker 构建和推送成功之后，启用一个「使用自定义构建环境」步骤，镜像沿用企业提供的 `swr.cn-east-221.xhszjs.cn/library/rancher-cli-k8s:latest`。该环境需要 Bash、/usr/bin/rancher，以及同一提交的源码检出目录。命令填写以下内容。
+
+```bash
+set +x
+set -eu
+cd "$WORKSPACE"
+bash deploy/enterprise-k8s/sdm-rdflib/deploy-rancher.sh
+```
+
+| 参数 | 默认值或来源 |
+|---|---|
+| rancherToken | 现有 Rancher 机密变量 |
+| rancherUrl | https://rancher2.xhsceis.com/v3 |
+| rancherContext | c-j8hlp:p-jrkdz，沿用示例，执行前确认属于 COA 的目标项目 |
+| rancherNamespace | yypt-dev，沿用示例，执行前确认 COA 已部署在此命名空间 |
+| REGISTRY_NS | szcx_yypt |
+| COMMIT_ID | 与构建、推送完全相同的完整 40 位提交号 |
+| COA_BACKEND_DEPLOYMENT | coa-sdm-ttl |
+| COA_WEB_DEPLOYMENT | coa-sdm-web |
+| COA_ROLLOUT_TIMEOUT | 600s |
+
+不要使用示例项目的 COMMIT_ID_SHORTER，当前镜像标签为完整 COMMIT_ID。脚本在更新前检查两个 Deployment 及容器名称，将后端六个容器在一次 set image 中更新，等待后端就绪后更新前端并等待就绪。auth-db、oidc 两个 socat sidecar 保持当前镜像。rollout 超时即返回失败，前端不会在后端失败后继续更新；不自动回滚。
+
+本步骤用于已有 full 装配的镜像升级。首次部署需要先在目标命名空间准备 README 中列出的 ConfigMap、Secret、PVC、Service、运行配置和镜像拉取凭据，并通过环境化 Kustomize 清单创建两个 Deployment。脚本不创建这些资源，也不更新初始化 Job 或执行表结构迁移。镜像更新会重建后端 Pod，实际可用性取决于存储访问模式、就绪探针和集群滚动发布策略。rollout 成功后仍需验证真实 SDM、OIDC 和业务查询。此处仅完成脚本及模拟测试，未访问目标 Rancher 或部署集群。
