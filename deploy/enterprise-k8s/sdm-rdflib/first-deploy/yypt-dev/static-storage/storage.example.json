@@ -1,13 +1,5 @@
 {
-  "version": 1,
-  "nfs": {
-    "server": "192.168.100.166",
-    "root": "/ZJS_SZCX_SMTP/coa/yypt-dev",
-    "mountOptions": [
-      "hard",
-      "proto=tcp"
-    ]
-  },
+  "version": 2,
   "local": {
     "node": "REPLACE_LINUX_AMD64_NODE",
     "root": "/var/lib/coa/yypt-dev"

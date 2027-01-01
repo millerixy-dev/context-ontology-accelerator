@@ -29,7 +29,7 @@ CodeArts 当前页面拒绝 `tag@sha256` 镜像名，报 DEV.CB.032042。页面�
 
 流水线已保存 COA 首装步骤的工具镜像、配置包还原及首装命令，并新增 rancherContext、COA_CONFIG_DIR、COA_OUTPUT_DIR、COA_CONFIG_PARTS 和 STORAGE_CLASS。rancherToken、REGISTRY_PASSWORD 已设为私密参数，原值保持。私有配置尚未补齐时 COA_CONFIG_PARTS=0，首装步骤保持禁用；未启动构建或部署。
 
-目标集群 c-j8hlp 当前登录身份可见的 StorageClasses 列表为空，已有 PV 以 NFS 为主。当前 render.py/install.sh 要求真实存在的 StorageClass，不能填一个任意名称后期待 PVC 自动绑定。当前已实现 [3 个 NFS 应用卷 + 3 个节点本地数据库卷的静态绑定](STATIC_STORAGE.md)，由管理员预建六个专用 PV/PVC，静态 CD 不再查询 StorageClass；不要复用其他业务的 PVC，也不要将已有 NFS 未经验证当作 SQLite 存储。本次未创建 StorageClass、PV 或其他集群资源。
+目标集群 c-j8hlp 已检查的 StorageClasses 列表为空。当前已实现 [同一 Worker 上六个静态 local PV 的绑定](STATIC_STORAGE.md)，由管理员按实际 Linux amd64 节点和 95Gi 参考容量的持久盘准备目录、预建六组 PV/PVC。静态 CD 不查询 StorageClass，私有 storage-static.json 使用 version=2。动态入口仍需真实 StorageClass。当前账号此前实测无 PV 创建权限，本次 Rancher 页面仍空白，实际节点与磁盘尚未核实，尚未创建集群资源。
 
 若使用私密参数传递配置包，COA_CONFIG_PARTS 为数量，COA_CONFIG_001 起的每个分片均开启私密。包格式为 gzip 压缩的 JSON 字典（相对文件路径 → 文件字节的 Base64），整体再 Base64 编码并按每 1000 字符分片；完整配置在命令中还原到 /tmp/coa-yypt-dev-config，再调用 rancher-first-deploy.sh。本机目录路径不会自动上传为包；需先完成管理员、SDM、模型服务和仓库认证配置。0 仅表示未就绪，不能作为可部署配置。
 
@@ -285,7 +285,7 @@ kubectl -n yypt-dev logs deployment/coa-sdm-ttl -c sdm-worker --tail=100
 kubectl -n yypt-dev logs deployment/coa-sdm-ttl -c sql --tail=100
 ```
 
-构建通过、首装 Job 成功、业务验收是三个独立结果。目标集群还需验证 CSI 权限、NetworkPolicy、真实 SDM/模型访问及 Scan → Model → Serve 的已实现功能；未实现的归纳/关联能力以 [构建方案中的交付边界](../../BUILD.md#1-交付目标与现有边界) 为准。
+构建通过、首装 Job 成功、业务验收是三个独立结果。目标集群还需验证存储权限和磁盘、NetworkPolicy、真实 SDM/模型访问及 Scan → Model → Serve 的已实现功能；未实现的归纳/关联能力以 [构建方案中的交付边界](../../BUILD.md#1-交付目标与现有边界) 为准。
 
 初始化失败先读 Job 日志。已完成的 Job 只有在需要明确重跑初始化、核对过现有数据后才删除再运行入口，不删除 PVC 或数据库重试；失败的 Job 也应先修复根因再按相同流程重建。PostgreSQL Secret 改密码不会自动修改库内用户密码，不能用重新生成 infra.env 代替轮换。
 

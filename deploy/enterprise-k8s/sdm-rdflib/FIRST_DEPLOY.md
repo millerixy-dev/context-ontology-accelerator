@@ -1,6 +1,6 @@
 # yypt-dev 首次部署
 
-当前采用 [六个专用静态 PV 方案](first-deploy/yypt-dev/STATIC_STORAGE.md)：三个应用卷使用已核对 NFS 的专用子目录，三个数据库卷使用带 nodeAffinity 的节点本地盘；不要求 StorageClass。先由管理员准备目录并预绑定六个 PVC，再运行 CD。
+当前采用 [六个专用静态 PV 方案](first-deploy/yypt-dev/STATIC_STORAGE.md)：六个卷全部使用同一 Linux amd64 Worker 的 ext4/xfs 持久盘专用目录，全部带相同 nodeAffinity；不要求 StorageClass。先由管理员准备目录并预绑定六个 PVC，再运行 CD。
 
 CodeArts 参数表、CD 工具镜像与可直接粘贴的完整命令见 [Rancher 首次部署配置](first-deploy/yypt-dev/RANCHER_FIRST_DEPLOY.md)。
 

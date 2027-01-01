@@ -16,21 +16,29 @@ PLAN_ANNOTATION = "coa.semanticfabric.io/storage-plan"
 
 
 def load_plan(path: Path) -> dict[str, Any]:
-    """Validate an explicit NFS application/local database storage configuration."""
+    """Validate a single-worker local plan or the legacy mixed storage plan."""
     plan = json.loads(path.read_text())
-    if not isinstance(plan, dict) or set(plan) != {"version", "nfs", "local"} or plan["version"] != 1:
-        raise ValueError("storage plan must contain version=1, nfs and local")
-    nfs, local = plan["nfs"], plan["local"]
-    if not isinstance(nfs, dict) or set(nfs) != {"server", "root", "mountOptions"}:
-        raise ValueError("nfs requires server, root and mountOptions")
+    if not isinstance(plan, dict):
+        raise ValueError("storage plan must be an object")
+    version = plan.get("version")
+    if version == 2 and set(plan) == {"version", "local"}:
+        sections = [plan["local"]]
+        addresses = [plan["local"].get("node")] if isinstance(plan["local"], dict) else []
+    elif version == 1 and set(plan) == {"version", "nfs", "local"}:
+        nfs = plan["nfs"]
+        if not isinstance(nfs, dict) or set(nfs) != {"server", "root", "mountOptions"}:
+            raise ValueError("legacy nfs requires server, root and mountOptions")
+        sections = [nfs, plan["local"]]
+        addresses = [nfs["server"], plan["local"].get("node")] if isinstance(plan["local"], dict) else []
+    else:
+        raise ValueError("use version=2 with local, or legacy version=1 with nfs and local")
+    local = plan["local"]
     if not isinstance(local, dict) or set(local) != {"node", "root"}:
         raise ValueError("local requires node and root")
-    for value in (nfs["server"], local["node"]):
+    for value in addresses:
         if not isinstance(value, str) or len(value) > 253 or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", value):
-            raise ValueError(
-                "NFS server and local hostname must be real addresses/hostname labels without placeholders"
-            )
-    for section in (nfs, local):
+            raise ValueError("storage addresses/hostname labels must be real values without placeholders")
+    for section in sections:
         value = section["root"]
         if not isinstance(value, str) or any(char in value for char in ("\n", "\r", "\0")):
             raise ValueError("storage root must be an absolute dedicated yypt-dev path")
@@ -39,7 +47,9 @@ def load_plan(path: Path) -> dict[str, Any]:
             raise ValueError("storage root must be an absolute dedicated directory ending in yypt-dev")
         if str(path_value) != value:
             raise ValueError("storage root must be normalized without a trailing slash")
-    options = nfs["mountOptions"]
+    if version == 2:
+        return plan
+    options = plan["nfs"]["mountOptions"]
     allowed = {"hard", "proto=tcp", "nfsvers=3", "nfsvers=4", "nfsvers=4.1", "nfsvers=4.2"}
     if not isinstance(options, list) or not all(isinstance(item, str) and item in allowed for item in options):
         raise ValueError("only hard, proto=tcp and one verified nfsvers option are allowed")
@@ -58,9 +68,10 @@ def storage_manifests(plan: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[
     for pv in pvs:
         spec = pv["spec"]
         role = pv["metadata"]["labels"]["coa.semanticfabric.io/storage-role"]
-        if "nfs" in spec:
-            spec["nfs"]["server"] = plan["nfs"]["server"]
-            spec["nfs"]["path"] = plan["nfs"]["root"] + "/" + role
+        if plan["version"] == 1 and role in {"ttl-releases", "ttl-revisions", "sdm-state"}:
+            del spec["local"]
+            del spec["nodeAffinity"]
+            spec["nfs"] = {"server": plan["nfs"]["server"], "path": plan["nfs"]["root"] + "/" + role, "readOnly": False}
             spec["mountOptions"] = plan["nfs"]["mountOptions"]
         else:
             spec["local"]["path"] = plan["local"]["root"] + "/" + role

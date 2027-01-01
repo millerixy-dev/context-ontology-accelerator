@@ -16,13 +16,16 @@ spec:
   claimRef:
     namespace: yypt-dev
     name: coa-sdm-ttl-releases
-  mountOptions:
-  - hard
-  - proto=tcp
-  nfs:
-    server: REPLACE_NFS_SERVER
-    path: REPLACE_NFS_ROOT/ttl-releases
-    readOnly: false
+  local:
+    path: REPLACE_LOCAL_ROOT/ttl-releases
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - REPLACE_LINUX_AMD64_NODE
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -41,13 +44,16 @@ spec:
   claimRef:
     namespace: yypt-dev
     name: coa-sdm-ttl-revisions
-  mountOptions:
-  - hard
-  - proto=tcp
-  nfs:
-    server: REPLACE_NFS_SERVER
-    path: REPLACE_NFS_ROOT/ttl-revisions
-    readOnly: false
+  local:
+    path: REPLACE_LOCAL_ROOT/ttl-revisions
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - REPLACE_LINUX_AMD64_NODE
 ---
 apiVersion: v1
 kind: PersistentVolume
@@ -66,13 +72,16 @@ spec:
   claimRef:
     namespace: yypt-dev
     name: coa-sdm-ttl-state
-  mountOptions:
-  - hard
-  - proto=tcp
-  nfs:
-    server: REPLACE_NFS_SERVER
-    path: REPLACE_NFS_ROOT/sdm-state
-    readOnly: false
+  local:
+    path: REPLACE_LOCAL_ROOT/sdm-state
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - REPLACE_LINUX_AMD64_NODE
 ---
 apiVersion: v1
 kind: PersistentVolume

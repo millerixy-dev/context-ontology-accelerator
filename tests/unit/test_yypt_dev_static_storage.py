@@ -17,10 +17,13 @@ MODULE = runpy.run_path(str(DIRECTORY / "static_storage.py"))
 PROBE = DIRECTORY / "static-storage/nfs_probe.py"
 
 
-@pytest.fixture
-def plan_file(tmp_path):
+@pytest.fixture(params=[1, 2])
+def plan_file(tmp_path, request):
     plan = json.loads((DIRECTORY / "static-storage/storage.example.json").read_text())
     plan["local"]["node"] = "fixture-db-worker"
+    plan["version"] = request.param
+    if request.param == 1:
+        plan["nfs"] = {"server": "192.0.2.1", "root": "/exports/coa/yypt-dev", "mountOptions": ["hard", "proto=tcp"]}
     path = tmp_path / "storage-static.json"
     path.write_text(json.dumps(plan))
     return path
@@ -73,8 +76,14 @@ def test_static_storage_reserves_exactly_six_distinct_paths_and_claims(plan_file
             assert spec["nodeAffinity"]["required"]["nodeSelectorTerms"][0]["matchExpressions"] == [
                 {"key": "kubernetes.io/hostname", "operator": "In", "values": ["fixture-db-worker"]}
             ]
-    assert len(nfs_paths) == len(local_paths) == 3
-    assert {Path(path).name for path in local_paths} == {"extenddb", "seaweedfs", "postgres"}
+    version = json.loads(plan_file.read_text())["version"]
+    assert len(nfs_paths) == (3 if version == 1 else 0)
+    assert len(local_paths) == (3 if version == 1 else 6)
+    expected_roles = {"extenddb", "seaweedfs", "postgres"}
+    if version == 2:
+        expected_roles |= {"ttl-releases", "ttl-revisions", "sdm-state"}
+        assert all("mountOptions" not in pv["spec"] for pv in pvs)
+    assert {Path(path).name for path in local_paths} == expected_roles
     seen = set()
     for phase in ("infra", "apps"):
         for obj in yaml.safe_load_all((output / f"{phase}.yaml").read_text()):
@@ -99,11 +108,13 @@ def test_invalid_storage_plans_are_rejected_before_manifests_are_written(plan_fi
     if invalid == "placeholder-node":
         plan["local"]["node"] = "REPLACE_NODE"
     elif invalid == "shared-root":
-        plan["nfs"]["root"] = "/ZJS_SZCX_SMTP"
-    elif invalid in {"soft", "nolock"}:
-        plan["nfs"]["mountOptions"].append(invalid)
+        plan["local"]["root"] = "/shared"
     else:
-        plan["nfs"]["mountOptions"] += ["nfsvers=3", "nfsvers=4.1"]
+        plan["nfs"] = {"server": "192.0.2.1", "root": "/exports/coa/yypt-dev", "mountOptions": ["hard", "proto=tcp"]}
+        if invalid in {"soft", "nolock"}:
+            plan["nfs"]["mountOptions"].append(invalid)
+        else:
+            plan["nfs"]["mountOptions"] += ["nfsvers=3", "nfsvers=4.1"]
     plan_file.write_text(json.dumps(plan))
     output = tmp_path / "render"
     assert render_static(plan_file, output).returncode != 0

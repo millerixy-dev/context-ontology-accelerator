@@ -17,7 +17,7 @@ CodeArts 使用者先按 [Rancher 首次部署配置](RANCHER_FIRST_DEPLOY.md) �
 | socat | 现有后端的 auth-db、oidc 两个 sidecar | 内网镜像分别转发 ExtendDB 与 Keycloak，以满足现有回环地址约束 |
 | coa-infra-bootstrap | 临时 Job | 创建逻辑表、索引、TTL、桶、realm、客户端、管理员角色与 OIDC 绑定 |
 
-现有应用另外保留 3 个 PVC；本方案新增 3 个 StatefulSet PVC，共 6 个。必须使用 render.py 渲染：静态分支为六个 PVC 和 StatefulSet data 模板写入空 storageClassName 与专用 volumeName；保留的动态分支才写入现场 StorageClass。无自动主从复制或高可用承诺。不要给 SQLite 服务扩副本，也不要让多个实例共享同一 SQLite 文件。本次固定摘要的 ExtendDB 镜像已实测为 SQLite WAL；静态分支将其与 SeaweedFS、PostgreSQL 一起放在节点本地 ext4/xfs 持久盘，不能将 NFS 目录作为这些 local PV 的来源。应用三个卷使用 NFS 前需按静态存储文档验收。备份必须覆盖 SQLite 一致性快照、SeaweedFS master/filer/volume 同版快照及 PostgreSQL 备份；不能只备份对象 volume 而丢失 filer 元数据。
+现有应用另外保留 3 个 PVC；本方案新增 3 个 StatefulSet PVC，共 6 个。必须使用 render.py 渲染：静态分支为六个 PVC 和 StatefulSet data 模板写入空 storageClassName 与专用 volumeName；保留的动态分支才写入现场 StorageClass。无自动主从复制或高可用承诺。不要给 SQLite 服务扩副本，也不要让多个实例共享同一 SQLite 文件。本次固定摘要的 ExtendDB 镜像已实测为 SQLite WAL；静态分支将其与 SeaweedFS、PostgreSQL 一起放在节点本地 ext4/xfs 持久盘，不能将 NFS 目录作为这些 local PV 的来源。应用三个卷也使用同一 Worker 的 local PV，六个目录参考总容量 95Gi，按静态存储文档核对持久盘、权限及备份。备份必须覆盖 SQLite 一致性快照、SeaweedFS master/filer/volume 同版快照及 PostgreSQL 备份；不能只备份对象 volume 而丢失 filer 元数据。
 
 ### 开发环境边界
 
