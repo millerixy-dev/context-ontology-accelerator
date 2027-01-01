@@ -28,7 +28,7 @@
 | `coa-sdm-backend` | common/授权、model-runtime、Engine/归纳/提案/版本/TTL 发布、control-plane、sources、SDM connector、Serve、MCP、RDFLib、SQL 生成/防火墙/执行、目录/资产/评审、Smithy 合约/OpenAPI、Java/HermiT | 6 个主进程为 api、sdm-worker、review-worker、engine、mcp、sql。api 内含 SDM Entry、Assets、Catalog |
 | `coa-sdm-web` | React 生产 dist、Nginx 与同源 API 代理配置 | 1 个 Web 容器；Nginx 有 master/worker |
 
-内部构建基础为 `coa-serve`，包含已锁定的 Serve/MCP/common/model-runtime；统一 Dockerfile 再按同一 uv.lock 安装 Model、控制面、Sources 和生成合约，并加入 Java/HermiT。构建共生成 3 个标签，最终只发布 2 个，不再构建独立 Engine 基础镜像。
+内部构建基础为 `coa-serve`，包含已锁定的 Serve/MCP/common/model-runtime；统一 Dockerfile 再按同一 uv.lock 安装 Model、控制面、Sources 和生成合约，并加入 Java/HermiT。脚本模式生成 3 个标签，图形化任务另生成临时标签 `coa-prepare`，最终只发布 2 个，不再构建独立 Engine 基础镜像。
 
 `full` 保留一个 8 容器的应用 Pod（6 后端 + 2 socat），另有一个 Web Pod，共 9 个常驻容器。初始化 Job 为临时任务；探针、Nginx worker 和推理子进程另计。统一 API 使用扫描存储身份，各 worker 和查询端分别挂载所需凭据。
 
@@ -72,7 +72,7 @@ flowchart LR
 
 ### CodeArts 控制台逐行配置
 
-在同一个 x86 Docker 任务中按顺序执行，构建上下文均为仓库根目录。先执行下文 4.2 的合约生成和前端构建。“执行Docker命令”步骤的参数白名单拒绝 `--platform`，报错 `DEV.CB.0210088`。请使用原生 Linux x86_64 Docker 构建节点，确认默认构建平台为 linux/amd64，且支持 Dockerfile 专用 `.dockerignore`。如需显式指定平台，使用可执行完整 Docker CLI 的 Shell 步骤调用 `build-images.sh`。
+在同一个 x86 Docker 任务中按顺序执行，构建上下文均为仓库根目录。禁用独立的 COA 前置构建、预拉取及旧 Shell 步骤。第 2 行在登录后执行 4.2 的脚本，失败即停。四次 build 必须共用同一 BuildKit Docker 守护进程和镜像存储，使用干净检出目录。此图形化流程待企业构建池验证。“执行Docker命令”步骤的参数白名单拒绝 `--platform`，报错 `DEV.CB.0210088`。请使用原生 Linux x86_64 Docker 构建节点，确认默认构建平台为 linux/amd64，且支持 Dockerfile 专用 `.dockerignore`。如需显式指定平台，使用可执行完整 Docker CLI 的 Shell 步骤调用 `build-images.sh`。
 
 #### 构建参数
 
@@ -85,7 +85,7 @@ flowchart LR
 | `REGISTRY_USER` | `a_tc_wangzhipeng` | 仓库登录账号 |
 | `REGISTRY_PASSWORD` | 机密变量，绑定仓库密码 | Docker 登录，关闭命令回显 |
 | `COMMIT_ID` | 构建任务注入的完整 Git 提交 SHA | 临时镜像和两个发布镜像的统一标签 |
-| `AL2023_RPM_BASEURL` | 可选，内网 AL2023 x86_64 RPM 仓库根地址 | 配置后按下方排障说明传给第 2、3 行 |
+| `AL2023_RPM_BASEURL` | 可选，内网 AL2023 x86_64 RPM 仓库根地址 | 配置后按下方排障说明传给第 3、4 行 |
 
 先将现有 `PASSWORD` 对应的仓库凭据绑定到机密变量 `REGISTRY_PASSWORD`，再更新第 1 行。若构建环境缺少 `COMMIT_ID`，在检出后用 `git rev-parse HEAD` 获取提交号并传给 Docker 任务。
 
@@ -93,33 +93,34 @@ flowchart LR
 
 #### Docker 命令
 
-按顺序选择命令，将对应内容粘贴到“参数”栏。第 2 行生成临时基础镜像，第 3 行通过 `SERVE_IMAGE` 引用它。仅推送第 3、4 行的产物。第 7 行退出仓库。
+按顺序选择命令，将对应内容粘贴到“参数”栏。第 2 行将生成文件保存到 coa-prepare，第 3 行生成 coa-serve。第 4、5 行通过 PREPARE_IMAGE 使用同一提交的产物，仅推送这两个业务镜像。可保留原有已验证的 login 和机密变量绑定。
 
 | 行号 | 命令 | 参数 |
 |---|---|---|
 | 1 | login | `registry-3rd.xhszjs.com -u ${REGISTRY_USER} -p ${REGISTRY_PASSWORD}` |
-| 2 | build | `-f packages/context-manager/Dockerfile --build-arg AMAZONLINUX_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/amazonlinux@sha256:fe18d1ee02440b6480eb4a045be052e9aeaf9bf5029368f09d3425ddab2bfa0a --build-arg PIP_INDEX_URL=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ -t coa-serve:${COMMIT_ID} .` |
-| 3 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Dockerfile --build-arg SERVE_IMAGE=coa-serve:${COMMIT_ID} --build-arg PIP_INDEX_URL=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID} .` |
-| 4 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Web.Dockerfile -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID} .` |
-| 5 | push | `registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID}` |
-| 6 | push | `registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID}` |
-| 7 | logout | `registry-3rd.xhszjs.com` |
+| 2 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Prepare.Dockerfile --build-arg TOOLS_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/coa-build-tools:amd64-v1 -t coa-prepare:${COMMIT_ID} .` |
+| 3 | build | `-f packages/context-manager/Dockerfile --build-arg AMAZONLINUX_IMAGE=registry-3rd.xhszjs.com/szcx_yypt/amazonlinux@sha256:fe18d1ee02440b6480eb4a045be052e9aeaf9bf5029368f09d3425ddab2bfa0a --build-arg PIP_INDEX_URL=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ -t coa-serve:${COMMIT_ID} .` |
+| 4 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Dockerfile --build-arg PREPARE_IMAGE=coa-prepare:${COMMIT_ID} --build-arg SERVE_IMAGE=coa-serve:${COMMIT_ID} --build-arg PIP_INDEX_URL=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ --build-arg UV_DEFAULT_INDEX=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/ -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID} .` |
+| 5 | build | `-f deploy/enterprise-k8s/sdm-rdflib/Web.Dockerfile --build-arg PREPARE_IMAGE=coa-prepare:${COMMIT_ID} -t registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID} .` |
+| 6 | push | `registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-backend:${COMMIT_ID}` |
+| 7 | push | `registry-3rd.xhszjs.com/${REGISTRY_NS}/coa-sdm-web:${COMMIT_ID}` |
+| 8 | logout | `registry-3rd.xhszjs.com` |
 
-第 2 行使用内网 Amazon Linux 镜像。第 2、3 行直接使用清华 PyPI 镜像地址，构建池需能访问该地址。RPM 仓库另行配置，见下方排障说明。前端基础镜像由 Web.Dockerfile 固定，内网需能拉取该镜像或使用对应镜像代理。手工配置直接使用仓库标签。若需自动冒烟、摘要清单及离线归档，使用仓库 CodeArts 流水线。
+第 2 行需能拉取工具镜像并访问 Gradle、Maven、npm 和 Python 依赖源。第 3 行使用内网 Amazon Linux 镜像。第 3、4 行直接使用清华 PyPI 镜像地址，构建池需能访问该地址。RPM 仓库另行配置，见下方排障说明。前端基础镜像由 Web.Dockerfile 固定，内网需能拉取该镜像或使用对应镜像代理。手工配置直接使用仓库标签。若需自动冒烟、摘要清单及离线归档，使用仓库 CodeArts 流水线。
 
 
 ### 构建池排障
 
 - `COCT.1140009.400` 表示 CodeArts 在解析参数时找不到任务变量。使用 `${PIP_INDEX_URL}` 前，在任务参数中定义同名变量并填入实际可访问的 Python Simple 索引地址。仅在前置 Shell 中 export 变量无法保证后续 Docker 步骤可见。
-- 核对构建任务绑定的 CodeHub 分支。若 GitHub 与 CodeHub 分支同名但提交不同，先同步目标提交，再核对检出日志。旧任务遇到 uv 安装失败会跳过质量检查及生成步骤。构建池需预置 Python 3.12 和 uv 或可用的 pip，并按 4.2 生成合约及 Web dist。
+- 核对构建任务绑定的 CodeHub 分支。若 GitHub 与 CodeHub 分支同名但提交不同，先同步目标提交，再核对检出日志。旧任务遇到 uv 安装失败会跳过质量检查及生成步骤。图形化任务由第 2 行提供工具链。若找不到 coa-prepare，检查第 2 行日志、提交标签和 Docker 镜像存储是否共用。
 
-- 若 `coa-serve` 在 `pip install uv==0.13.4` 报 `from versions: none`，检查 Docker 构建网络能否访问 Python 包索引，以及镜像源是否已同步该版本的 Linux x86_64 wheel。第 2、3 行都传入 `--build-arg PIP_INDEX_URL=${PIP_INDEX_URL} --build-arg UV_DEFAULT_INDEX=${PIP_INDEX_URL}`，将任务变量指向已验证的内网 Simple 索引。使用无凭据的地址，避免把密钥写入构建参数。pip 安装 uv，uv 再从索引解析应用依赖。
-- 若随后出现 `No such image: coa-serve`，先检查第 2 行是否成功生成基础镜像。核对 `git rev-parse HEAD`、`COMMIT_ID` 与预期发布提交，确认仓库包含 `deploy/enterprise-k8s/sdm-rdflib/unified_api.py`。
-- Amazon Linux 的 dnf 使用独立的 RPM 源。即使基础镜像来自内网，构建仍会访问 RPM 仓库。若 CDN 超时，在 CodeArts 任务中定义 `AL2023_RPM_BASEURL` 为企业 AL2023 x86_64 RPM 仓库的 HTTPS 根地址，目录下应有 `repodata/repomd.xml`，且包含 Python 3.12、Corretto 21 和依赖包。手工任务在第 2、3 行各加入 `--build-arg AL2023_RPM_BASEURL=${AL2023_RPM_BASEURL}`。脚本模式通过同名环境变量传递。未配置时使用原仓库。两种模式均校验 RPM 签名，仓库刷新失败时终止构建。
+- 若 `coa-serve` 在 `pip install uv==0.13.4` 报 `from versions: none`，检查 Docker 构建网络能否访问 Python 包索引，以及镜像源是否已同步该版本的 Linux x86_64 wheel。第 3、4 行都传入 `--build-arg PIP_INDEX_URL=${PIP_INDEX_URL} --build-arg UV_DEFAULT_INDEX=${PIP_INDEX_URL}`，将任务变量指向已验证的内网 Simple 索引。使用无凭据的地址，避免把密钥写入构建参数。pip 安装 uv，uv 再从索引解析应用依赖。
+- 若随后出现 `No such image: coa-serve`，先检查第 3 行是否成功生成基础镜像。核对 `git rev-parse HEAD`、`COMMIT_ID` 与预期发布提交，确认仓库包含 `deploy/enterprise-k8s/sdm-rdflib/unified_api.py`。
+- Amazon Linux 的 dnf 使用独立的 RPM 源。即使基础镜像来自内网，构建仍会访问 RPM 仓库。若 CDN 超时，在 CodeArts 任务中定义 `AL2023_RPM_BASEURL` 为企业 AL2023 x86_64 RPM 仓库的 HTTPS 根地址，目录下应有 `repodata/repomd.xml`，且包含 Python 3.12、Corretto 21 和依赖包。手工任务在第 3、4 行各加入 `--build-arg AL2023_RPM_BASEURL=${AL2023_RPM_BASEURL}`。脚本模式通过同名环境变量传递。未配置时使用原仓库。两种模式均校验 RPM 签名，仓库刷新失败时终止构建。
 
 ### 4.1 工具与输入
 
-构建节点准备 Python 3.12、uv 0.13.4 或可用的 pip、Node 22.23.4、pnpm 10.34.5、JDK 17、kubectl/Kustomize，以及可运行项目 Dockerfile 的 Docker/BuildKit。Dockerfile 自身用到的 JRE/工具按镜像定义提供；此 SDM 路线不构建 Athena connector，因此不需要为它执行 Maven 连接器流程。
+图形化任务由工具镜像提供语言工具链。脚本模式的构建节点准备 Python 3.12、uv 0.13.4 或可用的 pip、Node 22.23.4、pnpm 10.34.5、JDK 17、kubectl/Kustomize，以及可运行项目 Dockerfile 的 Docker/BuildKit。Dockerfile 自身用到的 JRE/工具按镜像定义提供；此 SDM 路线不构建 Athena connector，因此不需要为它执行 Maven 连接器流程。
 
 截图中的工具版本名称不能证明实际 Docker 服务端兼容性，先执行 `docker version` 和 `docker info` 确认；如旧环境无法解析现有 Dockerfile，升级构建服务端后再用，不能绕过项目构建步骤。
 
@@ -127,7 +128,7 @@ flowchart LR
 
 ### 4.2 合约、前端和 Python 环境
 
-在 CodeArts 的“执行Docker命令”之前增加“执行 Shell 命令”步骤，两个步骤使用同一检出目录和工作空间。将失败后继续执行设为关闭，确保生成失败时停止构建和发布。仓库流水线已在 PRE_BUILD 调用同一脚本。
+图形化任务由 Prepare.Dockerfile 在 /workspace 中执行脚本，生成文件保存在临时镜像中，无需挂载宿主机目录。以下 Shell 说明仅适用于独立脚本模式，省略 PREPARE_IMAGE 时 BuildKit 从工作目录读取产物。将失败后继续执行设为关闭，确保生成失败时停止构建和发布。仓库流水线已在 PRE_BUILD 调用同一脚本。
 
 ```sh
 set -eu

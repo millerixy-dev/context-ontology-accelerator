@@ -1,0 +1,24 @@
+# Use a clean checkout. Exclude credentials, local state and generated inputs.
+**/.git
+**/.env
+**/.env.local
+**/.env.*.local
+**/.npmrc
+**/.aws
+**/.ssh
+**/.kube
+**/.venv
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.gradle
+**/.nx
+**/*.egg-info
+models/build
+smithy-generated
+packages/web-app/dist
+libs/ts-shared/dist
+release

@@ -135,3 +135,26 @@ def test_release_render_changes_only_application_images():
         assert new == old
     jobs = [obj for obj in yaml.safe_load_all(module["render"]("scan-tables", refs)) if obj["kind"] == "Job"]
     assert jobs[0]["spec"]["template"]["spec"]["containers"][0]["image"] == refs["coa-sdm-backend"]
+
+
+def test_codearts_prepare_exports_inputs_for_both_release_images():
+    prepare = (ROUTE / "Prepare.Dockerfile").read_text()
+    assert "RUN bash deploy/enterprise-k8s/sdm-rdflib/prepare-images.sh" in prepare
+    assert "rm -f packages/web-app/dist/runtime-config.json" in prepare
+    exported = prepare.split("FROM scratch\n")[1]
+    for filename, paths in {
+        "Dockerfile": (
+            "smithy-generated/control-plane-python-server/",
+            "smithy-generated/openapi/openapi/*.openapi.json",
+        ),
+        "Web.Dockerfile": ("packages/web-app/dist/",),
+    }.items():
+        dockerfile = (ROUTE / filename).read_text()
+        assert "ARG PREPARE_IMAGE=local-inputs" in dockerfile
+        assert "FROM scratch AS local-inputs" in dockerfile
+        assert "FROM ${PREPARE_IMAGE} AS inputs" in dockerfile
+        for path in paths:
+            dest = "/workspace/" + path.split("*")[0]
+            assert f"COPY --from=prepare /workspace/{path} {dest}\n" in exported
+            assert f"COPY {path} {dest}\n" in dockerfile
+            assert f"COPY --from=inputs /workspace/{path} " in dockerfile

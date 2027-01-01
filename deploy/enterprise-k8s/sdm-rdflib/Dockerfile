@@ -1,6 +1,14 @@
 # One backend image, one foreground command per Kubernetes container.
 # Build context: repository root, after generating the Smithy contracts.
 ARG SERVE_IMAGE=coa-serve:local
+# BuildKit skips the local COPY stage when CodeArts supplies a prepared image.
+ARG PREPARE_IMAGE=local-inputs
+FROM scratch AS local-inputs
+COPY smithy-generated/control-plane-python-server/ /workspace/smithy-generated/control-plane-python-server/
+COPY smithy-generated/openapi/openapi/*.openapi.json /workspace/smithy-generated/openapi/openapi/
+
+FROM ${PREPARE_IMAGE} AS inputs
+
 FROM ${SERVE_IMAGE} AS backend
 USER root
 ARG PIP_INDEX_URL
@@ -13,7 +21,7 @@ RUN sh /tmp/install-al2023-rpms.sh java-21-amazon-corretto-headless findutils &&
     rm /tmp/install-al2023-rpms.sh
 COPY uv.lock scripts/uv_lock_constraints.py /tmp/lock/
 RUN python /tmp/lock/uv_lock_constraints.py /tmp/lock/uv.lock > /tmp/constraints.txt && rm -rf /tmp/lock/
-COPY smithy-generated/control-plane-python-server/ /tmp/backend/control-plane-server/
+COPY --from=inputs /workspace/smithy-generated/control-plane-python-server/ /tmp/backend/control-plane-server/
 COPY packages/ontology-engine/pyproject.toml /tmp/backend/ontology/pyproject.toml
 COPY packages/ontology-engine/src/ /tmp/backend/ontology/src/
 COPY packages/control-plane/pyproject.toml /tmp/backend/control-plane/pyproject.toml
@@ -31,7 +39,7 @@ RUN pip install --no-cache-dir uv==0.13.4 && \
 RUN PELLET_DIR="$(python -c 'import owlready2, os; print(os.path.join(os.path.dirname(owlready2.__file__), "pellet"))')" && \
     find "$PELLET_DIR" -mindepth 1 -delete && python -c 'import owlready2' && \
     python -m pip check
-COPY smithy-generated/openapi/openapi/*.openapi.json /app/smithy-generated/openapi/openapi/
+COPY --from=inputs /workspace/smithy-generated/openapi/openapi/*.openapi.json /app/smithy-generated/openapi/openapi/
 COPY deploy/macos/vs-onto-engine-local/*.py /app/deploy/macos/vs-onto-engine-local/
 COPY deploy/shared/sdm-connector/sdm_connector/ /app/deploy/shared/sdm-connector/sdm_connector/
 COPY deploy/enterprise-k8s/sdm-rdflib/unified_api.py /app/unified_api.py
