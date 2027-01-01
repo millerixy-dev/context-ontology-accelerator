@@ -4,17 +4,17 @@
 
 ## 部署拓扑与交付边界
 
-命名空间为 yypt-dev。Deployment coa-sdm-ttl 采用单副本 Recreate，包含六个后端容器 api、sdm-worker、review-worker、engine、mcp、sql，以及 auth-db、oidc 两个 socat 转发容器。Deployment coa-sdm-web 包含一个 web 容器。Service coa-sdm-api 的端口为 8337，coa-sdm-web 的端口为 8080。三个 RWO PVC 由同一个后端 Pod 使用。升级会中断后端服务，当前方案不承诺高可用。
+命名空间为 yypt-dev。Deployment coa-sdm-ttl 采用单副本 Recreate，包含六个后端容器 api、sdm-worker、review-worker、engine、mcp、sql，以及 auth-db、oidc 两个 socat 转发容器。Deployment coa-sdm-web 包含一个 web 容器。Service coa-sdm-api 的端口为 8337，coa-sdm-web 的端口为 8080。yypt-dev 另有单副本 Deployment/Service coa-sdm-sqs，使用同一后端镜像运行项目内置队列，不增加镜像类型。共三个 Deployment、十个常驻容器。三个 RWO PVC 由同一个后端 Pod 使用。升级会中断后端服务，当前方案不承诺高可用。
 
 集群需要 Linux amd64 节点、可用 StorageClass、允许非 root UID/GID 1000 写入卷的 CSI，以及访问镜像仓库的网络。Web 使用 UID 101。选择存储类别时确认快照、扩容和回收策略，容量 10/20/5 Gi 是本次参考值，按实际数据调整。WaitForFirstConsumer 存储在 Pod 调度前保持 Pending 属于正常情况。
 
-下列服务由企业已有基础设施提供，本 overlay 不会安装。
+下列依赖需在部署前核对。除 yypt-dev 内置评审队列外，其余服务由企业已有基础设施提供，本 overlay 不会安装。
 
 | 依赖 | 需要准备的内容 |
 |---|---|
 | DynamoDB 兼容存储，例如已验收的 ExtendDB | endpoint、区域、各类表及读写/建表账号，支持条件写、事务、索引等实际调用 |
 | S3 兼容对象存储 | endpoint、桶、应用与存储端权限，按实际路径寻址及 TLS 配置 |
-| SQS 兼容评审队列 | endpoint、REVIEW_QUEUE_URL、worker 访问权限，当前实现仍有队列依赖 |
+| 批量评审队列 | yypt-dev overlay 已内置 coa-sdm-sqs，无需外部 SQS；仅内存存储，正式持久化方案另行配置 |
 | OIDC 与授权 | Keycloak/OIDC、客户端、JWKS、OIDC 主体绑定、角色和角色映射表、管理员初始化 |
 | SDM | 可达的 HTTPS 地址、受信模型注册表、元数据及 SQL 凭据、模型权限 |
 | 内网模型服务 | llm.toml、独立模型密钥、必要时 CA；Model 的模型配置另按实际需求准备 |
@@ -37,9 +37,10 @@
 | coa-sdm-web-runtime | runtime-config.json，参考 full/runtime-config.example.json，apiEndpoint 为 /local-api |
 | coa-sdm-ttl-probe-* | Kustomize 自动生成，来源 overlay/readiness.py |
 | coa-sdm-full-tools-* | Kustomize 自动生成，来源 full 两个准备/探针脚本 |
+| coa-sdm-dev-sqs-* | yypt-dev overlay 自动生成，包含监听、广播 URL、600 秒可见性超时和 API/worker 的队列地址 |
 | coa-sdm-table-bootstrap-* | 建表 overlay 自动生成，来源 scan-tables/prepare_scan_tables.py |
 
-三个自动生成的 ConfigMap 名称带内容哈希，保留渲染结果中的名称，不手工拼接。
+四类自动生成的 ConfigMap 名称带内容哈希，保留渲染结果中的名称，不手工拼接。
 
 ### Secret
 
@@ -88,7 +89,7 @@ cp deploy/shared/sdm-connector/sql-serve.example.json "$COA_CONFIG_DIR/sql-serve
 
 sql-serve.json 中的 registryPath 改为 /etc/coa/sql/registry.json，versionManifestPath、bindingManifestPath、readinessStorePath、subjectScopePath、credentialScopePath、releaseEvidencePath 都指向 /var/lib/coa/sdm/ 下的相应文件。llm.toml 挂载路径为 /etc/coa/sql/llm.toml。SQL 服务允许客户端当前固定为 coa-local-mcp，OIDC/trust 和调用方保持一致。单模型配置 federationModels 保持 []。其他表、源、命名空间和 OIDC 主体使用目标环境实际值。
 
-建表之前由存储管理员初始化现有控制/授权/扫描 schema、索引、角色和管理员绑定。现有 scan-tables Job **只创建** SDM_SCAN_JOBS_TABLE（PK/SK，ByNamespace 索引）和 SDM_CONNECTOR_CATALOGS_TABLE（catalogName）。它不会创建 DYNAMODB_TABLE、SOURCES_TABLE、ROLES_TABLE、RESOURCE_ROLE_MAPPINGS_TABLE、NAMESPACES_TABLE、SOURCE_SCAN_JOBS_TABLE、IDEMPOTENCY_TABLE、DATAZONE_ASSETS_TABLE、OIDC binding 表，也不会创建 S3 桶、SQS 队列及角色种子。各表 schema 以对应服务及经验证的基础设施模板为准，不用统一 PK/SK 代替。首次一键创建全部外部存储和身份资源的企业初始化器尚未实现，这是执行下列命令前需要补齐的部署输入。
+建表之前由存储管理员初始化现有控制/授权/扫描 schema、索引、角色和管理员绑定。现有 scan-tables Job **只创建** SDM_SCAN_JOBS_TABLE（PK/SK，ByNamespace 索引）和 SDM_CONNECTOR_CATALOGS_TABLE（catalogName）。它不会创建 DYNAMODB_TABLE、SOURCES_TABLE、ROLES_TABLE、RESOURCE_ROLE_MAPPINGS_TABLE、NAMESPACES_TABLE、SOURCE_SCAN_JOBS_TABLE、IDEMPOTENCY_TABLE、DATAZONE_ASSETS_TABLE、OIDC binding 表，也不会创建 S3 桶和角色种子。yypt-dev 的内置 SQS 队列随进程启动，无需 CreateQueue。各表 schema 以对应服务及经验证的基础设施模板为准，不用统一 PK/SK 代替。首次一键创建全部外部存储和身份资源的企业初始化器尚未实现，这是执行下列命令前需要补齐的部署输入。
 
 ## 登录与创建配置
 
@@ -172,6 +173,8 @@ k -n yypt-dev apply -f "$COA_OUTPUT_DIR/tables.yaml"
 k -n yypt-dev wait --for=condition=complete job/coa-sdm-table-bootstrap --timeout=240s
 k -n yypt-dev logs job/coa-sdm-table-bootstrap
 k -n yypt-dev apply -f "$COA_OUTPUT_DIR/full.yaml"
+k -n yypt-dev rollout status deployment/coa-sdm-sqs --timeout=300s
+k -n yypt-dev logs deployment/coa-sdm-sqs --tail=30
 k -n yypt-dev get pvc,pods,deployments,services
 ```
 
@@ -182,6 +185,7 @@ k -n yypt-dev get pvc,pods,deployments,services
 ```bash
 k -n yypt-dev logs deployment/coa-sdm-ttl -c api --tail=100
 k -n yypt-dev logs deployment/coa-sdm-ttl -c sdm-worker --tail=100
+k -n yypt-dev logs deployment/coa-sdm-ttl -c review-worker --tail=50
 k -n yypt-dev logs deployment/coa-sdm-ttl -c sql --tail=30
 k -n yypt-dev rollout status deployment/coa-sdm-web --timeout=600s
 ```
@@ -203,6 +207,7 @@ k -n yypt-dev rollout status deployment/coa-sdm-web --timeout=600s
 若登记后才得到 sourceId，修改部署侧 sql-serve.json 并更新 coa-sdm-ttl-sql ConfigMap，随后执行 `k -n yypt-dev rollout restart deployment/coa-sdm-ttl`。确认版本文件有对应模型条目；SQL 日志不再停留在 Waiting for the configured SDM scan contract。不要修改 ACTIVE 指针或伪造版本文件。
 
 ```bash
+k -n yypt-dev rollout status deployment/coa-sdm-sqs --timeout=300s
 k -n yypt-dev rollout status deployment/coa-sdm-ttl --timeout=600s
 k -n yypt-dev rollout status deployment/coa-sdm-web --timeout=600s
 k -n yypt-dev get pods,deployments,services,pvc
@@ -213,3 +218,27 @@ k -n yypt-dev exec deployment/coa-sdm-ttl -c engine -- python -c 'import urllib.
 按 [装配指南](README.md) 完成模型审核/发布/显式部署，验证 MCP describe_schema、显式 SDM SQL 查询、自然语言查询和越权拒绝，并与独立基准对账。就绪检查不代表完整 Scan → Model → Serve 能力均已业务验收。Ingress、自定义域名/TLS 和公众 OIDC 上线在回环限制解决后另行交付。首次验收完成后再启用 deploy-rancher.sh 的日常 CD。
 
 保留成功镜像摘要、渲染清单、配置版本和表/卷快照。回退时使用已验证的前后端镜像组合并等待就绪，涉及数据变更时按快照与迁移方案处理，禁止删除 PVC 作为重试手段。
+
+## yypt-dev 内置 SQS 与批量审核
+
+本次 overlay 在独立 Pod 运行 `python -m sqs_endpoint`，监听 0.0.0.0:8342，广播地址及 REVIEW_QUEUE_URL 均为：
+
+```text
+http://coa-sdm-sqs.yypt-dev.svc.cluster.local:8342/000000000000/coa-bulk-review
+```
+
+API 和 review-worker 最后引用 coa-sdm-dev-sqs-*，其 AWS_ENDPOINT_URL_SQS、REVIEW_QUEUE_URL 覆盖 scan.env 的示例占位值。scan.env 中可填写上述实际地址以保持一致。其他环境的 full overlay 不启用该服务。服务默认 600 秒可见性超时，适配原生批量审核每页默认 240 秒预算；任务时间可能更长时需按实测调整，超时后可能重复投递，依赖原生幂等处理。该队列支持 SendMessage、ReceiveMessage、DeleteMessage、GetQueueAttributes、GetQueueUrl，不提供完整 SQS 管理 API、认证、DLQ 或复制。NetworkPolicy 仅在 CNI 支持并执行网络策略时生效，不暴露 NodePort/Ingress。
+
+**此为开发验收队列，消息只在内存中。** 不挂载 PVC。队列 Pod 重启、替换或节点故障都会丢消息，扩大副本数会产生多个互不共享的队列，因此固定 replicas=1、Recreate。审核状态和队列消息不具备跨存储原子提交，丢消息后可能有源停留 APPROVING/REJECTING；不要盲目重发或直接修改状态，应核对原任务与资产结果后执行受控恢复。不能用于要求消息持久化和高可用的正式环境。
+
+后端镜像必须包含本次更新后的 sqs_endpoint.py，再用成功构建的完整提交号渲染。无需新增业务镜像或调整现有 8 行构建参数。复用同一个后端镜像表示渲染后的三个 Deployment 均使用同批应用代码。已有环境加入该 overlay 时，首次需 apply 完整清单，单纯 set image 不会创建队列或更新 envFrom。日常 deploy-rancher.sh 仍只升级两个业务 Deployment，避免每次发布都清空开发队列；需要升级队列代码时先确认没有排队及处理中任务，再受控更新 coa-sdm-sqs 的 sqs 容器镜像。此过程仍有丢消息风险，不宣称零丢失。
+
+部署后可从 API 容器验证队列路径和 API（仅查询属性，不消费真实审核消息）：
+
+```bash
+k -n yypt-dev exec deployment/coa-sdm-ttl -c api -- python -c 'import os,boto3; c=boto3.client("sqs"); q=os.environ["REVIEW_QUEUE_URL"]; print(c.get_queue_url(QueueName="coa-bulk-review")["QueueUrl"]); print(c.get_queue_attributes(QueueUrl=q,AttributeNames=["ApproximateNumberOfMessages"]))'
+```
+
+随后在控制台对测试源执行 Approve source 或 Reject source，观察 API 入队、review-worker 完成以及源/表/列审核状态。验证批量审核恢复行为时使用独立测试源，不向正式评审队列随意发送探针消息。内存队列丢失测试需在隔离环境执行。
+
+本机已验证队列协议、可见性超时后重投、处理成功确认及处理失败不确认。目标集群的真实部署和审核业务验收仍需运行本文件指令后记录。

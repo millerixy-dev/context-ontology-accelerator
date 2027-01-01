@@ -23,6 +23,8 @@ done
 
 pnpm --filter coa-web-app test
 .venv/bin/python -m pytest -q \
+  tests/unit/test_yypt_dev_sqs.py \
+  tests/unit/test_vs_onto_engine_local_bulk_review.py \
   tests/unit/test_enterprise_k8s_layout.py \
   tests/unit/test_sdm_release_images.py
 .venv/bin/python -m pytest -q \

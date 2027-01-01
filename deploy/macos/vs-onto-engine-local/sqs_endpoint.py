@@ -201,7 +201,7 @@ def dispatch(
 
 
 class Handler(BaseHTTPRequestHandler):
-    """Serve the SQS JSON and Query protocols over loopback HTTP."""
+    """Serve the SQS JSON and Query protocols on the configured interface."""
 
     protocol_version = "HTTP/1.1"
     server_version = "LocalSQS/1.0"
@@ -262,12 +262,15 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    """Serve the loopback queue until interrupted."""
+    """Serve the configured queue until interrupted."""
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    queue_url = f"http://{LISTEN_HOST}:{LISTEN_PORT}/000000000000/{QUEUE_NAME}"
+    queue_url = os.getenv("SQS_ENDPOINT_QUEUE_URL", f"http://{LISTEN_HOST}:{LISTEN_PORT}/000000000000/{QUEUE_NAME}")
+    visibility = float(os.getenv("SQS_ENDPOINT_VISIBILITY_TIMEOUT", str(DEFAULT_VISIBILITY_TIMEOUT)))
+    if not 0 <= visibility <= 43200:
+        raise SystemExit("SQS_ENDPOINT_VISIBILITY_TIMEOUT must be between 0 and 43200 seconds")
     server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
     server.daemon_threads = True
-    server.store = QueueStore()  # type: ignore[attr-defined]
+    server.store = QueueStore(visibility_timeout=visibility)  # type: ignore[attr-defined]
     server.queue_url = queue_url  # type: ignore[attr-defined]
     print(f"sqs endpoint: {queue_url}")
     try:

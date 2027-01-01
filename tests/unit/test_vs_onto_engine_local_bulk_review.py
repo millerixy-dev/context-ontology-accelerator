@@ -140,3 +140,61 @@ def test_worker_does_not_ack_on_handler_error(sqs_client, sqs_server) -> None:
 
     time.sleep(0.35)
     assert len(sqs_client.receive_message(QueueUrl=sqs_server, MaxNumberOfMessages=1)["Messages"]) == 1
+
+
+def test_process_advertises_cluster_queue_url_and_configured_visibility(tmp_path):
+    """Exercise the actual K8s entrypoint with a fast redelivery lease."""
+    import os
+    import socket
+    import subprocess
+    from urllib.request import urlopen
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    endpoint = f"http://127.0.0.1:{port}"
+    advertised = "http://coa-sdm-sqs.yypt-dev.svc.cluster.local:8342/000000000000/coa-bulk-review"
+    with (tmp_path / "queue.log").open("w") as output:
+        process = subprocess.Popen(
+            [sys.executable, str(_SQS_SCRIPT)],
+            env={
+                **os.environ,
+                "SQS_ENDPOINT_HOST": "127.0.0.1",
+                "SQS_ENDPOINT_PORT": str(port),
+                "SQS_ENDPOINT_QUEUE_URL": advertised,
+                "SQS_ENDPOINT_VISIBILITY_TIMEOUT": "0.1",
+            },
+            stdout=output,
+            stderr=output,
+        )
+        try:
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    with urlopen(endpoint + "/ping", timeout=1) as response:
+                        assert response.status == 200
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        pytest.fail("queue did not start")
+                    time.sleep(0.05)
+            client = boto3.client(
+                "sqs",
+                endpoint_url=endpoint,
+                region_name="us-east-1",
+                aws_access_key_id="fixture",
+                aws_secret_access_key="fixture",
+            )
+            assert client.get_queue_url(QueueName="coa-bulk-review")["QueueUrl"] == advertised
+            queue = endpoint + "/000000000000/coa-bulk-review"
+            client.send_message(QueueUrl=queue, MessageBody="fixture")
+            first = client.receive_message(QueueUrl=queue)["Messages"][0]
+            assert not client.receive_message(QueueUrl=queue).get("Messages")
+            time.sleep(0.15)
+            second = client.receive_message(QueueUrl=queue)["Messages"][0]
+            assert first["MessageId"] == second["MessageId"]
+            client.delete_message(QueueUrl=queue, ReceiptHandle=second["ReceiptHandle"])
+            assert not client.receive_message(QueueUrl=queue).get("Messages")
+        finally:
+            process.terminate()
+            process.wait(timeout=10)

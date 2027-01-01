@@ -1,0 +1,66 @@
+# Development only: single in-memory queue, no replication or authentication.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coa-sdm-sqs
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: coa-sdm-sqs }
+  template:
+    metadata:
+      labels: { app: coa-sdm-sqs }
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: sqs
+          image: coa-sdm-backend:local
+          command: [python, -m, sqs_endpoint]
+          envFrom:
+            - configMapRef: { name: coa-sdm-dev-sqs }
+          ports:
+            - { name: http, containerPort: 8342 }
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          readinessProbe:
+            httpGet: { path: /ping, port: http }
+          livenessProbe:
+            httpGet: { path: /ping, port: http }
+            initialDelaySeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coa-sdm-sqs
+spec:
+  selector: { app: coa-sdm-sqs }
+  ports:
+    - { name: http, port: 8342, targetPort: http }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: coa-sdm-sqs
+spec:
+  podSelector:
+    matchLabels: { app: coa-sdm-sqs }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: coa-sdm-ttl }
+      ports:
+        - { protocol: TCP, port: 8342 }

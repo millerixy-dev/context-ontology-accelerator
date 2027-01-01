@@ -4,6 +4,17 @@ namespace: yypt-dev
 resources:
   - ../../full
   - pvc.yaml
+  - sqs.yaml
+configMapGenerator:
+  - name: coa-sdm-dev-sqs
+    literals:
+      - SQS_ENDPOINT_HOST=0.0.0.0
+      - SQS_ENDPOINT_PORT=8342
+      - SQS_ENDPOINT_QUEUE_NAME=coa-bulk-review
+      - SQS_ENDPOINT_QUEUE_URL=http://coa-sdm-sqs.yypt-dev.svc.cluster.local:8342/000000000000/coa-bulk-review
+      - SQS_ENDPOINT_VISIBILITY_TIMEOUT=600
+      - AWS_ENDPOINT_URL_SQS=http://coa-sdm-sqs.yypt-dev.svc.cluster.local:8342
+      - REVIEW_QUEUE_URL=http://coa-sdm-sqs.yypt-dev.svc.cluster.local:8342/000000000000/coa-bulk-review
 patches:
   - target:
       kind: Deployment
@@ -12,3 +23,27 @@ patches:
         path: /spec/template/spec/imagePullSecrets
         value:
           - name: coa-registry
+  - target:
+      kind: Deployment
+      name: coa-sdm-ttl
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: coa-sdm-ttl
+      spec:
+        template:
+          spec:
+            containers:
+              - name: api
+                envFrom:
+                  - configMapRef: { name: coa-sdm-ttl-common }
+                  - configMapRef: { name: coa-sdm-scan-config }
+                  - secretRef: { name: coa-sdm-scan-storage }
+                  - configMapRef: { name: coa-sdm-dev-sqs }
+              - name: review-worker
+                envFrom:
+                  - configMapRef: { name: coa-sdm-ttl-common }
+                  - configMapRef: { name: coa-sdm-scan-config }
+                  - secretRef: { name: coa-sdm-scan-storage }
+                  - configMapRef: { name: coa-sdm-dev-sqs }
