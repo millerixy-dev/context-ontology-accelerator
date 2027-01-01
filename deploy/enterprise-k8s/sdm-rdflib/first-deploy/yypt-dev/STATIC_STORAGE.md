@@ -1,5 +1,7 @@
 # yypt-dev 六个静态 local PV
 
+需要转交运维执行时，使用 [运维存储准备清单](OPS_STORAGE_HANDOFF.md)，其中包含 Worker 要求、目录权限、六组 PV/PVC、完整命令及回传材料。
+
 当前首次部署采用同一台 Linux amd64 Worker 上的六个专用 local PV，参考容量合计 95Gi。目录位于该节点已经挂载的 ext4/xfs 持久盘，各 PV 使用相同的 required nodeAffinity。六个 PVC 与 PV 一一预绑定，storageClassName 显式为空，不需要 StorageClass 或动态供应器。
 
 状态为清单和脚本已实现，已完成离线渲染与相关回归。尚未确认实际 Worker 和持久盘，尚未创建集群 PV/PVC。首次部署步骤继续保持禁用，私有模型与身份配置仍需补齐。
