@@ -282,7 +282,7 @@ release/
 
 ### 并行测试与分阶段缓存
 
-Prepare.Dockerfile 分为 prepare、quality、artifacts。prepare 生成合约、安装依赖并编译 Web；quality 执行完整质量检查；artifacts 只导出生成文件和质量检查成功标记。最终阶段依赖 quality，测试失败无法生成发行产物。
+Prepare.Dockerfile 分为 prepare、quality、artifacts。prepare 生成合约、安装依赖并编译 Web；quality 先执行 Ruff 格式及静态检查、Web ESLint 和 Prettier，全部通过后执行四组完整并行单测、Web 测试及全部专项回归。任一静态检查失败即停止，不启动耗时单测；artifacts 只导出生成文件和质量检查成功标记。最终阶段依赖 quality，测试失败无法生成发行产物。
 
 第 2 行指定 --target artifacts 和 --build-arg COA_TEST_WORKERS=2，行数仍为 8。COA_TEST_WORKERS 支持 1 到 16，默认 2。common、ontology-engine 使用 pytest-xdist 的 loadscope 调度，MCP、context-manager 使用 loadfile，保持模块级服务夹具归属同一 worker，每组记录最慢的 30 项测试。其余专项回归及 Web lint/test 保留全部检查。并发参数变化只重跑质量阶段，复用此前 prepare 层。
 

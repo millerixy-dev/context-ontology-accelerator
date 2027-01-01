@@ -269,8 +269,8 @@ def test_internal_runtime_selects_offline_builds(build_sandbox):
     assert "NGINX_IMAGE=internal/nginx:v1" in builds[2]
 
 
-@pytest.mark.parametrize("fail", [False, True])
-def test_quality_gate_runs_full_suites_and_stops_on_failure(tmp_path, fail):
+@pytest.mark.parametrize("fail_at", ["", "format", "check", "lint", "libs/common/tests/unit"])
+def test_quality_gate_runs_full_suites_and_stops_on_failure(tmp_path, fail_at):
     route = tmp_path / "deploy/enterprise-k8s/sdm-rdflib"
     route.mkdir(parents=True)
     shutil.copyfile(ROUTE / "quality-check.sh", route / "quality-check.sh")
@@ -280,7 +280,7 @@ def test_quality_gate_runs_full_suites_and_stops_on_failure(tmp_path, fail):
     stub = (
         f"#!{sys.executable}\nimport os, sys\n"
         "with open(os.environ['CALLS'], 'a') as out: out.write(' '.join(sys.argv[1:])+'\\n')\n"
-        "sys.exit(1 if os.environ.get('FAIL') == '1' and 'libs/common/tests/unit' in sys.argv else 0)\n"
+        "sys.exit(1 if os.environ.get('FAIL_AT') in sys.argv[1:] else 0)\n"
     )
     for name in ("ruff", "python", "pnpm"):
         path = binary / name
@@ -293,15 +293,23 @@ def test_quality_gate_runs_full_suites_and_stops_on_failure(tmp_path, fail):
             "PATH": f"{binary}:{os.environ['PATH']}",
             "CALLS": str(log),
             "COA_TEST_WORKERS": "2",
-            "FAIL": str(int(fail)),
+            "FAIL_AT": fail_at,
         },
     )
     calls = log.read_text().splitlines()
-    assert result.returncode == int(fail)
-    assert "-n 2 --dist loadscope --durations=30" in calls[2]
-    if fail:
-        assert len(calls) == 3
+    assert result.returncode == int(bool(fail_at))
+    expected_static = [
+        'format --check --config extend-exclude = ["workshop", "smithy-generated"] .',
+        'check --config extend-exclude = ["workshop", "smithy-generated"] .',
+        "--filter coa-web-app lint",
+    ]
+    if fail_at:
+        expected_count = {"format": 1, "check": 2, "lint": 3, "libs/common/tests/unit": 4}[fail_at]
+        assert len(calls) == expected_count
+        assert calls[: min(expected_count, 3)] == expected_static[: min(expected_count, 3)]
     else:
+        assert calls[:3] == expected_static
+        assert "-n 2 --dist loadscope --durations=30" in calls[3]
         for suite in ("libs/common", "packages/ontology-engine", "packages/mcp-server", "packages/context-manager"):
             assert any(f"{suite}/tests/unit" in call for call in calls)
         assert any("test_vs_sdm_13_execution_routing.py" in call for call in calls)

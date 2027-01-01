@@ -11,6 +11,8 @@ fi
 ruff_config='extend-exclude = ["workshop", "smithy-generated"]'
 .venv/bin/ruff format --check --config "$ruff_config" .
 .venv/bin/ruff check --config "$ruff_config" .
+pnpm --filter coa-web-app lint
+
 for suite in libs/common packages/ontology-engine packages/mcp-server packages/context-manager; do
   distribution=loadscope
   case "$suite" in
@@ -19,7 +21,6 @@ for suite in libs/common packages/ontology-engine packages/mcp-server packages/c
   .venv/bin/python -m pytest "$suite/tests/unit" -q -n "$workers" --dist "$distribution" --durations=30
 done
 
-pnpm --filter coa-web-app lint
 pnpm --filter coa-web-app test
 .venv/bin/python -m pytest -q \
   tests/unit/test_enterprise_k8s_layout.py \
