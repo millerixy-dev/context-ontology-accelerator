@@ -180,7 +180,7 @@ sequenceDiagram
 ```
 
 - **选择后端**　先执行该工具已有参数和能力检查。只依据受信来源与已登记的工具、域、策略组合选择候选依赖，再按该来源完成凭据验证。域参数只标识目标，不能赋权。未知来源、冲突路由或验证失败均终止，不能换一套凭据重试。
-- **身份与授权**　自托管使用 Keycloak OIDC 校验、`issuer + sub` 绑定、主体状态、令牌域限制及 ExtendDB 角色与策略。复用 [AuthorizationService](../../packages/mcp-server/src/coa_mcp/local_auth/service.py#L95) 的列举、域判权和指定资源判权。指标按 `Metric` 资源求值，保留 `viewSource` 与 `viewOntology` 的独立判断。客户端提交的 profile、角色、授权标志或 MCP 元数据都不能作为授权来源。
+- **身份与授权**　当前已验收链路使用 Keycloak OIDC 校验、`issuer + sub` 绑定、主体状态、令牌域限制及 ExtendDB 角色与策略。自托管目标默认身份平台已选定 Casdoor，Keycloak 为可选项，接入条件见[Studio 账号与权限复用设计](authorization/core/coa-studio-identity-authorization.md)。复用 [AuthorizationService](../../packages/mcp-server/src/coa_mcp/local_auth/service.py#L95) 的列举、域判权和指定资源判权。指标按 `Metric` 资源求值，保留 `viewSource` 与 `viewOntology` 的独立判断。客户端提交的 profile、角色、授权标志或 MCP 元数据都不能作为授权来源。
 - **受信边界**　跨进程服务验证允许的签发者、受众和客户端，重建主体与权限。仅向受信且接受该令牌的目标传递当前 Bearer。进程内适配器只接收服务端经过验证的上下文。限制响应中的模式信息、生成语句及调试字段，审计不记录令牌、凭据和业务行。
 - **结果差异**　核心工具保持各自的成功、空结果及语义错误契约。`list_metrics` 走发现转换。其余 8 个指标工具沿用 [\_metric_tool](../../packages/mcp-server/src/coa_mcp/server.py#L1543) 的操作结果与工具错误，保留可公开的 4xx 校验详情，屏蔽 5xx 内部正文。同样保留指标操作以 HTTP 200 表达的业务拒绝。适配器不统一改写为 `EMPTY`。
 

@@ -1,5 +1,7 @@
 # 权限体系开发规划
 
+**后续身份平台决策**　本文记录已实施的 Keycloak 本机验收基线。自托管目标部署已确定以 Casdoor 为默认身份平台，Keycloak 为可选项。新的登录与 Studio 账号复用边界见[架构设计](coa-studio-identity-authorization.md)。下文 Keycloak 相关切片与验收描述保留其历史实施含义。
+
 **决策**　方案 C（混合本地化）优先使用 **ExtendDB** 承接原生 DynamoDB API，**DynamoDB Local 只用于 VS-POC-01 对照**。两端的 COA v0.4.0 兼容性已由 VS-POC-01 完成对照验证，结论见[兼容性报告](../related/local-engine-backend/vs-poc-01-compatibility-report.md)与[主规格](../../../../openspec/specs/local-authorization-compatibility/spec.md)。设计基于[原生权限体系](coa-native-authorization.md)与 VS01 本地本体发现流程，各切片独立维护接口和验收用例。
 
 ## 本地权限架构

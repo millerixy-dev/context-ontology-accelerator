@@ -6,6 +6,8 @@
 
 ## 授权架构
 
+- [认证与授权的基本心智模型](core/authentication-authorization-mental-model.md)：用小林的登录与查询过程说明认证、身份关联、用户目录和授权的职责。
+- [COA 自托管复用 Semantic Studio 账号与权限](core/coa-studio-identity-authorization.md)（设计提案）涵盖统一登录、一个 Namespace 管理多个 Business、原生角色映射和跨域查询授权。
 - [原生 COA 权限体系](core/coa-native-authorization.md)：原生产品的身份、角色、策略与访问控制语义。
 - [OSS 授权设计与切片规划](core/coa-oss-authorization-plan.md)：自托管方案的边界、跨切片约定和总体规划。
 - [OSS 本地授权设计](core/coa-oss-local-authorization.md)：身份、角色、Cedar 授权与 Namespace 隔离的设计及验收计划。

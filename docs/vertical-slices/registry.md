@@ -332,6 +332,20 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 - 后续与历史关系　承接 016，仅扩展图读取。真实控制台、真实 v10 制品与真实 ACTIVE 切换的开关前后回放已验收（[验收记录](../../openspec/changes/archive/2026-12-31-vs-ontology-017-ttl-explorer-graph/acceptance.md)）；真实图服务未启动，原图路径仅以关闭态原生拒绝回放覆盖，浏览器未触发 `sample=true`，Expand 目标页内容未断言。
 - 多 change 的 tag 主题　无
 
+## Casdoor 与 Studio 身份集成
+
+以下编号均为分支暂定，VS 状态均为规划中。分配来源为[身份集成总体规划](casdoor-studio-identity-plan.md)，实施负责人与关联 change 均待确定。合入前重新核对目标分支。
+
+| 编号及规划 | 交付目标 | 前置依赖 |
+|---|---|---|
+| [VS-AUTH-003](casdoor-studio-identity-plan.md#vs-auth-003) | 双身份平台下的首次登录 | AUTH-02 |
+| [VS-AUTH-004](casdoor-studio-identity-plan.md#vs-auth-004) | 员工单点登录与统一用户 ID | 003 |
+| [VS-AUTH-005](casdoor-studio-identity-plan.md#vs-auth-005) | 一个入口独立管理两套授权 | 004 |
+| [VS-AUTH-006](casdoor-studio-identity-plan.md#vs-auth-006) | 多个业务域与可选角色映射 | 005、ONTOLOGY-013 |
+| [VS-AUTH-007](casdoor-studio-identity-plan.md#vs-auth-007) | 单模型查询以员工身份执行 | 004、SDM-014、SDM-09 |
+| [VS-AUTH-008](casdoor-studio-identity-plan.md#vs-auth-008) | 跨 Business 查询的逐模型授权 | 007、SDM-10、跨 Business 源归属已核验 |
+| [VS-AUTH-009](casdoor-studio-identity-plan.md#vs-auth-009) | 企业默认部署、升级与回退 | 003 |
+
 ## 新 VS 台账模板
 
 分配编号时复制本模板并登记在本台账，使用集成基线后的编号为正式编号；分支上的新编号标为暂定。未知字段填写“待确认”，无关联填写“无”，取消或拆分仍保留记录。
