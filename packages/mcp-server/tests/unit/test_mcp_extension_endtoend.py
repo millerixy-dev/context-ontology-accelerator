@@ -351,6 +351,9 @@ def jwks_mock() -> Any:
     """Serve the test JWKS without any network access for the token validator."""
 
     class FakeResponse:
+        is_redirect = False
+        is_permanent_redirect = False
+
         def raise_for_status(self) -> None:
             return None
 

@@ -12,8 +12,11 @@ from typing import Any
 
 import jwt
 import pytest
+import requests
+from coa_mcp.local_auth import oidc_token
 from coa_mcp.local_auth.oidc_config import IssuerConfig, TrustedOidcConfig
 from coa_mcp.local_auth.oidc_token import (
+    CachedJwksAuthorizer,
     JwksUnavailableError,
     LocalAccessTokenValidator,
     LocalOidcError,
@@ -459,6 +462,111 @@ class TestNamespaceClaims:
     def test_non_list_claim_rejected(self) -> None:
         with pytest.raises(LocalOidcError):
             self._validate(_claims(namespaces="retail"))
+
+
+class TestRegisteredTokenUseClaim:
+    """The access-use claim name and value are registered per trusted issuer entry."""
+
+    def _entry(self) -> IssuerConfig:
+        return IssuerConfig(
+            issuer=ISSUER,
+            jwks_uri=f"{ISSUER}/certs",
+            clients=(CLIENT_WEB,),
+            audience=AUDIENCE,
+            token_use_claim="tokenType",
+            token_use_value="access-token",
+        )
+
+    def _check(self, claims: dict[str, Any]) -> VerifiedAccessToken:
+        entry = self._entry()
+        validator = _validator(_controller_one_key(), trusted=TrustedOidcConfig(issuers=(entry,)))
+        return validator._strict_check(claims, entry, None)
+
+    def test_registered_claim_and_value_pass(self) -> None:
+        assert self._check(_claims(coa_token_use=None, tokenType="access-token")).subject == "user-abc"
+
+    def test_id_token_shape_is_rejected(self) -> None:
+        with pytest.raises(LocalOidcError):
+            self._check(_claims(coa_token_use=None, tokenType="id-token"))
+
+    def test_fixed_claim_alone_does_not_satisfy_registered_entry(self) -> None:
+        with pytest.raises(LocalOidcError):
+            self._check(_claims(tokenType=None))
+
+    def test_native_token_use_conflict_still_rejected(self) -> None:
+        with pytest.raises(LocalOidcError):
+            self._check(_claims(coa_token_use=None, tokenType="access-token", token_use="id"))
+
+
+class _FakeResponse:
+    def __init__(
+        self, *, status_code: int = 200, payload: dict[str, Any] | None = None, redirect: bool = False
+    ) -> None:
+        self.status_code = status_code
+        self.is_redirect = redirect
+        self.is_permanent_redirect = False
+        self._payload = payload if payload is not None else {"keys": [KEY_A[1]]}
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"status {self.status_code}")
+
+    def json(self) -> dict[str, Any]:
+        return self._payload
+
+
+class TestJwksFetchHardening:
+    """The operator-configured key source is fetched without redirects and with a pinned trust anchor."""
+
+    def _authorizer(self, ca_bundle: str | None = None) -> CachedJwksAuthorizer:
+        return CachedJwksAuthorizer(
+            entry=IssuerConfig(
+                issuer=ISSUER,
+                jwks_uri=f"{ISSUER}/certs",
+                clients=(CLIENT_WEB,),
+                audience=AUDIENCE,
+                ca_bundle=ca_bundle,
+            )
+        )
+
+    def test_fetch_pins_trust_anchor_and_blocks_redirects(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        captured: dict[str, Any] = {}
+
+        def fake_get(url: str, **kwargs: Any) -> _FakeResponse:
+            captured.update(url=url, **kwargs)
+            return _FakeResponse()
+
+        monkeypatch.setattr(oidc_token.requests, "get", fake_get)
+        keys = self._authorizer(ca_bundle="/etc/coa/ca.pem")._fetch_local_keys()
+        assert set(keys) == {"kid-a"}
+        assert captured["url"] == f"{ISSUER}/certs"
+        assert captured["allow_redirects"] is False
+        assert captured["verify"] == "/etc/coa/ca.pem"
+
+    def test_loopback_entry_uses_default_verification(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        captured: dict[str, Any] = {}
+
+        def fake_get(url: str, **kwargs: Any) -> _FakeResponse:
+            captured.update(url=url, **kwargs)
+            return _FakeResponse()
+
+        monkeypatch.setattr(oidc_token.requests, "get", fake_get)
+        self._authorizer()._fetch_local_keys()
+        assert captured["verify"] is True
+        assert captured["allow_redirects"] is False
+
+    def test_redirect_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(oidc_token.requests, "get", lambda url, **kwargs: _FakeResponse(redirect=True))
+        with pytest.raises(JwksUnavailableError, match="jwks_redirect_rejected"):
+            self._authorizer()._fetch_local_keys()
+
+    def test_certificate_failure_is_dependency_fault(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def fake_get(url: str, **kwargs: Any) -> _FakeResponse:
+            raise requests.exceptions.SSLError("certificate verify failed")
+
+        monkeypatch.setattr(oidc_token.requests, "get", fake_get)
+        with pytest.raises(JwksUnavailableError, match="jwks_fetch_failed"):
+            self._authorizer(ca_bundle="/etc/coa/ca.pem")._fetch_local_keys()
 
 
 class TestKeysFromDocument:

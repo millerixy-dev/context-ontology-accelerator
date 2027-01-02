@@ -20,11 +20,20 @@ COA_VS_ONTO_ENGINE_STATE = "${HOME}/.coa-vs-onto-engine-local"
 # SDM_API_KEYS_FILE = "${HOME}/.config/coa/regression/sdm/api-keys.json"
 
 # Shared instances are checked, never stopped or reinitialized by dev.sh.
+# Exactly one identity platform is selected by the trusted OIDC config
+# (${HOME}/.config/coa/macos/oidc.json): VS-AUTH-03 acceptance runs Casdoor,
+# existing deployments keep Keycloak. Uncomment the casdoor entry and comment
+# out keycloak to switch; prepare it with scripts/vs-auth-03/casdoor/prepare.sh.
 [[external]]
 name = "keycloak"
 port = 8081
 # Optional: start an already-created container when stopped (no realm reset).
 # container = "coa-vs-auth02-keycloak"
+# start_existing = true
+# [[external]]
+# name = "casdoor"
+# port = 18443
+# container = "coa-vs-auth03-casdoor"
 # start_existing = true
 [[external]]
 name = "extenddb"

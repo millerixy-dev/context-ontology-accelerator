@@ -1,0 +1,86 @@
+{
+  "organizations": [
+    {
+      "owner": "admin",
+      "name": "coa-local-test",
+      "displayName": "COA local test",
+      "passwordType": "bcrypt",
+      "defaultTokenFormat": "JWT-Custom"
+    }
+  ],
+  "applications": [
+    {
+      "owner": "admin",
+      "name": "coa-casdoor-web",
+      "displayName": "coa-casdoor-web",
+      "organization": "coa-local-test",
+      "type": "OIDC",
+      "category": "Default",
+      "clientId": "coa-casdoor-web",
+      "clientSecret": "",
+      "cert": "cert-coa-local",
+      "redirectUris": ["http://127.0.0.1:5173/authenticate/"],
+      "grantTypes": ["authorization_code", "refresh_token"],
+      "tokenFormat": "JWT-Custom",
+      "tokenFields": ["Name", "Email", "Id", "Owner"],
+      "tokenAttributes": [],
+      "expireInHours": 1,
+      "refreshExpireInHours": 24,
+      "enablePassword": true,
+      "enableSignUp": false,
+      "enableAutoSignin": false,
+      "enableSigninSession": false,
+      "tokenEndpointAuthMethod": "none"
+    },
+    {
+      "owner": "admin",
+      "name": "coa-casdoor-mcp",
+      "displayName": "coa-casdoor-mcp",
+      "organization": "coa-local-test",
+      "type": "OIDC",
+      "category": "Default",
+      "clientId": "coa-casdoor-mcp",
+      "clientSecret": "",
+      "cert": "cert-coa-local",
+      "redirectUris": ["http://127.0.0.1:8902/callback"],
+      "grantTypes": ["authorization_code", "refresh_token"],
+      "tokenFormat": "JWT-Custom",
+      "tokenFields": ["Name", "Email", "Id", "Owner"],
+      "tokenAttributes": [],
+      "expireInHours": 1,
+      "refreshExpireInHours": 24,
+      "enablePassword": true,
+      "enableSignUp": false,
+      "enableAutoSignin": false,
+      "enableSigninSession": false,
+      "tokenEndpointAuthMethod": "none"
+    }
+  ],
+  "certs": [
+    {
+      "owner": "admin",
+      "name": "cert-coa-local",
+      "displayName": "COA local token cert",
+      "type": "x509",
+      "scope": "JWT",
+      "cryptoAlgorithm": "RS256",
+      "certificate": "",
+      "privateKey": ""
+    }
+  ],
+  "users": [
+    {
+      "owner": "coa-local-test",
+      "name": "alice",
+      "displayName": "Alice",
+      "password": "",
+      "email": "alice@coa-local.invalid",
+      "emailVerified": true,
+      "type": "normal-user",
+      "signupApplication": "coa-casdoor-web",
+      "isAdmin": false,
+      "isForbidden": false,
+      "isDeleted": false
+    }
+  ]
+}

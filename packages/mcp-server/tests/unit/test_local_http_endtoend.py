@@ -154,6 +154,9 @@ def jwks_mock(monkeypatch: pytest.MonkeyPatch) -> None:
     """Serve the test JWKS without any network access."""
 
     class FakeResponse:
+        is_redirect = False
+        is_permanent_redirect = False
+
         def raise_for_status(self) -> None:
             return None
 

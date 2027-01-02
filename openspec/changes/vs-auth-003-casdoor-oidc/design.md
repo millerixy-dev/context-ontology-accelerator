@@ -2,7 +2,7 @@
 
 ## Context
 
-[现有配置验证](../../../packages/mcp-server/src/coa_mcp/local_auth/oidc_config.py) 只接受回环 HTTP。[令牌校验器](../../../packages/mcp-server/src/coa_mcp/local_auth/oidc_token.py) 已校验签名、issuer、有效期、aud、azp 和 coa_token_use，缓存按签发方隔离。Web 已使用 oidc-client-ts；Mac 示例配置已登记 Keycloak。
+[现有配置验证](../../../packages/mcp-server/src/coa_mcp/local_auth/oidc_config.py) 只接受回环 HTTP。[令牌校验器](../../../packages/mcp-server/src/coa_mcp/local_auth/oidc_token.py) 已校验签名、issuer、有效期、aud、azp 和固定用途声明 `coa_token_use`，缓存按签发方隔离。Web 已使用 oidc-client-ts；Mac 示例配置已登记 Keycloak。
 
 ## Goals / Non-Goals
 
@@ -15,6 +15,8 @@
 1. 部署选定一套配置，提供固定 issuer、JWKS、Web/MCP client ID、精确回调和 API audience。沿用各客户端 PKCE S256。保留旧配置解析行为；新装 Mac 示例给出 Casdoor 配置及显式 Keycloak 选择。
 2. 对目标版本的真实授权码交换分别核对访问令牌和 ID Token。签发方必须支持独立 API 受众、获准客户端、只出现在访问令牌的可信用途；优先用其支持的配置满足当前契约。如果实测无法表达，记录缺失的声明和受影响用例，另审最小规格变更。不得将客户端 ID 当作 API audience 或向 ID Token 添加可通过访问校验的用途。
 3. 在自托管配置读取边界启用显式 HTTPS 模式。沿用标准证书链和主机名验证，认证服务端配置固定 JWKS，禁止未授权重定向。保留旧回环模式、原有验签库、缓存期限与状态码。Web 和 MCP 使用各自的受众/客户端准入配置及既有绑定与 Cedar；provider 差异止于部署边界。
+4. 目标版本 Casdoor 无法用签发端配置产生只出现在访问令牌的声明：自定义 Token attributes 与 Token fields 同时写入访问令牌和 ID Token，官方文档亦载明两者载荷相同，仅 `tokenType`、`jti`、`aud` 与 `at_hash`/`c_hash` 不同。据此提交最小规格变更：用途声明按签发方登记声明名与期望值，缺失或不匹配仍返回 401；Casdoor 登记签发方写入的 `tokenType=access-token`，不配置任何自定义用途属性，ID Token 的 `tokenType=id-token` 无法通过访问校验。独立 API 受众只在客户端于授权与登录请求携带绝对 URI 的 RFC 8707 `resource` 时成立，令牌请求无需重复；缺失时访问令牌 `aud` 退化为客户端 ID，按 401 拒绝。该变更待规格评审，未通过前不归档。
+5. Web 客户端按配置注入 `resource`。现有扩展点不足的证据：`OidcConfig` 只有 authority、clientId、scope 和两个重定向路径，登录路径未使用 oidc-client-ts 的 `extraQueryParams`，无法在不改代码的情况下声明独立 API 受众。最小改动范围：`OidcConfig` 增加可选 `resource`，仅在提供时写入 `UserManager` 的 `extraQueryParams`；`RuntimeContext` 从 runtime-config.json 透传该字段。受影响调用方：仅 `packages/web-app` 内构造 `OidcConfig` 的运行时配置读取处。兼容方案：缺省不传即旧行为，Keycloak 与现有部署不变。
 
 ## UML
 
@@ -69,7 +71,19 @@ flowchart TD
 
 ## Risks / Trade-offs
 
-Casdoor 版本及令牌配置决定是否能完成验收。真实令牌仅在测试进程内核对，记录字段存在性、匹配结果、状态码及读取次数。对两个 issuer 分别建立测试绑定，不以相同邮箱推断身份。
+Casdoor 版本及令牌配置决定是否能完成验收。真实令牌仅在测试进程内核对，记录字段存在性、匹配结果、状态码及读取次数。对两个 issuer 分别建立测试绑定，不以相同邮箱推断身份。按签发方登记用途声明后，配置错误会把 ID Token 误判为访问令牌，因此登记值必须由签发方按令牌类型写入，且不得配置任何同时写入两个令牌的自定义属性。
+
+## Deviation Record
+
+| 项目 | 内容 |
+| --- | --- |
+| 级别 | D3 契约偏差，先修订规格与架构再继续实施 |
+| 预期 | 决策 2 的签发方支持只出现在访问令牌的用途声明 |
+| 实际 | Casdoor 自定义属性同时写入访问令牌与 ID Token；仅 `tokenType` 由签发方按令牌类型写入 |
+| 证据 | 真实授权码交换中 `coa_token_use=access` 同时出现在两个令牌；移除该属性后访问令牌为 `tokenType=access-token`、ID Token 为 `tokenType=id-token`；官方文档 https://casdoor.ai/docs/token/overview/ 载明两令牌载荷相同且不可互用 |
+| 影响范围 | 主规格「每次受保护请求独立验证访问令牌」的用途声明场景；1.1 的配置与校验；2.1 的客户端 `resource` 参数 |
+| 决策 | 用途声明改为按签发方登记声明名与期望值，保留 401 语义与零读取；不向 ID Token 添加可通过访问校验的用途，不将客户端 ID 当作 API 受众 |
+| 恢复点 | 规格评审通过后从 1.1 的配置与校验实现继续；评审未通过时保持旧固定声明，Casdoor 验收记为未满足契约并保留证据 |
 
 ## Migration Plan
 
@@ -78,6 +92,7 @@ Casdoor 版本及令牌配置决定是否能完成验收。真实令牌仅在测
 ## Global Design Review
 
 - Coverage: 1.1 核对可配置契约与 HTTPS 失败，2.1 用真实浏览器及 MCP 分别验证两个 issuer、拒绝和切回。
-- Contracts: 两项共享固定 issuer、客户端、API 受众和签发用途。失败沿用本地 OIDC 规格。
+- Contracts: 两项共享固定 issuer、客户端、API 受众和按签发方登记的用途声明。失败沿用本地 OIDC 规格。
 - Scheduling: 2.1 消费 1.1 的受信装配；按依赖串行验收。
+- Open Items: 用途声明的最小规格变更待评审，见 Deviation Record。
 - Verdict: 通过

@@ -35,7 +35,6 @@ from jwt.exceptions import PyJWTError
 
 from .oidc_config import IssuerConfig, TrustedOidcConfig
 
-TOKEN_USE_CLAIM = "coa_token_use"
 NAMESPACE_ALIASES = ("namespaces", "custom:namespaces", "scl_namespaces")
 DEFAULT_KEY_TTL_S = 300.0
 DEFAULT_REFRESH_MIN_INTERVAL_S = 1.0
@@ -172,9 +171,21 @@ class CachedJwksAuthorizer(OIDCTokenAuthorizer):
             return keys[kid]
 
     def _fetch_local_keys(self) -> dict[str, Any]:
-        """Fetch the JWKS from the configured address and index it by kid."""
+        """Fetch the JWKS from the configured address and index it by kid.
+
+        The address is operator-configured, so the fetch never follows a
+        redirect and verifies the certificate chain against the entry's
+        explicit trust anchor when one is configured.
+        """
         try:
-            resp = requests.get(self._entry.jwks_uri, timeout=self._http_timeout_s)
+            resp = requests.get(
+                self._entry.jwks_uri,
+                timeout=self._http_timeout_s,
+                verify=self._entry.ca_bundle if self._entry.ca_bundle else True,
+                allow_redirects=False,
+            )
+            if resp.is_redirect or resp.is_permanent_redirect:
+                raise JwksUnavailableError("jwks_redirect_rejected")
             resp.raise_for_status()
             document = resp.json()
         except (requests.RequestException, ValueError) as exc:
@@ -306,8 +317,7 @@ class LocalAccessTokenValidator:
         if not isinstance(client_id, str) or not client_id or client_id not in permitted:
             raise LocalOidcError("client_mismatch")
 
-        token_use = claims.get(TOKEN_USE_CLAIM)
-        if token_use != "access":
+        if claims.get(entry.token_use_claim) != entry.token_use_value:
             raise LocalOidcError("token_use_mismatch")
         native_use = claims.get("token_use")
         if native_use is not None and native_use != "access":
