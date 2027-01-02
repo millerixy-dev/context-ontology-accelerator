@@ -334,11 +334,11 @@ VS03 保留为独立规划目标，后续可复用 VS02C 已验收的能力，�
 
 ## Casdoor 与 Studio 身份集成
 
-以下编号均为分支暂定，VS 状态均为规划中。分配来源为[身份集成总体规划](casdoor-studio-identity-plan.md)，实施负责人与关联 change 均待确定。合入前重新核对目标分支。
+以下编号均为分支暂定，VS 状态均为规划中。分配来源为[身份集成总体规划](casdoor-studio-identity-plan.md)，实施负责人待确定，已创建的 change 在对应行登记。合入前重新核对目标分支。
 
 | 编号及规划 | 交付目标 | 前置依赖 |
 |---|---|---|
-| [VS-AUTH-003](casdoor-studio-identity-plan.md#vs-auth-003) | 双身份平台下的首次登录 | AUTH-02 |
+| [VS-AUTH-003](casdoor-studio-identity-plan.md#vs-auth-003) | 双身份平台下的首次登录，[vs-auth-003-casdoor-oidc](../../openspec/changes/vs-auth-003-casdoor-oidc/proposal.md)（活动，实施） | AUTH-02 |
 | [VS-AUTH-004](casdoor-studio-identity-plan.md#vs-auth-004) | 员工单点登录与统一用户 ID | 003 |
 | [VS-AUTH-005](casdoor-studio-identity-plan.md#vs-auth-005) | 一个入口独立管理两套授权 | 004 |
 | [VS-AUTH-006](casdoor-studio-identity-plan.md#vs-auth-006) | 多个业务域与可选角色映射 | 005、ONTOLOGY-013 |
