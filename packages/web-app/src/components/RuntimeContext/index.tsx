@@ -134,6 +134,7 @@ export const RuntimeContextProvider: React.FC<PropsWithChildren> = ({
           authority: config.authority,
           clientId: config.clientId,
           scope: config.scope,
+          resource: config.resource,
         };
         setRuntimeContext({
           ...config,

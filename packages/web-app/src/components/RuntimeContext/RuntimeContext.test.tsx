@@ -19,6 +19,7 @@ const Consumer = () => {
     <>
       <span data-testid="region">{ctx.region}</span>
       <span data-testid="scope">{ctx.oidcConfig.scope ?? "<unset>"}</span>
+      <span data-testid="resource">{ctx.oidcConfig.resource ?? "<unset>"}</span>
     </>
   );
 };
@@ -65,6 +66,46 @@ describe("RuntimeContextProvider", () => {
       expect(screen.getByTestId("scope")).toHaveTextContent(
         "openid email profile groups",
       );
+    });
+  });
+
+  it("passes the configured resource indicator into oidcConfig", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          ...validConfig,
+          resource: "https://coa.local/api",
+        }),
+    } as Response);
+
+    render(
+      <RuntimeContextProvider>
+        <Consumer />
+      </RuntimeContextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("resource")).toHaveTextContent(
+        "https://coa.local/api",
+      );
+    });
+  });
+
+  it("leaves oidcConfig.resource unset when the config omits it", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(validConfig),
+    } as Response);
+
+    render(
+      <RuntimeContextProvider>
+        <Consumer />
+      </RuntimeContextProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("resource")).toHaveTextContent("<unset>");
     });
   });
 

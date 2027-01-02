@@ -19,6 +19,12 @@ export interface OidcConfig {
    * can request it.
    */
   scope?: string;
+  /**
+   * RFC 8707 resource indicator for the access token's audience. Set from the
+   * deployment when the IdP only issues an independent API audience when the
+   * client names the resource; omitted keeps the provider's default behavior.
+   */
+  resource?: string;
   /** Path to redirect after login. @default "/authenticate/" */
   onLoginRedirectPath?: string;
   /** Path to redirect after logout. @default "/" */
@@ -52,6 +58,9 @@ export class OIDCProvider {
       post_logout_redirect_uri: logoutRedirect,
       response_type: "code",
       scope: config.scope ?? "openid email profile",
+      // Native RFC 8707 setting: it is appended to the authorization request
+      // (and to silent renew), never to the token request.
+      resource: config.resource,
       // Proactively renew the token before it expires so an expired/invalid
       // session is detected promptly. When renewal fails, oidc-client-ts emits
       // `silentRenewError` (and ultimately `accessTokenExpired`), which the

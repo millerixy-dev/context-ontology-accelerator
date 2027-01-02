@@ -418,4 +418,33 @@ describe("OIDCProvider", () => {
       );
     });
   });
+
+  describe("resource passed to the UserManager", () => {
+    afterEach(() => {
+      vi.resetModules();
+    });
+
+    it("passes the configured resource indicator through, so the IdP issues an independent API audience", async () => {
+      vi.resetModules();
+      const { OIDCProvider: FreshProvider } = await import("./OIDCProvider");
+      const { UserManager: FreshUserManager } = await import("oidc-client-ts");
+
+      FreshProvider.build({ ...config, resource: "https://coa.local/api" });
+
+      expect(FreshUserManager).toHaveBeenCalledWith(
+        expect.objectContaining({ resource: "https://coa.local/api" }),
+      );
+    });
+
+    it("leaves the resource indicator unset when none is configured", async () => {
+      vi.resetModules();
+      const { OIDCProvider: FreshProvider } = await import("./OIDCProvider");
+      const { UserManager: FreshUserManager } = await import("oidc-client-ts");
+
+      FreshProvider.build(config);
+
+      const settings = vi.mocked(FreshUserManager).mock.calls[0][0];
+      expect(settings.resource).toBeUndefined();
+    });
+  });
 });
